@@ -5,6 +5,7 @@ import {
   BookHeart,
   LoaderCircle,
   MessageCircle,
+  PanelsTopLeft,
   Plus,
   RotateCcw,
   Send,
@@ -14,7 +15,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import type { HistoryPage, ServerEvent } from "../shared/protocol.js";
+import type { HistoryPage, PluginStatus, ServerEvent } from "../shared/protocol.js";
 
 interface Snapshot {
   id: number;
@@ -118,13 +119,40 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [sending, setSending] = useState(false);
   const [creating, setCreating] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [page, setPage] = useState<"chat" | "soul">("chat");
+  const [page, setPage] = useState<"chat" | "soul" | "plugin">("chat");
+  const [plugins, setPlugins] = useState<PluginStatus[]>([]);
+  const [pluginError, setPluginError] = useState("");
+  const [selectedPlugin, setSelectedPlugin] = useState<string | null>(null);
+  const [pluginReload, setPluginReload] = useState(0);
   const [soulOpened, setSoulOpened] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const selectedRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const response = await fetch("/api/plugins");
+        if (response.status === 401) { onUnauthorized(); return; }
+        if (!response.ok) throw new Error(`Could not load apps (${response.status})`);
+        const result = await response.json() as { plugins: PluginStatus[]; error?: string };
+        if (active) {
+          setPlugins(result.plugins);
+          setPluginError(result.error ?? "");
+        }
+      } catch (failure) {
+        if (active) setPluginError(failure instanceof Error ? failure.message : "Could not load apps");
+      } finally {
+        if (active) timer = setTimeout(() => void refresh(), 5000);
+      }
+    };
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [onUnauthorized]);
 
   const select = useCallback((id: number) => {
     selectedRef.current = id;
@@ -267,6 +295,7 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
   const inbox = record(snapshot?.inbox);
   const queued = Array.isArray(inbox.items) ? inbox.items.map(record).filter((item) => item.mode !== "write") : [];
   const busy = live.run !== undefined;
+  const plugin = plugins.find((item) => item.id === selectedPlugin);
   return (
     <div className="layout">
       <aside className="sidebar">
@@ -277,6 +306,12 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
           {ids.map((id) => <button key={id} className={`chat-link ${page === "chat" && selected === id ? "active" : ""}`} onClick={() => { select(id); setPage("chat"); }}><MessageCircle size={15} /><span>Chat {id}</span></button>)}
           {!ids.length && <p className="empty-sidebar">Your conversations will appear here.</p>}
         </nav>
+        <div className="sidebar-label">APPS</div>
+        <div className="plugin-list">
+          {plugins.map((item) => <button key={item.id} className={`chat-link ${page === "plugin" && selectedPlugin === item.id ? "active" : ""}`} onClick={() => { setSelectedPlugin(item.id); setPluginReload((value) => value + 1); setPage("plugin"); }}><PanelsTopLeft size={15} /><span>{item.name}</span><small>{item.status !== "running" ? item.status : ""}</small></button>)}
+          {!plugins.length && !pluginError && <p className="empty-sidebar">No apps registered.</p>}
+          {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
+        </div>
         <button className={`chat-link ${page === "soul" ? "active" : ""}`} onClick={() => { setSoulOpened(true); setPage("soul"); }}><BookHeart size={15} /><span>Agent soul</span></button>
         <button className="sign-out" onClick={() => void logout()}>Sign out</button>
       </aside>
@@ -306,6 +341,12 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
         </form></div>}
       </main>
       {soulOpened && <SoulEditor hidden={page !== "soul"} />}
+      {page === "plugin" && <main className="main plugin-main">
+        <header><strong>{plugin?.name ?? "App"}</strong>{plugin?.status === "running" && <button onClick={() => setPluginReload((value) => value + 1)}>Reload</button>}</header>
+        {!plugin ? <p className="plugin-message">This app is no longer registered.</p> : plugin.status !== "running"
+          ? <p className="plugin-message">App is {plugin.status}.{plugin.detail ? ` ${plugin.detail}` : ""}</p>
+          : <iframe key={`${plugin.id}-${pluginReload}`} title={plugin.name} src={`/apps/${plugin.id}/`} />}
+      </main>}
     </div>
   );
 }

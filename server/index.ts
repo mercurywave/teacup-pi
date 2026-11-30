@@ -5,24 +5,34 @@ import { readConfig } from "./config.js";
 import { openHarness } from "./harness.js";
 import { Auth } from "./auth.js";
 import { runStartup } from "./startup.js";
+import { PluginManager } from "./plugins.js";
+import { closePluginControl, openPluginControl } from "./plugin-control.js";
 
 const config = readConfig();
 const auth = new Auth(config.dataDir);
 const harness = await openHarness(config);
-const { server, sockets, broadcastSessions } = createApp(harness, path.resolve("dist/client"), {
+const plugins = new PluginManager(config.dataDir, config.port);
+const control = await openPluginControl(config.dataDir, plugins);
+const { server, sockets, pluginSockets, broadcastSessions } = createApp(harness, path.resolve("dist/client"), {
   llmConfigured: Boolean(config.baseUrl && config.model),
   auth,
   dataDir: config.dataDir,
   allowedHosts: config.allowedHosts,
+  plugins,
 });
 const startupAbort = new AbortController();
 let startup: Promise<void> | undefined;
 server.listen(config.port, config.host, () => {
   console.log(`Teacup listening on ${config.host}:${config.port}`);
   if (!startupAbort.signal.aborted) {
-    startup = runStartup(config.dataDir, harness, broadcastSessions, startupAbort.signal).catch((error: unknown) => {
-      console.error("Startup recovery failed:", error);
-    });
+    startup = (async () => {
+      try { await runStartup(config.dataDir, harness, broadcastSessions, startupAbort.signal); }
+      catch (error) { console.error("Startup recovery failed:", error); }
+      if (!startupAbort.signal.aborted) {
+        try { await plugins.reload(); }
+        catch (error) { console.error("Plugin registry failed:", error); }
+      }
+    })();
   }
 });
 
@@ -32,13 +42,19 @@ async function shutdown() {
   closing = true;
   startupAbort.abort();
   for (const socket of sockets.clients) socket.terminate();
+  for (const socket of pluginSockets.keys()) socket.destroy();
   server.close();
-  try {
-    await startup;
-    await harness.close(BACKGROUND_CONTEXT);
-  } catch (error) {
-    console.error("Shutdown failed:", error);
-    process.exitCode = 1;
+  for (const close of [
+    () => startup,
+    () => closePluginControl(control, config.dataDir),
+    () => plugins.shutdown(),
+    () => harness.close(BACKGROUND_CONTEXT),
+  ]) {
+    try { await close(); }
+    catch (error) {
+      console.error("Shutdown failed:", error);
+      process.exitCode = 1;
+    }
   }
 }
 process.on("SIGTERM", () => { void shutdown(); });

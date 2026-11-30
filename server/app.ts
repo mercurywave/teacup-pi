@@ -1,13 +1,16 @@
 import { createServer } from "node:http";
 import { isIP } from "node:net";
+import type { Duplex } from "node:stream";
 import path from "node:path";
 import express from "express";
+import httpProxy from "http-proxy";
 import { WebSocket, WebSocketServer } from "ws";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, Cursor, EntryId, Harness } from "@earendil-works/pi-durable";
 import type { ServerEvent } from "../shared/protocol.js";
 import { Auth } from "./auth.js";
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
+import type { PluginManager } from "./plugins.js";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Unexpected server error";
@@ -38,11 +41,13 @@ function validOrigin(host: string | undefined, origin: string | undefined, allow
   }
 }
 
-export function createApp(harness: Harness, staticDir: string, options: { auth: Auth; dataDir: string; allowedHosts?: string[]; llmConfigured?: boolean }) {
+export function createApp(harness: Harness, staticDir: string, options: { auth: Auth; dataDir: string; allowedHosts?: string[]; llmConfigured?: boolean; plugins?: PluginManager }) {
   const app = express();
   const server = createServer(app);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   const socketSessions = new Map<WebSocket, string>();
+  const pluginSockets = new Map<Duplex, string>();
+  const proxy = httpProxy.createProxyServer({});
   const allowedHosts = options.allowedHosts ?? [];
   const send = (socket: WebSocket, event: ServerEvent) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(event));
@@ -75,6 +80,30 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
     }
     next();
   });
+  const pluginPath = (url: string | undefined) => /^\/apps\/([a-z0-9]+(?:-[a-z0-9]+)*)(\/[^?]*)?(\?.*)?$/.exec(url ?? "");
+  const stripSessionCookie = (req: import("node:http").IncomingMessage) => {
+    const cookies = (req.headers.cookie ?? "").split(";").map((part) => part.trim())
+      .filter((part) => part && !part.startsWith("teacup_session="));
+    if (cookies.length) req.headers.cookie = cookies.join("; ");
+    else delete req.headers.cookie;
+  };
+  app.use((req, res, next) => {
+    if (!req.url.startsWith("/apps/")) { next(); return; }
+    if (!options.auth.session(req)) { res.status(401).send("Pair this browser to continue."); return; }
+    const match = pluginPath(req.url);
+    if (!match || !options.plugins?.list().some((plugin) => plugin.id === match[1])) {
+      res.status(404).send("Plugin not found."); return;
+    }
+    if (!match[2]) { res.redirect(308, `/apps/${match[1]}/${match[3] ?? ""}`); return; }
+    const port = options.plugins.target(match[1]);
+    if (!port) { res.status(503).send("Plugin is not running."); return; }
+    stripSessionCookie(req);
+    proxy.web(req, res, { target: `http://127.0.0.1:${port}` }, (error) => {
+      console.error(`Plugin ${match[1]} proxy failed:`, error);
+      if (!res.headersSent) res.status(502).send("Plugin server is unavailable.");
+      else res.destroy();
+    });
+  });
   app.use(express.json({ limit: "1mb" }));
   app.get("/api/health", (_req, res) => res.json({ ok: true, llmConfigured: options.llmConfigured ?? true }));
   app.post("/api/auth/pair", (req, res) => {
@@ -98,6 +127,10 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
     next();
   });
   app.get("/api/auth/session", (_req, res) => res.json({ ok: true }));
+  app.get("/api/plugins", (_req, res) => res.json({
+    plugins: options.plugins?.list() ?? [],
+    error: options.plugins?.registryError,
+  }));
   app.get("/api/soul", async (_req, res) => res.json({ content: await readSoul(options.dataDir) }));
   app.put("/api/soul", async (req, res) => {
     const content: unknown = req.body?.content;
@@ -117,6 +150,9 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
     options.auth.revoke(session);
     for (const [socket, hash] of socketSessions) {
       if (hash === session.hash) socket.close(1008, "Session revoked");
+    }
+    for (const [socket, hash] of pluginSockets) {
+      if (hash === session.hash) socket.destroy();
     }
     res.setHeader("Set-Cookie", options.auth.cookie("", 0, req.headers.origin?.startsWith("https:") === true));
     res.json({ ok: true });
@@ -167,6 +203,29 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
 
   server.on("upgrade", (req, socket, head) => {
     const session = options.auth.session(req);
+    if (req.url?.startsWith("/apps/")) {
+      const match = pluginPath(req.url);
+      const port = match?.[2] && options.plugins?.target(match[1]);
+      if (!session || !req.headers.origin || !validOrigin(req.headers.host, req.headers.origin, allowedHosts) || !port) {
+        socket.destroy();
+        return;
+      }
+      pluginSockets.set(socket, session.hash);
+      let expiry: ReturnType<typeof setTimeout>;
+      const scheduleExpiry = () => {
+        const remaining = session.expires - Date.now();
+        if (remaining <= 0) socket.destroy();
+        else expiry = setTimeout(scheduleExpiry, Math.min(remaining, 2_147_483_647));
+      };
+      scheduleExpiry();
+      socket.once("close", () => { clearTimeout(expiry); pluginSockets.delete(socket); });
+      stripSessionCookie(req);
+      proxy.ws(req, socket, head, { target: `http://127.0.0.1:${port}` }, (error) => {
+        console.error(`Plugin ${match?.[1]} WebSocket proxy failed:`, error);
+        socket.destroy();
+      });
+      return;
+    }
     if (req.url !== "/api/live" || !req.headers.origin || !validOrigin(req.headers.host, req.headers.origin, allowedHosts) || !session) {
       socket.destroy();
       return;
@@ -222,5 +281,5 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
     socket.on("close", () => enqueue(async () => { if (watch) await watch.stop(); }));
     socket.on("error", (error) => console.error("WebSocket failed:", error));
   });
-  return { app, server, sockets, broadcastSessions };
+  return { app, server, sockets, pluginSockets, broadcastSessions };
 }

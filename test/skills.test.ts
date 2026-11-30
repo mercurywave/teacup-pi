@@ -154,6 +154,7 @@ test("advertises the built-in dependency skill and lets the agent read it", asyn
   assert.equal(bodies.length, 2);
   const system = JSON.stringify(bodies[0].messages.filter((message) => message.role === "system"));
   assert.match(system, /install-dependencies/);
+  assert.match(system, /host-apps/);
   assert.ok(system.includes(JSON.stringify(skillFile).slice(1, -1)));
   const result = JSON.stringify(bodies[1].messages.filter((message) => message.role === "tool"));
   assert.match(result, /startup\.js/);

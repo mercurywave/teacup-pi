@@ -32,6 +32,7 @@ The Compose named volume is mounted at `/data`:
 /data/config/      pairing code and authentication sessions
 /data/SOUL.md      editable agent personality and behavior instructions
 /data/skills/      shared agent skills
+/data/plugins.json optional hosted-app registry
 /data/workspace/   agent working directory, projects, and generated files
 /data/workspace/startup.js  optional startup script
 /data/home/        container user's home and tool configuration
@@ -59,6 +60,30 @@ Follow the project's review conventions.
 The directory is created automatically and is shared by all chats. The application also loads built-in skills from the repository's `skills/` directory, using the same format. The build copies that directory into the application image; rebuild and recreate the container to update bundled skills. A volume skill takes precedence over a built-in skill with the same name, including when its `disable-model-invocation` is set.
 
 The built-in `install-dependencies` skill guides the agent through installing tools and dependencies and, when needed, maintaining `workspace/startup.js` so setup can be repeated after container recreation.
+
+### Hosted apps
+
+Trusted apps can appear in the sidebar and open inside Teacup. Ask the agent to create an app, or register one in `/data/plugins.json`:
+
+```json
+{
+  "plugins": [
+    {
+      "id": "garden-planner",
+      "name": "Garden planner",
+      "port": 4101,
+      "cwd": "garden-planner",
+      "command": ["node", "server.js"]
+    }
+  ]
+}
+```
+
+IDs are unique lowercase letters and digits separated by single hyphens, at most 64 characters. Ports must be unique and different from Teacup's port. `cwd` is an existing directory relative to `/data/workspace`; `command` is an executable and argument array, without shell expansion. Teacup provides `HOST=127.0.0.1`, `PORT` set to the registered port, and `TEACUP_APP_BASE_PATH=/apps/<id>/` to each process. Apps must listen on loopback and support that complete base path for pages, assets, API calls, redirects, and WebSockets. The proxy preserves the prefix. No additional Docker ports are needed. Apps must allow iframe embedding.
+
+Inside the container, use `teacup-plugins lint` to validate the registry and `teacup-plugins reload` to apply it; use `list`, `status`, `logs <id>`, `start <id>`, `stop <id>`, and `restart <id>` to manage apps. For example, `docker compose exec teacup teacup-plugins status`. In development, run `node --import tsx server/plugin-cli.ts` instead. Write registry updates atomically. Invalid updates leave the last applied configuration running and report an error. Reload starts new or changed apps and stops removed or changed apps; it does not restart unchanged stopped or failed apps. Apps start automatically after `startup.js` completes, including when that script fails. A running status means the process started, not that it is ready; the app pane has a Reload button. Crashed processes are not automatically restarted. Recent output is retained in memory and may contain secrets; it is lost on Teacup restart.
+
+On Linux, Teacup supervises each app's process group and stops it on shutdown. Apps must not daemonize or create detached process groups. Docker's init reaps orphaned processes. On Windows development hosts, only the direct child is stopped; avoid commands that spawn persistent descendants. App processes share the container user's permissions, workspace and network. Teacup omits `LLM_API_KEY` from their inherited environment, but this is not isolation. Hosted pages share Teacup's browser origin and can use its authenticated APIs; install only trusted apps. Proxy requests and WebSockets require a paired session, and Teacup's session cookie is not forwarded to the app. The built-in `host-apps` skill explains these constraints and instructs the agent to create new apps only on explicit request.
 
 Pi discovers skills recursively, advertises their names, descriptions, and paths to the model, and instructs it to read the matching file on demand. Add, edit, or remove skills directly in the volume; changes apply on the next model request, including in existing chats. Diagnostics, including name collisions, appear in server logs. Only install skills you trust: their instructions and supporting files can direct the agent's actions and may be sent to the model provider. Skills with `disable-model-invocation: true` are not advertised; Teacup does not provide Pi's `/skill:name` command.
 

@@ -9,3 +9,10 @@ export interface HistoryPage {
   entries: EntryRecord[];
   hasMore: boolean;
 }
+
+export interface PluginStatus {
+  id: string;
+  name: string;
+  status: "starting" | "running" | "stopped" | "failed";
+  detail?: string;
+}

@@ -178,6 +178,40 @@ button:disabled {
     line-height: 1.6
 }
 
+.plugin-list {
+    overflow: auto;
+    max-height: 30%;
+    flex-shrink: 0
+}
+
+.plugin-list small {
+    margin-left: auto;
+    font-size: 10px
+}
+
+.plugin-error {
+    color: #a45236;
+    font-size: 12px;
+    overflow-wrap: anywhere
+}
+
+.plugin-main header {
+    justify-content: space-between
+}
+
+.plugin-main iframe {
+    border: 0;
+    width: 100%;
+    flex: 1;
+    min-height: 0
+}
+
+.plugin-message {
+    padding: 20px 36px;
+    color: #74776d;
+    overflow-wrap: anywhere
+}
+
 .main {
     display: flex;
     flex-direction: column;
