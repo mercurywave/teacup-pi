@@ -50,11 +50,6 @@ button:disabled {
 }
 
 .brand-icon {
-    display: grid;
-    place-items: center;
-    background: #496555;
-    color: white;
-    border-radius: 12px;
     width: 39px;
     height: 39px
 }

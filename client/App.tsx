@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import {
   ArrowRight,
-  Coffee,
   LoaderCircle,
   MessageCircle,
   Plus,
@@ -201,7 +200,7 @@ export function App() {
   return (
     <div className="layout">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-icon"><Coffee size={20} strokeWidth={1.8} /></span><strong>teacup</strong></div>
+        <div className="brand"><img className="brand-icon" src="/teacup.svg" alt="" /><strong>teacup</strong></div>
         <button className="new-chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /><span>New chat</span></button>
         <div className="sidebar-label">YOUR CHATS</div>
         <nav aria-label="Chats">
