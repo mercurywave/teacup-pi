@@ -31,13 +31,36 @@ The Compose named volume is mounted at `/data`:
 /data/chats/       SQLite harness database and SQLite sidecars
 /data/config/      pairing code and authentication sessions
 /data/SOUL.md      editable agent personality and behavior instructions
+/data/skills/      shared agent skills
 /data/workspace/   agent working directory, projects, and generated files
+/data/workspace/startup.js  optional startup script
 /data/home/        container user's home and tool configuration
 ```
 
 Clone or copy projects into the workspace. For example, use the agent to clone a repository, or use `docker compose cp` to copy a project to `/data/workspace/`. Copied files must be writable by the `node` user; adjust their ownership if necessary. All chats share this workspace; simultaneous edits can conflict. The image includes Git, Bash, and ripgrep, but language runtimes and other development tools may need to be added to the image.
 
+If present, `workspace/startup.js` runs with Node.js as the container user on every server start, with the workspace as its working directory. You can ask the agent to create it to restore tools or dependencies that do not survive container recreation. The server remains available while it runs; other work can overlap with it. A nonzero exit, signal, or execution error is logged and starts a new chat asking the agent to investigate, fix the problem, and explain it. The recent standard output and error are included in that chat and sent to the model provider; avoid printing secrets. If the model or recovery itself fails, check the chat and server logs. The script has the server's environment and permissions, so only use trusted startup code.
+
 Use **Agent soul** in the sidebar to edit `SOUL.md` as Markdown. It starts empty and is included alongside the baseline instructions in the system prompt for every chat, including existing chats. Saved changes (or edits made directly to the file) apply on the next model request, including subsequent requests in an active run; an already in-flight request is not changed. Clearing the file removes the soul section. The file is shared by all chats and browsers, so concurrent saves can overwrite each other. Soul contents are sent to the configured model provider and may remain in chat history.
+
+### Skills
+
+Put standard Pi/Agent Skills in `/data/skills/<skill-name>/SKILL.md`, for example:
+
+```markdown
+---
+name: review-code
+description: Review code for correctness and regressions.
+---
+
+Follow the project's review conventions.
+```
+
+The directory is created automatically and is shared by all chats. The application also loads built-in skills from the repository's `skills/` directory, using the same format. The build copies that directory into the application image; rebuild and recreate the container to update bundled skills. A volume skill takes precedence over a built-in skill with the same name, including when its `disable-model-invocation` is set.
+
+The built-in `install-dependencies` skill guides the agent through installing tools and dependencies and, when needed, maintaining `workspace/startup.js` so setup can be repeated after container recreation.
+
+Pi discovers skills recursively, advertises their names, descriptions, and paths to the model, and instructs it to read the matching file on demand. Add, edit, or remove skills directly in the volume; changes apply on the next model request, including in existing chats. Diagnostics, including name collisions, appear in server logs. Only install skills you trust: their instructions and supporting files can direct the agent's actions and may be sent to the model provider. Skills with `disable-model-invocation: true` are not advertised; Teacup does not provide Pi's `/skill:name` command.
 
 `docker compose down` preserves the volume. **`docker compose down -v` deletes it**, including chats and workspace files. Back up the entire volume using a SQLite-consistent backup: stop the service first, then copy the volume contents, including all database sidecars. Restore with the service stopped and retain the volume's ownership. A host bind mount can replace the named volume, but it must be writable by the image's `node` user.
 

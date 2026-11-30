@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "tsx watch server/index.ts",
     "dev:client": "vite --host 127.0.0.1",
-    "build": "tsc -p tsconfig.server.json && vite build",
+    "build": "tsc -p tsconfig.server.json && node -e \"const fs = require('node:fs'); fs.rmSync('dist/skills', { recursive: true, force: true }); fs.cpSync('skills', 'dist/skills', { recursive: true });\" && vite build",
     "check": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json",
     "start": "node dist/server/index.js",
     "test": "node --import tsx --test test/*.test.ts"
@@ -17,6 +17,7 @@
   "dependencies": {
     "@earendil-works/chord": "1.6.1",
     "@earendil-works/pi-ai": "1.6.1",
+    "@earendil-works/pi-coding-agent": "1.6.1",
     "@earendil-works/pi-durable": "1.6.1",
     "express": "^5.1.0",
     "lucide-react": "^1.84.0",

@@ -1,8 +1,10 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
+import { formatSkillsForPrompt, loadSkills } from "@earendil-works/pi-coding-agent";
 import { configure, createRegistry, defineExtension, Harness, section, type Cursor } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -10,11 +12,12 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Config } from "./config.js";
 import { initializeSoul, readSoul } from "./soul.js";
 
-export async function openHarness(config: Config): Promise<Harness> {
+export async function openHarness(config: Config, builtInSkillsDir = fileURLToPath(new URL("../skills/", import.meta.url))): Promise<Harness> {
   const chatDir = path.join(config.dataDir, "chats");
   const workspace = path.join(config.dataDir, "workspace");
   const home = path.join(config.dataDir, "home");
-  await Promise.all([mkdir(chatDir, { recursive: true }), mkdir(workspace, { recursive: true }), mkdir(home, { recursive: true }), initializeSoul(config.dataDir)]);
+  const skillsDir = path.join(config.dataDir, "skills");
+  await Promise.all([mkdir(chatDir, { recursive: true }), mkdir(workspace, { recursive: true }), mkdir(home, { recursive: true }), mkdir(skillsDir, { recursive: true }), initializeSoul(config.dataDir)]);
   const models = createModels();
   let agent: {
     model?: { provider: "configured"; modelId: string };
@@ -24,7 +27,7 @@ export async function openHarness(config: Config): Promise<Harness> {
   } = {
     cwd: workspace,
     thinkingLevel: "off",
-    instructions: "You are a software development assistant. Work in the configured workspace. Be clear about changes and test results.",
+    instructions: "You are a software development assistant. Work in the configured workspace. Be clear about changes and test results. To restore non-persistent dependencies on startup, you may create startup.js in the workspace; Teacup runs it with Node on every server start.",
   };
   if (config.baseUrl && config.model) {
     models.setProvider(createProvider({
@@ -56,6 +59,15 @@ export async function openHarness(config: Config): Promise<Harness> {
   registry.install(defineExtension({
     name: "soul",
     sections: [section("soul", async () => (await readSoul(config.dataDir)) || undefined)],
+  }));
+  registry.install(defineExtension({
+    name: "skills",
+    sections: [section("skills", async () => {
+      await Promise.all([readdir(skillsDir), readdir(builtInSkillsDir)]);
+      const result = loadSkills({ cwd: workspace, agentDir: home, skillPaths: [skillsDir, builtInSkillsDir], includeDefaults: false });
+      for (const diagnostic of result.diagnostics) console.error("Pi skill diagnostic:", diagnostic);
+      return formatSkillsForPrompt(result.skills) || undefined;
+    }, { tag: false })],
   }));
   const harness = await Harness.open(await openNodeSqliteStorage(path.join(chatDir, "harness.sqlite")), {
     models,

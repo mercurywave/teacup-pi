@@ -222,5 +222,5 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
     socket.on("close", () => enqueue(async () => { if (watch) await watch.stop(); }));
     socket.on("error", (error) => console.error("WebSocket failed:", error));
   });
-  return { app, server, sockets };
+  return { app, server, sockets, broadcastSessions };
 }
