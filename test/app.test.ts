@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { createServer, get, type Server } from "node:http";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { once } from "node:events";
+import { test } from "node:test";
+import WebSocket from "ws";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ConversationId } from "@earendil-works/pi-durable";
+import { createApp } from "../server/app.js";
+import { readConfig } from "../server/config.js";
+import { openHarness } from "../server/harness.js";
+import type { ServerEvent } from "../shared/protocol.js";
+
+async function listen(server: Server): Promise<number> {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing test server address");
+  return address.port;
+}
+
+async function waitFor(predicate: () => boolean, description: string) {
+  const deadline = Date.now() + 15000;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${description}`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+test("validates model configuration", () => {
+  assert.throws(() => readConfig({}), /LLM_BASE_URL and LLM_MODEL/);
+  assert.throws(() => readConfig({ LLM_BASE_URL: "file:///tmp", LLM_MODEL: "test" }), /HTTP/);
+  assert.throws(() => readConfig({ LLM_BASE_URL: "http://localhost/v1", LLM_MODEL: "test", LLM_MAX_TOKENS: "99999" }), /smaller/);
+  assert.equal(readConfig({ LLM_BASE_URL: "http://localhost/v1/", LLM_MODEL: "test" }).baseUrl, "http://localhost/v1");
+});
+
+test("synchronizes chats, runs coding tools, deduplicates messages and survives reopening SQLite", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-test-"));
+  const bodies: Array<Record<string, unknown>> = [];
+  const model = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const body = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+    bodies.push(body);
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    const hasToolResult = messages.some((item: { role?: string }) => item.role === "tool");
+    const delta = hasToolResult
+      ? { role: "assistant", content: "File written successfully." }
+      : { role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "write", arguments: JSON.stringify({ path: "hello.txt", content: "hello workspace" }) } }] };
+    const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const base = { id: "chatcmpl-test", object: "chat.completion.chunk", created: 1, model: "mock" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(frame({ ...base, choices: [{ index: 0, delta, finish_reason: null }] }));
+    res.write(frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: hasToolResult ? "stop" : "tool_calls" }] }));
+    res.end("data: [DONE]\n\n");
+  });
+  const modelPort = await listen(model);
+  const config = readConfig({
+    DATA_DIR: dataDir,
+    LLM_BASE_URL: `http://127.0.0.1:${modelPort}/v1`,
+    LLM_MODEL: "mock",
+    LLM_API_KEY: "test-key",
+  });
+  let harness = await openHarness(config);
+  const app = createApp(harness, dataDir);
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  const sockets: WebSocket[] = [];
+  t.after(async () => {
+    for (const socket of sockets) socket.terminate();
+    if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  async function connect() {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Origin: base } });
+    sockets.push(socket);
+    const events: ServerEvent[] = [];
+    socket.on("message", (data) => events.push(JSON.parse(data.toString()) as ServerEvent));
+    await once(socket, "open");
+    return { socket, events };
+  }
+  const first = await connect();
+  const second = await connect();
+  const created = await fetch(`${base}/api/sessions`, { method: "POST" });
+  assert.equal(created.status, 201);
+  const { id } = await created.json() as { id: number };
+  await waitFor(() => first.events.some((event) => event.type === "sessions" && event.ids.includes(id))
+    && second.events.some((event) => event.type === "sessions" && event.ids.includes(id)), "both session lists");
+  first.socket.send(JSON.stringify({ open: id }));
+  second.socket.send(JSON.stringify({ open: id }));
+  await waitFor(() => first.events.some((event) => event.type === "view" && event.id === id)
+    && second.events.some((event) => event.type === "view" && event.id === id), "both chat views");
+  const send = () => fetch(`${base}/api/sessions/${id}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: "Write a file", requestId: "test-request-1" }),
+  });
+  const a = await send();
+  const b = await send();
+  assert.equal(a.status, 202);
+  assert.deepEqual(await a.json(), await b.json());
+  const conversation = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
+  assert.ok(conversation);
+  await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  await waitFor(() => [first, second].every(({ events }) => events.some((event) => event.type === "view"
+    && event.view.entries.some((entry) => entry.model?.some((item) => item.role === "assistant" && item.content.some((part) => part.type === "text" && part.text.includes("File written")))))), "both completed views");
+  assert.equal(await readFile(path.join(dataDir, "workspace", "hello.txt"), "utf8"), "hello workspace");
+  assert.ok(Array.isArray(bodies[0].tools) && bodies[0].tools.length >= 4);
+  assert.equal(bodies.length, 2);
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: { Origin: "http://evil.example" } })).status, 403);
+  const spoofedHostStatus = await new Promise<number | undefined>((resolve, reject) => {
+    get(`${base}/api/sessions`, { headers: { Host: "evil.example" } }, (response) => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on("error", reject);
+  });
+  assert.equal(spoofedHostStatus, 403);
+
+  for (const socket of sockets) socket.terminate();
+  await new Promise<void>((resolve) => app.server.close(() => resolve()));
+  await harness.close(BACKGROUND_CONTEXT);
+  harness = await openHarness(config);
+  const restored = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
+  assert.ok(restored);
+  const entries = await restored.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT);
+  assert.equal(entries.items.filter((entry) => entry.model?.some((item) => item.role === "user")).length, 1);
+  assert.ok(entries.items.some((entry) => entry.model?.some((item) => item.role === "toolResult")));
+  assert.ok(entries.items.some((entry) => entry.model?.some((item) => item.role === "assistant" && item.content.some((part) => part.type === "text" && part.text.includes("File written")))));
+});
+
+test("resumes a model request interrupted by shutdown", { timeout: 30000 }, async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-restart-"));
+  let requests = 0;
+  const model = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* consume the request */ }
+    requests++;
+    if (requests === 1) return;
+    const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const base = { id: "chatcmpl-resume", object: "chat.completion.chunk", created: 1, model: "mock" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "Resumed successfully." }, finish_reason: null }] }));
+    res.write(frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
+    res.end("data: [DONE]\n\n");
+  });
+  const port = await listen(model);
+  const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${port}/v1`, LLM_MODEL: "mock" });
+  let harness = await openHarness(config);
+  t.after(async () => {
+    await harness.close(BACKGROUND_CONTEXT);
+    model.closeAllConnections();
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
+  await conversation.submit({ type: "input", content: "Continue after restart", requestId: "restart-1" }, BACKGROUND_CONTEXT);
+  await waitFor(() => requests === 1, "first model request");
+  await conversation.submit({ type: "input", content: "Queued follow-up", requestId: "restart-2", whenBusy: "followUp" }, BACKGROUND_CONTEXT);
+  await harness.close(BACKGROUND_CONTEXT);
+  harness = await openHarness(config);
+  const restored = await harness.conversation(conversation.id, BACKGROUND_CONTEXT);
+  assert.ok(restored);
+  await restored.waitForIdle(BACKGROUND_CONTEXT);
+  const entries = await restored.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT);
+  assert.ok(requests >= 3);
+  assert.equal(entries.items.filter((entry) => entry.model?.some((item) => item.role === "user")).length, 2);
+  assert.ok(entries.items.some((entry) => entry.model?.some((item) => item.role === "assistant" && item.content.some((part) => part.type === "text" && part.text === "Resumed successfully."))));
+});

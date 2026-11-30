@@ -1,0 +1,69 @@
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { createModels, createProvider } from "@earendil-works/pi-ai/models";
+import { configure, createRegistry, Harness, type Cursor } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import type { Config } from "./config.js";
+
+export async function openHarness(config: Config): Promise<Harness> {
+  const chatDir = path.join(config.dataDir, "chats");
+  const workspace = path.join(config.dataDir, "workspace");
+  const home = path.join(config.dataDir, "home");
+  await Promise.all([mkdir(chatDir, { recursive: true }), mkdir(workspace, { recursive: true }), mkdir(home, { recursive: true })]);
+  const models = createModels();
+  models.setProvider(createProvider({
+    id: "configured",
+    name: "Configured OpenAI-compatible provider",
+    baseUrl: config.baseUrl,
+    auth: { apiKey: { name: "Configured key", resolve: async () => ({ auth: { apiKey: config.apiKey } }) } },
+    models: [{
+      id: config.model,
+      name: config.model,
+      api: "openai-completions",
+      provider: "configured",
+      baseUrl: config.baseUrl,
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: config.contextWindow,
+      maxTokens: config.maxTokens,
+    }],
+    api: openAICompletionsApi(),
+  }));
+  const registry = createRegistry();
+  registry.install(CodingTools);
+  const agent = {
+    model: { provider: "configured", modelId: config.model },
+    cwd: workspace,
+    thinkingLevel: "off" as const,
+    instructions: "You are a software development assistant. Work in the configured workspace. Be clear about changes and test results.",
+  };
+  const harness = await Harness.open(await openNodeSqliteStorage(path.join(chatDir, "harness.sqlite")), {
+    models,
+    registry,
+    env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? workspace }),
+    conversationCreated: (tx, conversation) => configure(tx, conversation.id, agent),
+    onReport: (report) => console.error("Pi Durable report:", report),
+  }, context);
+  try {
+    // The Compose model is the global selection, including for chats created before a configuration change.
+    let cursor: Cursor | undefined;
+    do {
+      const page = await harness.commit((tx) => tx.scanConversations({}, 100, cursor), context);
+      for (const record of page.items) {
+        const conversation = await harness.conversation(record.id, context);
+        if (conversation) await conversation.configure({ model: agent.model, cwd: workspace }, context);
+      }
+      cursor = page.next;
+    } while (cursor);
+    harness.resume();
+    return harness;
+  } catch (error) {
+    await harness.close(context);
+    throw error;
+  }
+}

@@ -1,2 +1,39 @@
-# teacup-pi
-Standalone docker agent
+# Teacup
+
+A standalone, single-user development agent with a React web interface and a Pi Durable harness. One server process owns the SQLite database and keeps all open browser tabs synchronized.
+
+## Start
+
+1. Install Docker with Compose.
+2. Copy `.env.example` to `.env` and set `LLM_BASE_URL`, `LLM_MODEL`, and, if required, `LLM_API_KEY`.
+3. Run `docker compose up -d --build` and open <http://localhost:3000>.
+
+The endpoint must support the OpenAI-compatible **Chat Completions** streaming and tool-calling APIs. Include the API prefix (often `/v1`) in the URL. The example uses `host.docker.internal` for a model server on the Docker host; that server must listen on an address reachable from the container. `localhost` inside the container refers to the container itself. Tool support and compatible streaming behavior depend on the model server and model. This does not support Anthropic-native, OpenAI Responses-only, or OAuth endpoints.
+
+`LLM_CONTEXT_WINDOW` and `LLM_MAX_TOKENS` must match the model's actual limits; the defaults are 32768 and 4096. Model cost is not configured or estimated. Changing the model in `.env` and recreating the container applies it to existing chats as well as new ones. Pi Durable is experimental; its dependencies are pinned and database compatibility should be checked before upgrades.
+
+## Data and workspace
+
+The Compose named volume is mounted at `/data`:
+
+```text
+/data/chats/       SQLite harness database and SQLite sidecars
+/data/workspace/   agent working directory, projects, and generated files
+/data/home/        container user's home and tool configuration
+```
+
+Clone or copy projects into the workspace. For example, use the agent to clone a repository, or use `docker compose cp` to copy a project to `/data/workspace/`. Copied files must be writable by the `node` user; adjust their ownership if necessary. All chats share this workspace; simultaneous edits can conflict. The image includes Git, Bash, and ripgrep, but language runtimes and other development tools may need to be added to the image.
+
+`docker compose down` preserves the volume. **`docker compose down -v` deletes it**, including chats and workspace files. Back up the entire volume using a SQLite-consistent backup: stop the service first, then copy the volume contents, including all database sidecars. Restore with the service stopped and retain the volume's ownership. A host bind mount can replace the named volume, but it must be writable by the image's `node` user.
+
+## Safety and behavior
+
+This is for one trusted user on the same host, not a multi-user service. The port is published on loopback only; the server also restricts Host and Origin to localhost. There is no login, TLS, user isolation, or remote-access mode. Anyone with access to the interface can execute commands as the container user. Commands can access the container's network, workspace, persisted chats, and potentially provider credentials. Do not mount the Docker socket or sensitive host directories, and do not treat Docker as a complete sandbox.
+
+The API key is supplied at runtime, never baked into the image or sent to the browser. Protect `.env`, Docker configuration, backups, logs, and the volume. Local chats, tool outputs, and workspace files can contain sensitive data. The agent sends conversation and relevant workspace content to the configured model server.
+
+Messages sent while a chat is busy are queued as follow-ups. The Stop button aborts the current run and withdraws queued messages. On reconnect the browser reloads the current server state; older history can be loaded on demand. A failed submission can be retried with its original request ID to avoid duplicate admission. Restarting resumes unfinished durable work, but interrupted model requests may be repeated and external tool side effects are not guaranteed exactly-once. Review interrupted work before relying on its results.
+
+## Development
+
+Node.js 22.19 or newer is required. Run `npm ci`, set the same environment variables as above (using a model URL reachable from the host), and run `npm run dev`. In another terminal, run `npm run dev:client` and open the Vite URL. `DATA_DIR` defaults to `./data`; `HOST` defaults to `127.0.0.1`. Run `npm run check`, `npm test`, and `npm run build` for validation.

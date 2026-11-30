@@ -1,0 +1,20 @@
+services:
+  teacup:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL:?Set LLM_BASE_URL in .env}
+      LLM_MODEL: ${LLM_MODEL:?Set LLM_MODEL in .env}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_CONTEXT_WINDOW: ${LLM_CONTEXT_WINDOW:-32768}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-4096}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - teacup-data:/data
+
+volumes:
+  teacup-data:

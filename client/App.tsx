@@ -1,0 +1,242 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import type { EntryRecord } from "@earendil-works/pi-durable";
+import type { HistoryPage, ServerEvent } from "../shared/protocol.js";
+
+interface Snapshot {
+  id: number;
+  entries: EntryRecord[];
+  hasMore: boolean;
+  live: unknown;
+  inbox: unknown;
+}
+interface PendingMessage { id: string; chatId: number; content: string }
+
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
+}
+function text(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  return value.map((part: unknown) => {
+    const item = record(part);
+    return item.type === "text" && typeof item.text === "string" ? item.text : "";
+  }).filter(Boolean).join("\n");
+}
+function mergeEntries(old: EntryRecord[], next: readonly EntryRecord[]): EntryRecord[] {
+  const entries = new Map(old.map((entry) => [entry.id, entry]));
+  for (const entry of next) entries.set(entry.id, entry);
+  return [...entries.values()].sort((a, b) => a.id - b.id);
+}
+async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(url, options);
+  const body: unknown = await response.json();
+  if (!response.ok) {
+    const error = record(body).error;
+    throw new Error(typeof error === "string" ? error : `Request failed (${response.status})`);
+  }
+  return body as T;
+}
+const post = <T,>(url: string, body?: unknown) => request<T>(url, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body ?? {}),
+});
+
+export function App() {
+  const [ids, setIds] = useState<number[]>([]);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [error, setError] = useState("");
+  const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState<PendingMessage | null>(null);
+  const [sending, setSending] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const socketRef = useRef<WebSocket | null>(null);
+  const selectedRef = useRef<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const atBottom = useRef(true);
+  const historyAnchor = useRef<{ top: number; height: number } | null>(null);
+
+  const select = useCallback((id: number) => {
+    selectedRef.current = id;
+    atBottom.current = true;
+    historyAnchor.current = null;
+    setSelected(id);
+    setSnapshot(null);
+    setError("");
+    const socket = socketRef.current;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: id }));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let socket: WebSocket;
+    function connect() {
+      const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(`${scheme}//${location.host}/api/live`);
+      socketRef.current = socket;
+      socket.onopen = () => {
+        if (!active) return;
+        setConnected(true);
+        if (selectedRef.current !== null) socket.send(JSON.stringify({ open: selectedRef.current }));
+      };
+      socket.onmessage = (event) => {
+        try {
+          const value = JSON.parse(String(event.data)) as ServerEvent;
+          if (value.type === "sessions") {
+            setIds(value.ids);
+            if (selectedRef.current === null && value.ids.length) select(value.ids[0]);
+          } else if (value.type === "view" && value.id === selectedRef.current) {
+            setSnapshot((previous) => ({
+              id: value.id,
+              entries: mergeEntries(previous?.id === value.id ? previous.entries : [], value.view.entries),
+              hasMore: previous?.id === value.id ? previous.hasMore : value.view.before !== undefined,
+              live: value.view.docs["pi.live"],
+              inbox: value.view.docs["pi.inbox"],
+            }));
+          } else if (value.type === "error") setError(value.message);
+        } catch {
+          setError("Received an invalid update from the server.");
+        }
+      };
+      socket.onclose = () => {
+        if (!active) return;
+        setConnected(false);
+        setSnapshot(null);
+        timer = setTimeout(connect, 1500);
+      };
+    }
+    connect();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      socket.close();
+    };
+  }, [select]);
+
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    if (historyAnchor.current) {
+      container.scrollTop = historyAnchor.current.top + container.scrollHeight - historyAnchor.current.height;
+      historyAnchor.current = null;
+    } else if (atBottom.current) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [snapshot]);
+
+  async function createChat() {
+    setCreating(true);
+    try {
+      const result = await post<{ id: number }>("/api/sessions");
+      select(result.id);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create chat");
+    } finally { setCreating(false); }
+  }
+  async function sendMessage(message: PendingMessage) {
+    setPending(message);
+    setSending(true);
+    setError("");
+    try {
+      await post(`/api/sessions/${message.chatId}/messages`, { content: message.content, requestId: message.id });
+      setPending(null);
+      setDraft((current) => current === message.content ? "" : current);
+    } catch (failure) {
+      setError(`${failure instanceof Error ? failure.message : "Message failed"}. Retry uses the same request ID.`);
+    } finally { setSending(false); }
+  }
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (selected === null || !draft.trim() || pending || sending) return;
+    void sendMessage({ id: crypto.randomUUID(), chatId: selected, content: draft });
+  }
+  async function loadEarlier() {
+    if (!snapshot?.entries.length || loadingHistory) return;
+    const { id, entries } = snapshot;
+    setLoadingHistory(true);
+    try {
+      const page = await request<HistoryPage>(`/api/sessions/${id}/entries?before=${entries[0].id}`);
+      if (selectedRef.current !== id) return;
+      const container = scrollRef.current;
+      if (container) historyAnchor.current = { top: container.scrollTop, height: container.scrollHeight };
+      setSnapshot((previous) => previous?.id === id
+        ? { ...previous, entries: mergeEntries(previous.entries, page.entries), hasMore: page.hasMore }
+        : previous);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not load history");
+    } finally { setLoadingHistory(false); }
+  }
+  async function stop() {
+    if (selected === null) return;
+    try { await post(`/api/sessions/${selected}/stop`); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Could not stop the run"); }
+  }
+
+  const live = record(snapshot?.live);
+  const generation = record(live.generation);
+  const partial = record(generation.message);
+  const failure = record(live.runFailure);
+  const tools = Array.isArray(live.tools) ? live.tools.map(record) : [];
+  const inbox = record(snapshot?.inbox);
+  const queued = Array.isArray(inbox.items) ? inbox.items.map(record).filter((item) => item.mode !== "write") : [];
+  const busy = live.run !== undefined;
+  return (
+    <div className="layout">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-icon">T</span><div><strong>teacup</strong><small>your dev companion</small></div></div>
+        <button className="new-chat" onClick={() => void createChat()} disabled={creating}>+ <span>New chat</span></button>
+        <div className="sidebar-label">YOUR CHATS</div>
+        <nav aria-label="Chats">
+          {ids.map((id) => <button key={id} className={`chat-link ${selected === id ? "active" : ""}`} onClick={() => select(id)}><span>◫</span> Chat {id}</button>)}
+          {!ids.length && <p className="empty-sidebar">Your conversations will appear here.</p>}
+        </nav>
+        <div className="sidebar-footer"><span className={`dot ${connected ? "online" : ""}`} />{connected ? "Connected" : "Reconnecting…"}</div>
+      </aside>
+      <main className="main">
+        <header><div><strong>{selected === null ? "Welcome to Teacup" : `Chat ${selected}`}</strong><small>Standalone development agent</small></div><span className="header-badge">PI DURABLE</span></header>
+        {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
+        <div className="conversation" ref={scrollRef} onScroll={(event) => {
+          const element = event.currentTarget;
+          atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+        }}>
+          {selected === null ? <div className="welcome"><div className="welcome-icon">✳</div><h1>A little help goes a long way.</h1><p>Start a new chat to build, explore, and get things done in your workspace.</p><button className="primary" onClick={() => void createChat()} disabled={creating}>Start a conversation <span>→</span></button></div> :
+            <div className="thread">
+              {snapshot?.hasMore && <button className="load-more" onClick={() => void loadEarlier()} disabled={loadingHistory}>{loadingHistory ? "Loading…" : "Load earlier messages"}</button>}
+              {!snapshot && <p className="muted">{connected ? "Loading chat…" : "Reconnecting…"}</p>}
+              {snapshot && !snapshot.entries.length && !busy && <div className="thread-empty"><div className="welcome-icon">✳</div><h1>What are we working on?</h1><p>Ask a question or describe a task. Your agent can read, edit, and run commands in the workspace.</p></div>}
+              {snapshot?.entries.map((entry) => <Entry key={entry.id} entry={entry} />)}
+              {typeof partial.content !== "undefined" && text(partial.content) && <Message role="assistant" content={text(partial.content)} />}
+              {tools.map((tool, i) => <div className="tool-live" key={String(tool.callId ?? i)}><span className="spinner">◌</span> {String(tool.name ?? "Tool")} · {String(tool.status ?? "running")}{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
+              {busy && !text(partial.content) && !tools.length && <div className="thinking"><span className="spinner">◌</span> Agent is working…</div>}
+              {queued.map((item, i) => <div className="tool-live" key={String(item.id ?? i)}>Queued: {text(item.content)}</div>)}
+              {typeof failure.reason === "string" && <div className="run-failure">Run {failure.reason.replaceAll("_", " ")}{typeof failure.detail === "string" ? `: ${failure.detail}` : ""}</div>}
+            </div>}
+        </div>
+        {selected !== null && <div className="composer-wrap"><form className="composer" onSubmit={submit}>
+          <textarea aria-label="Message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Ask anything, or describe a task…" rows={3} disabled={Boolean(pending)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+          <div className="composer-actions"><span>{pending ? `Unconfirmed message for Chat ${pending.chatId}` : "Enter to send · Shift + Enter for a new line"}</span><div>{busy && <button type="button" className="stop" onClick={() => void stop()}>Stop</button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}>Discard retry</button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}>Retry</button></> : <button className="send" disabled={!draft.trim() || sending || !connected}>Send ↑</button>}</div></div>
+        </form><p className="disclaimer">Agent actions can change files and run commands. Review its work.</p></div>}
+      </main>
+    </div>
+  );
+}
+
+function Entry({ entry }: { entry: EntryRecord }) {
+  return <>{entry.model?.map((message, index) => {
+    if (message.role === "user") return <Message key={index} role="user" content={text(message.content)} />;
+    if (message.role === "assistant") {
+      const calls = message.content.filter((part) => part.type === "toolCall");
+      const content = text(message.content) || message.errorMessage || "";
+      return <div key={index}>{content && <Message role="assistant" content={content} />}{calls.map((call) => <details className="tool-result" key={call.id}><summary>Tool call: {call.name}</summary><pre>{JSON.stringify(call.arguments, null, 2)}</pre></details>)}</div>;
+    }
+    if (message.role === "toolResult") return <details className="tool-result" key={index}><summary>{message.isError ? "Failed" : "Completed"}: {message.toolName}</summary><pre>{text(message.content)}</pre></details>;
+    return null;
+  })}</>;
+}
+function Message({ role, content }: { role: "user" | "assistant"; content: string }) {
+  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? "Y" : "✳"}</div><div><div className="message-label">{role === "user" ? "You" : "Teacup"}</div><div className="message-content">{content}</div></div></article>;
+}
