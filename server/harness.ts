@@ -15,33 +15,43 @@ export async function openHarness(config: Config): Promise<Harness> {
   const home = path.join(config.dataDir, "home");
   await Promise.all([mkdir(chatDir, { recursive: true }), mkdir(workspace, { recursive: true }), mkdir(home, { recursive: true })]);
   const models = createModels();
-  models.setProvider(createProvider({
-    id: "configured",
-    name: "Configured OpenAI-compatible provider",
-    baseUrl: config.baseUrl,
-    auth: { apiKey: { name: "Configured key", resolve: async () => ({ auth: { apiKey: config.apiKey } }) } },
-    models: [{
-      id: config.model,
-      name: config.model,
-      api: "openai-completions",
-      provider: "configured",
-      baseUrl: config.baseUrl,
-      reasoning: false,
-      input: ["text"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: config.contextWindow,
-      maxTokens: config.maxTokens,
-    }],
-    api: openAICompletionsApi(),
-  }));
-  const registry = createRegistry();
-  registry.install(CodingTools);
-  const agent = {
-    model: { provider: "configured", modelId: config.model },
+  let agent: {
+    model?: { provider: "configured"; modelId: string };
+    cwd: string;
+    thinkingLevel: "off";
+    instructions: string;
+  } = {
     cwd: workspace,
-    thinkingLevel: "off" as const,
+    thinkingLevel: "off",
     instructions: "You are a software development assistant. Work in the configured workspace. Be clear about changes and test results.",
   };
+  if (config.baseUrl && config.model) {
+    models.setProvider(createProvider({
+      id: "configured",
+      name: "Configured OpenAI-compatible provider",
+      baseUrl: config.baseUrl,
+      auth: { apiKey: { name: "Configured key", resolve: async () => ({ auth: { apiKey: config.apiKey } }) } },
+      models: [{
+        id: config.model,
+        name: config.model,
+        api: "openai-completions",
+        provider: "configured",
+        baseUrl: config.baseUrl,
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: config.contextWindow,
+        maxTokens: config.maxTokens,
+      }],
+      api: openAICompletionsApi(),
+    }));
+    agent = {
+      ...agent,
+      model: { provider: "configured", modelId: config.model },
+    };
+  }
+  const registry = createRegistry();
+  registry.install(CodingTools);
   const harness = await Harness.open(await openNodeSqliteStorage(path.join(chatDir, "harness.sqlite")), {
     models,
     registry,
@@ -56,7 +66,12 @@ export async function openHarness(config: Config): Promise<Harness> {
       const page = await harness.commit((tx) => tx.scanConversations({}, 100, cursor), context);
       for (const record of page.items) {
         const conversation = await harness.conversation(record.id, context);
-        if (conversation) await conversation.configure({ model: agent.model, cwd: workspace }, context);
+        if (conversation) {
+          await conversation.configure({
+            model: agent.model ?? null,
+            cwd: workspace,
+          }, context);
+        }
       }
       cursor = page.next;
     } while (cursor);

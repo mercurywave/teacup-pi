@@ -30,10 +30,41 @@ async function waitFor(predicate: () => boolean, description: string) {
 }
 
 test("validates model configuration", () => {
-  assert.throws(() => readConfig({}), /LLM_BASE_URL and LLM_MODEL/);
+  const unconfigured = readConfig({});
+  assert.equal(unconfigured.baseUrl, "");
+  assert.equal(unconfigured.model, "");
+  assert.throws(() => readConfig({ LLM_BASE_URL: "http://localhost/v1" }), /must be set together/);
   assert.throws(() => readConfig({ LLM_BASE_URL: "file:///tmp", LLM_MODEL: "test" }), /HTTP/);
   assert.throws(() => readConfig({ LLM_BASE_URL: "http://localhost/v1", LLM_MODEL: "test", LLM_MAX_TOKENS: "99999" }), /smaller/);
   assert.equal(readConfig({ LLM_BASE_URL: "http://localhost/v1/", LLM_MODEL: "test" }).baseUrl, "http://localhost/v1");
+});
+
+test("starts the UI and chat storage without model configuration", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-unconfigured-"));
+  const config = readConfig({ DATA_DIR: dataDir });
+  const harness = await openHarness(config);
+  const app = createApp(harness, dataDir, { llmConfigured: false });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const health = await fetch(`${base}/api/health`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { ok: true, llmConfigured: false });
+  const created = await fetch(`${base}/api/sessions`, { method: "POST" });
+  assert.equal(created.status, 201);
+  const { id } = await created.json() as { id: number };
+  const message = await fetch(`${base}/api/sessions/${id}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: "Hello", requestId: "unconfigured-1" }),
+  });
+  assert.equal(message.status, 503);
+  assert.match((await message.json() as { error: string }).error, /LLM is not configured/);
 });
 
 test("synchronizes chats, runs coding tools, deduplicates messages and survives reopening SQLite", async (t) => {

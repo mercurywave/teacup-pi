@@ -6,7 +6,9 @@ import { openHarness } from "./harness.js";
 
 const config = readConfig();
 const harness = await openHarness(config);
-const { server, sockets } = createApp(harness, path.resolve("dist/client"));
+const { server, sockets } = createApp(harness, path.resolve("dist/client"), {
+  llmConfigured: Boolean(config.baseUrl && config.model),
+});
 server.listen(config.port, config.host, () => {
   console.log(`Teacup listening on ${config.host}:${config.port}`);
 });

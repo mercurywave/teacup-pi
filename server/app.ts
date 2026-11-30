@@ -28,7 +28,7 @@ function validOrigin(host: string | undefined, origin: string | undefined): bool
   }
 }
 
-export function createApp(harness: Harness, staticDir: string) {
+export function createApp(harness: Harness, staticDir: string, options: { llmConfigured?: boolean } = {}) {
   const app = express();
   const server = createServer(app);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
@@ -63,7 +63,7 @@ export function createApp(harness: Harness, staticDir: string) {
     next();
   });
   app.use(express.json({ limit: "1mb" }));
-  app.get("/api/health", (_req, res) => res.json({ ok: true }));
+  app.get("/api/health", (_req, res) => res.json({ ok: true, llmConfigured: options.llmConfigured ?? true }));
   app.get("/api/sessions", async (_req, res) => res.json({ ids: await list() }));
   app.post("/api/sessions", async (_req, res) => {
     const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
@@ -81,6 +81,10 @@ export function createApp(harness: Harness, staticDir: string) {
     res.json({ entries: page.items.slice(0, 100).reverse(), hasMore: page.items.length > 100 || page.next !== undefined });
   });
   app.post("/api/sessions/:id/messages", async (req, res) => {
+    if (options.llmConfigured === false) {
+      res.status(503).json({ error: "LLM is not configured. Set LLM_BASE_URL and LLM_MODEL to enable messages." });
+      return;
+    }
     const { content, requestId } = req.body ?? {};
     if (typeof content !== "string" || !content.trim() || content.length > 100000 ||
         typeof requestId !== "string" || !/^[a-zA-Z0-9-]{1,100}$/.test(requestId)) {
