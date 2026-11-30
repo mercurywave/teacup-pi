@@ -187,17 +187,16 @@ export function App() {
   return (
     <div className="layout">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-icon">T</span><div><strong>teacup</strong><small>your dev companion</small></div></div>
+        <div className="brand"><span className="brand-icon">T</span><strong>teacup</strong></div>
         <button className="new-chat" onClick={() => void createChat()} disabled={creating}>+ <span>New chat</span></button>
         <div className="sidebar-label">YOUR CHATS</div>
         <nav aria-label="Chats">
           {ids.map((id) => <button key={id} className={`chat-link ${selected === id ? "active" : ""}`} onClick={() => select(id)}><span>◫</span> Chat {id}</button>)}
           {!ids.length && <p className="empty-sidebar">Your conversations will appear here.</p>}
         </nav>
-        <div className="sidebar-footer"><span className={`dot ${connected ? "online" : ""}`} />{connected ? "Connected" : "Reconnecting…"}</div>
       </aside>
       <main className="main">
-        <header><div><strong>{selected === null ? "Welcome to Teacup" : `Chat ${selected}`}</strong><small>Standalone development agent</small></div><span className="header-badge">PI DURABLE</span></header>
+        <header><strong>{selected === null ? "Welcome to Teacup" : `Chat ${selected}`}</strong></header>
         {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
         <div className="conversation" ref={scrollRef} onScroll={(event) => {
           const element = event.currentTarget;
@@ -218,8 +217,8 @@ export function App() {
         </div>
         {selected !== null && <div className="composer-wrap"><form className="composer" onSubmit={submit}>
           <textarea aria-label="Message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Ask anything, or describe a task…" rows={3} disabled={Boolean(pending)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
-          <div className="composer-actions"><span>{pending ? `Unconfirmed message for Chat ${pending.chatId}` : "Enter to send · Shift + Enter for a new line"}</span><div>{busy && <button type="button" className="stop" onClick={() => void stop()}>Stop</button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}>Discard retry</button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}>Retry</button></> : <button className="send" disabled={!draft.trim() || sending || !connected}>Send ↑</button>}</div></div>
-        </form><p className="disclaimer">Agent actions can change files and run commands. Review its work.</p></div>}
+          <div className="composer-actions"><span>{pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span><div>{busy && <button type="button" className="stop" onClick={() => void stop()}>Stop</button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}>Discard retry</button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}>Retry</button></> : <button className="send" disabled={!draft.trim() || sending || !connected}>Send ↑</button>}</div></div>
+        </form></div>}
       </main>
     </div>
   );
