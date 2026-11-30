@@ -186,6 +186,59 @@ button:disabled {
     background: #fbfbf9
 }
 
+.main[hidden] {
+    display: none
+}
+
+.soul-page {
+    width: 100%;
+    max-width: 850px;
+    margin: 0 auto;
+    padding: 35px 30px;
+    overflow: auto
+}
+
+.soul-page h1 {
+    font-family: "DM Serif Display", serif;
+    font-weight: 400
+}
+
+.soul-page p {
+    color: #74776d;
+    font-size: 14px;
+    line-height: 1.6
+}
+
+.soul-page .error {
+    margin: 15px 0
+}
+
+.soul-page label {
+    display: block;
+    font-size: 13px;
+    font-weight: 700;
+    margin: 24px 0 10px
+}
+
+.soul-page textarea {
+    width: 100%;
+    min-height: 320px;
+    resize: vertical;
+    border: 1px solid #e4e3db;
+    border-radius: 9px;
+    padding: 14px;
+    line-height: 1.6
+}
+
+.soul-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 12px;
+    color: #74776d;
+    font-size: 12px
+}
+
 header {
     height: 81px;
     padding: 19px 36px;

@@ -30,11 +30,14 @@ The Compose named volume is mounted at `/data`:
 ```text
 /data/chats/       SQLite harness database and SQLite sidecars
 /data/config/      pairing code and authentication sessions
+/data/SOUL.md      editable agent personality and behavior instructions
 /data/workspace/   agent working directory, projects, and generated files
 /data/home/        container user's home and tool configuration
 ```
 
 Clone or copy projects into the workspace. For example, use the agent to clone a repository, or use `docker compose cp` to copy a project to `/data/workspace/`. Copied files must be writable by the `node` user; adjust their ownership if necessary. All chats share this workspace; simultaneous edits can conflict. The image includes Git, Bash, and ripgrep, but language runtimes and other development tools may need to be added to the image.
+
+Use **Agent soul** in the sidebar to edit `SOUL.md` as Markdown. It starts empty and is included alongside the baseline instructions in the system prompt for every chat, including existing chats. Saved changes (or edits made directly to the file) apply on the next model request, including subsequent requests in an active run; an already in-flight request is not changed. Clearing the file removes the soul section. The file is shared by all chats and browsers, so concurrent saves can overwrite each other. Soul contents are sent to the configured model provider and may remain in chat history.
 
 `docker compose down` preserves the volume. **`docker compose down -v` deletes it**, including chats and workspace files. Back up the entire volume using a SQLite-consistent backup: stop the service first, then copy the volume contents, including all database sidecars. Restore with the service stopped and retain the volume's ownership. A host bind mount can replace the named volume, but it must be writable by the image's `node` user.
 

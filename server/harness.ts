@@ -3,17 +3,18 @@ import path from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
-import { configure, createRegistry, Harness, type Cursor } from "@earendil-works/pi-durable";
+import { configure, createRegistry, defineExtension, Harness, section, type Cursor } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Config } from "./config.js";
+import { initializeSoul, readSoul } from "./soul.js";
 
 export async function openHarness(config: Config): Promise<Harness> {
   const chatDir = path.join(config.dataDir, "chats");
   const workspace = path.join(config.dataDir, "workspace");
   const home = path.join(config.dataDir, "home");
-  await Promise.all([mkdir(chatDir, { recursive: true }), mkdir(workspace, { recursive: true }), mkdir(home, { recursive: true })]);
+  await Promise.all([mkdir(chatDir, { recursive: true }), mkdir(workspace, { recursive: true }), mkdir(home, { recursive: true }), initializeSoul(config.dataDir)]);
   const models = createModels();
   let agent: {
     model?: { provider: "configured"; modelId: string };
@@ -52,6 +53,10 @@ export async function openHarness(config: Config): Promise<Harness> {
   }
   const registry = createRegistry();
   registry.install(CodingTools);
+  registry.install(defineExtension({
+    name: "soul",
+    sections: [section("soul", async () => (await readSoul(config.dataDir)) || undefined)],
+  }));
   const harness = await Harness.open(await openNodeSqliteStorage(path.join(chatDir, "harness.sqlite")), {
     models,
     registry,

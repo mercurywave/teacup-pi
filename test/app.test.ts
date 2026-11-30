@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer, get, type Server } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -57,7 +57,7 @@ test("starts the UI and chat storage without model configuration", async (t) => 
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-unconfigured-"));
   const config = readConfig({ DATA_DIR: dataDir });
   const harness = await openHarness(config);
-  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), llmConfigured: false });
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, llmConfigured: false });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   t.after(async () => {
@@ -86,7 +86,7 @@ test("pairs once, protects HTTP and WebSockets, and persists and revokes session
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-auth-"));
   const harness = await openHarness(readConfig({ DATA_DIR: dataDir }));
   const auth = new Auth(dataDir);
-  const app = createApp(harness, dataDir, { auth, allowedHosts: ["teacup.example"] });
+  const app = createApp(harness, dataDir, { auth, dataDir, allowedHosts: ["teacup.example"] });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   t.after(async () => {
@@ -149,6 +149,82 @@ test("pairs once, protects HTTP and WebSockets, and persists and revokes session
   })).status, 429);
 });
 
+test("persists the soul and applies changes to system prompts in existing chats", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-soul-"));
+  const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+  const model = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
+    const base = { id: "soul-test", object: "chat.completion.chunk", created: 1, model: "mock" };
+    const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "Done." }, finish_reason: null }] }));
+    res.write(frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
+    res.end("data: [DONE]\n\n");
+  });
+  const modelPort = await listen(model);
+  const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${modelPort}/v1`, LLM_MODEL: "mock" });
+  let harness = await openHarness(config);
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  assert.equal(await readFile(path.join(dataDir, "SOUL.md"), "utf8"), "");
+  assert.equal((await fetch(`${base}/api/soul`)).status, 401);
+  const cookie = await pair(base, dataDir);
+  const headers = { Cookie: cookie, Origin: base, "Content-Type": "application/json" };
+  const putSoul = (content: unknown) => fetch(`${base}/api/soul`, {
+    method: "PUT", headers, body: JSON.stringify({ content }),
+  });
+  assert.deepEqual(await (await fetch(`${base}/api/soul`, { headers })).json(), { content: "" });
+  assert.equal((await putSoul(42)).status, 400);
+  assert.equal((await putSoul("x".repeat(100001))).status, 400);
+  assert.equal((await fetch(`${base}/api/soul`, { method: "PUT", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify({ content: "bad" }) })).status, 403);
+  const created = await fetch(`${base}/api/sessions`, { method: "POST", headers });
+  const { id } = await created.json() as { id: number };
+  const conversation = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
+  assert.ok(conversation);
+  const send = async (requestId: string) => {
+    const response = await fetch(`${base}/api/sessions/${id}/messages`, {
+      method: "POST", headers, body: JSON.stringify({ content: "Hello", requestId }),
+    });
+    assert.equal(response.status, 202);
+    await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  };
+  await send("soul-1");
+  assert.equal((await putSoul("# Soul\nBe delightfully concise.")).status, 200);
+  assert.equal(await readFile(path.join(dataDir, "SOUL.md"), "utf8"), "# Soul\nBe delightfully concise.");
+  await send("soul-2");
+  await writeFile(path.join(dataDir, "SOUL.md"), "Be patient.", "utf8");
+  await send("soul-3");
+  assert.equal((await putSoul("")).status, 200);
+  await send("soul-4");
+  const system = (index: number) => JSON.stringify(bodies[index].messages.filter((item) => item.role === "system"));
+  assert.match(system(0), /software development assistant/);
+  assert.doesNotMatch(system(0), /<soul>/);
+  assert.match(system(1), /Be delightfully concise/);
+  assert.match(system(2), /Be patient/);
+  assert.doesNotMatch(system(2), /Be delightfully concise/);
+  assert.doesNotMatch(system(3), /<soul>/);
+
+  assert.equal((await putSoul("Persist after restart.")).status, 200);
+  await new Promise<void>((resolve) => app.server.close(() => resolve()));
+  await harness.close(BACKGROUND_CONTEXT);
+  harness = await openHarness(config);
+  assert.equal(await readFile(path.join(dataDir, "SOUL.md"), "utf8"), "Persist after restart.");
+  const restored = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
+  assert.ok(restored);
+  await restored.submit({ type: "input", content: "Hello again", requestId: "soul-5" }, BACKGROUND_CONTEXT);
+  await restored.waitForIdle(BACKGROUND_CONTEXT);
+  assert.match(system(4), /Persist after restart/);
+});
+
 test("synchronizes chats, runs coding tools, deduplicates messages and survives reopening SQLite", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-test-"));
   const bodies: Array<Record<string, unknown>> = [];
@@ -177,7 +253,7 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
     LLM_API_KEY: "test-key",
   });
   let harness = await openHarness(config);
-  const app = createApp(harness, dataDir, { auth: new Auth(dataDir) });
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   const sockets: WebSocket[] = [];

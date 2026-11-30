@@ -11,6 +11,7 @@ const harness = await openHarness(config);
 const { server, sockets } = createApp(harness, path.resolve("dist/client"), {
   llmConfigured: Boolean(config.baseUrl && config.model),
   auth,
+  dataDir: config.dataDir,
   allowedHosts: config.allowedHosts,
 });
 server.listen(config.port, config.host, () => {

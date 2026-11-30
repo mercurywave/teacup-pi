@@ -7,6 +7,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, Cursor, EntryId, Harness } from "@earendil-works/pi-durable";
 import type { ServerEvent } from "../shared/protocol.js";
 import { Auth } from "./auth.js";
+import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Unexpected server error";
@@ -37,7 +38,7 @@ function validOrigin(host: string | undefined, origin: string | undefined, allow
   }
 }
 
-export function createApp(harness: Harness, staticDir: string, options: { auth: Auth; allowedHosts?: string[]; llmConfigured?: boolean }) {
+export function createApp(harness: Harness, staticDir: string, options: { auth: Auth; dataDir: string; allowedHosts?: string[]; llmConfigured?: boolean }) {
   const app = express();
   const server = createServer(app);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
@@ -97,6 +98,16 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
     next();
   });
   app.get("/api/auth/session", (_req, res) => res.json({ ok: true }));
+  app.get("/api/soul", async (_req, res) => res.json({ content: await readSoul(options.dataDir) }));
+  app.put("/api/soul", async (req, res) => {
+    const content: unknown = req.body?.content;
+    if (typeof content !== "string" || content.length > MAX_SOUL_LENGTH) {
+      res.status(400).json({ error: `Soul must be text no longer than ${MAX_SOUL_LENGTH} characters` });
+      return;
+    }
+    await writeSoul(options.dataDir, content);
+    res.json({ content });
+  });
   app.post("/api/auth/logout", (req, res) => {
     const session = options.auth.session(req);
     if (!session) {

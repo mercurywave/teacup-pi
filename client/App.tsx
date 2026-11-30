@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import {
   ArrowRight,
+  BookHeart,
   LoaderCircle,
   MessageCircle,
   Plus,
@@ -117,6 +118,8 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [sending, setSending] = useState(false);
   const [creating, setCreating] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [page, setPage] = useState<"chat" | "soul">("chat");
+  const [soulOpened, setSoulOpened] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const selectedRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -203,6 +206,7 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
     try {
       const result = await post<{ id: number }>("/api/sessions");
       select(result.id);
+      setPage("chat");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not create chat");
     } finally { setCreating(false); }
@@ -270,12 +274,13 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
         <button className="new-chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /><span>New chat</span></button>
         <div className="sidebar-label">YOUR CHATS</div>
         <nav aria-label="Chats">
-          {ids.map((id) => <button key={id} className={`chat-link ${selected === id ? "active" : ""}`} onClick={() => select(id)}><MessageCircle size={15} /><span>Chat {id}</span></button>)}
+          {ids.map((id) => <button key={id} className={`chat-link ${page === "chat" && selected === id ? "active" : ""}`} onClick={() => { select(id); setPage("chat"); }}><MessageCircle size={15} /><span>Chat {id}</span></button>)}
           {!ids.length && <p className="empty-sidebar">Your conversations will appear here.</p>}
         </nav>
+        <button className={`chat-link ${page === "soul" ? "active" : ""}`} onClick={() => { setSoulOpened(true); setPage("soul"); }}><BookHeart size={15} /><span>Agent soul</span></button>
         <button className="sign-out" onClick={() => void logout()}>Sign out</button>
       </aside>
-      <main className="main">
+      <main className="main" hidden={page !== "chat"}>
         <header><strong>{selected === null ? "Welcome to Teacup" : `Chat ${selected}`}</strong></header>
         {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
         <div className="conversation" ref={scrollRef} onScroll={(event) => {
@@ -300,8 +305,64 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
           <div className="composer-actions"><span>{pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={!draft.trim() || sending || !connected}><span>Send</span><Send size={13} /></button>}</div></div>
         </form></div>}
       </main>
+      {soulOpened && <SoulEditor hidden={page !== "soul"} />}
     </div>
   );
+}
+
+function SoulEditor({ hidden }: { hidden: boolean }) {
+  const [content, setContent] = useState("");
+  const [saved, setSaved] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await request<{ content: string }>("/api/soul");
+      setContent(result.content);
+      setSaved(result.content);
+      setLoaded(true);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not load agent soul");
+    } finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      const result = await request<{ content: string }>("/api/soul", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      setSaved(result.content);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not save agent soul");
+    } finally { setSaving(false); }
+  }
+
+  return <main className="main soul-main" hidden={hidden}>
+    <header><strong>Agent soul</strong></header>
+    <div className="soul-page">
+      <h1>Agent soul</h1>
+      <p>Define your agent's personality, values, and preferred behavior in Markdown. This is included in the system prompt for all chats on the next model request.</p>
+      {error && <div className="error" role="alert">{error}</div>}
+      {loading ? <p className="muted">Loading soul…</p> : !loaded ? <button className="primary" onClick={() => void load()}>Retry</button> :
+        <form onSubmit={(event) => void save(event)}>
+          <label htmlFor="soul-content">SOUL.md</label>
+          <textarea id="soul-content" value={content} maxLength={100000} onChange={(event) => setContent(event.target.value)} spellCheck />
+          <div className="soul-actions"><span>{content === saved ? "Saved" : "Unsaved changes"}</span><button className="primary" disabled={saving || content === saved}>{saving ? "Saving…" : "Save soul"}</button></div>
+        </form>}
+    </div>
+  </main>;
 }
 
 function Entry({ entry }: { entry: EntryRecord }) {
