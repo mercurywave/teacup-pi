@@ -9,6 +9,7 @@ import WebSocket from "ws";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { createApp } from "../server/app.js";
+import { Auth } from "../server/auth.js";
 import { readConfig } from "../server/config.js";
 import { openHarness } from "../server/harness.js";
 import type { ServerEvent } from "../shared/protocol.js";
@@ -29,6 +30,19 @@ async function waitFor(predicate: () => boolean, description: string) {
   }
 }
 
+async function pair(base: string, dataDir: string): Promise<string> {
+  const { code } = JSON.parse(await readFile(path.join(dataDir, "config", "auth.json"), "utf8")) as { code: string };
+  const response = await fetch(`${base}/api/auth/pair`, {
+    method: "POST",
+    headers: { Origin: base, "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  assert.equal(response.status, 200);
+  const cookie = response.headers.get("set-cookie");
+  assert.ok(cookie);
+  return cookie.split(";")[0];
+}
+
 test("validates model configuration", () => {
   const unconfigured = readConfig({});
   assert.equal(unconfigured.baseUrl, "");
@@ -43,7 +57,7 @@ test("starts the UI and chat storage without model configuration", async (t) => 
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-unconfigured-"));
   const config = readConfig({ DATA_DIR: dataDir });
   const harness = await openHarness(config);
-  const app = createApp(harness, dataDir, { llmConfigured: false });
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), llmConfigured: false });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   t.after(async () => {
@@ -55,16 +69,84 @@ test("starts the UI and chat storage without model configuration", async (t) => 
   const health = await fetch(`${base}/api/health`);
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true, llmConfigured: false });
-  const created = await fetch(`${base}/api/sessions`, { method: "POST" });
+  const cookie = await pair(base, dataDir);
+  const created = await fetch(`${base}/api/sessions`, { method: "POST", headers: { Origin: base, Cookie: cookie } });
   assert.equal(created.status, 201);
   const { id } = await created.json() as { id: number };
   const message = await fetch(`${base}/api/sessions/${id}/messages`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: base, Cookie: cookie },
     body: JSON.stringify({ content: "Hello", requestId: "unconfigured-1" }),
   });
   assert.equal(message.status, 503);
   assert.match((await message.json() as { error: string }).error, /LLM is not configured/);
+});
+
+test("pairs once, protects HTTP and WebSockets, and persists and revokes sessions", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-auth-"));
+  const harness = await openHarness(readConfig({ DATA_DIR: dataDir }));
+  const auth = new Auth(dataDir);
+  const app = createApp(harness, dataDir, { auth, allowedHosts: ["teacup.example"] });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    for (const socket of app.sockets.clients) socket.terminate();
+    await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  assert.equal((await fetch(`${base}/api/sessions`)).status, 401);
+  const rejectSocket = (headers: Record<string, string>) => new Promise<void>((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers });
+    socket.once("open", () => { socket.terminate(); reject(new Error("Unexpected WebSocket access")); });
+    socket.once("error", () => resolve());
+  });
+  await rejectSocket({ Origin: base });
+  const initial = JSON.parse(await readFile(path.join(dataDir, "config", "auth.json"), "utf8")) as { code: string };
+  const cookie = await pair(base, dataDir);
+  assert.equal((await fetch(`${base}/api/auth/pair`, {
+    method: "POST", headers: { Origin: base, "Content-Type": "application/json" }, body: JSON.stringify({ code: initial.code }),
+  })).status, 401);
+  const stored = await readFile(path.join(dataDir, "config", "auth.json"), "utf8");
+  assert.ok(!stored.includes(cookie.split("=")[1]));
+  const reloaded = new Auth(dataDir);
+  assert.ok(reloaded.session({ headers: { cookie } } as import("node:http").IncomingMessage));
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: { Cookie: cookie } })).status, 200);
+  assert.equal((await fetch(`${base}/api/sessions`, { method: "POST", headers: { Cookie: cookie } })).status, 403);
+  assert.equal((await fetch(`${base}/api/sessions`, { method: "POST", headers: { Cookie: cookie, Origin: "http://evil.example" } })).status, 403);
+  const withHost = (host: string) => new Promise<number | undefined>((resolve, reject) => {
+    get(`${base}/api/sessions`, { headers: { Cookie: cookie, Host: `${host}:${port}` } }, (response) => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on("error", reject);
+  });
+  assert.equal(await withHost("192.168.1.10"), 200);
+  assert.equal(await withHost("teacup.example"), 200);
+  assert.equal(await withHost("evil.example"), 403);
+  await rejectSocket({ Origin: "http://evil.example", Cookie: cookie });
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Origin: base, Cookie: cookie } });
+  await once(socket, "open");
+  const closed = once(socket, "close");
+  assert.equal((await fetch(`${base}/api/auth/logout`, { method: "POST", headers: { Origin: base, Cookie: cookie } })).status, 200);
+  await closed;
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: { Cookie: cookie } })).status, 401);
+  assert.equal(new Auth(dataDir).session({ headers: { cookie } } as import("node:http").IncomingMessage), undefined);
+
+  const next = JSON.parse(await readFile(path.join(dataDir, "config", "auth.json"), "utf8")) as { code: string };
+  const httpsPair = await fetch(`${base}/api/auth/pair`, {
+    method: "POST", headers: { Origin: `https://127.0.0.1:${port}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ code: next.code }),
+  });
+  assert.equal(httpsPair.status, 200);
+  assert.match(httpsPair.headers.get("set-cookie") ?? "", /; Secure/);
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await fetch(`${base}/api/auth/pair`, {
+      method: "POST", headers: { Origin: base, "Content-Type": "application/json" }, body: JSON.stringify({ code: "wrong" }),
+    })).status, 401);
+  }
+  assert.equal((await fetch(`${base}/api/auth/pair`, {
+    method: "POST", headers: { Origin: base, "Content-Type": "application/json" }, body: JSON.stringify({ code: "wrong" }),
+  })).status, 429);
 });
 
 test("synchronizes chats, runs coding tools, deduplicates messages and survives reopening SQLite", async (t) => {
@@ -95,7 +177,7 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
     LLM_API_KEY: "test-key",
   });
   let harness = await openHarness(config);
-  const app = createApp(harness, dataDir);
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir) });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   const sockets: WebSocket[] = [];
@@ -106,8 +188,9 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
   });
+  const cookie = await pair(base, dataDir);
   async function connect() {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Origin: base } });
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Origin: base, Cookie: cookie } });
     sockets.push(socket);
     const events: ServerEvent[] = [];
     socket.on("message", (data) => events.push(JSON.parse(data.toString()) as ServerEvent));
@@ -116,7 +199,7 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
   }
   const first = await connect();
   const second = await connect();
-  const created = await fetch(`${base}/api/sessions`, { method: "POST" });
+  const created = await fetch(`${base}/api/sessions`, { method: "POST", headers: { Origin: base, Cookie: cookie } });
   assert.equal(created.status, 201);
   const { id } = await created.json() as { id: number };
   await waitFor(() => first.events.some((event) => event.type === "sessions" && event.ids.includes(id))
@@ -127,7 +210,7 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
     && second.events.some((event) => event.type === "view" && event.id === id), "both chat views");
   const send = () => fetch(`${base}/api/sessions/${id}/messages`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: base, Cookie: cookie },
     body: JSON.stringify({ content: "Write a file", requestId: "test-request-1" }),
   });
   const a = await send();

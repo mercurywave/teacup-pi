@@ -7,10 +7,21 @@ A standalone, single-user development agent with a React web interface and a Pi 
 1. Install Docker with Compose.
 2. Copy `.env.example` to `.env` and set `LLM_BASE_URL`, `LLM_MODEL`, and, if required, `LLM_API_KEY`.
 3. Run `docker compose up -d --build` and open <http://localhost:3000>.
+4. Run `docker compose logs teacup` and enter the latest one-time pairing code in the browser.
+
+For access from other machines, see [Network access](#network-access).
+
+Each successful pairing invalidates that code and prints a new one for the next browser. The browser retains a 30-day session across restarts; use **Sign out** to revoke it. Pairing codes and hashed session credentials persist in `/data/config/auth.json`. To revoke all sessions and reset pairing, stop the service, remove that file from the volume, and restart it. Treat Docker logs and the config file as secrets.
 
 The endpoint must support the OpenAI-compatible **Chat Completions** streaming and tool-calling APIs. Include the API prefix (often `/v1`) in the URL. The example uses `host.docker.internal` for a model server on the Docker host; that server must listen on an address reachable from the container. `localhost` inside the container refers to the container itself. Tool support and compatible streaming behavior depend on the model server and model. This does not support Anthropic-native, OpenAI Responses-only, or OAuth endpoints.
 
 `LLM_CONTEXT_WINDOW` and `LLM_MAX_TOKENS` must match the model's actual limits; the defaults are 32768 and 4096. Model cost is not configured or estimated. Changing the model in `.env` and recreating the container applies it to existing chats as well as new ones. Pi Durable is experimental; its dependencies are pinned and database compatibility should be checked before upgrades.
+
+## Network access
+
+The port is published on the host's network interfaces by default, subject to your firewall. Restrict access with a firewall and do not expose the port to the public internet. From another machine, open `http://<host-private-ip>:3000`. Localhost and private IPv4 addresses are allowed by default. To use a DNS name or another address, add it (without a port) to the comma-separated `TEACUP_ALLOWED_HOSTS` in `.env`, then recreate the container.
+
+The application does not provide TLS itself. Use a trusted HTTPS reverse proxy or VPN when network traffic could be observed: HTTP exposes the pairing code, session cookie, chats, and commands. HTTPS pairing sets a Secure cookie; plain HTTP pairing remains available for localhost and trusted-network testing. A proxy should not be publicly accessible, and must preserve the external Host header and forward WebSocket upgrades. Hostnames in `TEACUP_ALLOWED_HOSTS` must be names you control; avoid wildcards or untrusted DNS names.
 
 ## Data and workspace
 
@@ -18,6 +29,7 @@ The Compose named volume is mounted at `/data`:
 
 ```text
 /data/chats/       SQLite harness database and SQLite sidecars
+/data/config/      pairing code and authentication sessions
 /data/workspace/   agent working directory, projects, and generated files
 /data/home/        container user's home and tool configuration
 ```
@@ -28,7 +40,7 @@ Clone or copy projects into the workspace. For example, use the agent to clone a
 
 ## Safety and behavior
 
-This is for one trusted user on the same host, not a multi-user service. The port is published on loopback only; the server also restricts Host and Origin to localhost. There is no login, TLS, user isolation, or remote-access mode. Anyone with access to the interface can execute commands as the container user. Commands can access the container's network, workspace, persisted chats, and potentially provider credentials. Do not mount the Docker socket or sensitive host directories, and do not treat Docker as a complete sandbox.
+This is for one trusted user, not a multi-user service. Pairing protects the API and live connection, but anyone with a valid session can execute commands as the container user. Commands can access the container's network, workspace, persisted chats, pairing state, and potentially provider credentials. Do not mount the Docker socket or sensitive host directories, and do not treat Docker as a complete sandbox.
 
 The API key is supplied at runtime, never baked into the image or sent to the browser. Protect `.env`, Docker configuration, backups, logs, and the volume. Local chats, tool outputs, and workspace files can contain sensitive data. The agent sends conversation and relevant workspace content to the configured model server.
 

@@ -56,6 +56,57 @@ const post = <T,>(url: string, body?: unknown) => request<T>(url, {
 });
 
 export function App() {
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [checking, setChecking] = useState(true);
+
+  const checkSession = useCallback(async () => {
+    setChecking(true);
+    setError("");
+    try {
+      const response = await fetch("/api/auth/session");
+      if (response.status === 401) setAuthenticated(false);
+      else if (response.ok) setAuthenticated(true);
+      else throw new Error(`Could not check session (${response.status})`);
+    } catch (failure) {
+      setAuthenticated(null);
+      setError(failure instanceof Error ? failure.message : "Could not check session");
+    } finally { setChecking(false); }
+  }, []);
+
+  useEffect(() => { void checkSession(); }, [checkSession]);
+
+  async function pair(event: FormEvent) {
+    event.preventDefault();
+    setChecking(true);
+    setError("");
+    try {
+      await post("/api/auth/pair", { code: code.trim() });
+      setCode("");
+      setAuthenticated(true);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not pair browser");
+    } finally { setChecking(false); }
+  }
+
+  if (authenticated) return <Chat onUnauthorized={() => setAuthenticated(false)} />;
+  return <main className="pair-page"><div className="pair-card">
+    <img className="brand-icon" src="/teacup.svg" alt="" />
+    <h1>Welcome to Teacup</h1>
+    {authenticated === false ? <>
+      <p>Enter the one-time pairing code from the server console.</p>
+      <form onSubmit={(event) => void pair(event)}>
+        <label htmlFor="pair-code">Pairing code</label>
+        <input id="pair-code" value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" autoFocus />
+        <button className="primary" disabled={checking || !code.trim()}>Pair browser</button>
+      </form>
+    </> : checking ? <p>Checking session…</p> : <button className="primary" onClick={() => void checkSession()}>Retry</button>}
+    {error && <div className="error" role="alert">{error}</div>}
+  </div></main>;
+}
+
+function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [ids, setIds] = useState<number[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -119,7 +170,13 @@ export function App() {
         if (!active) return;
         setConnected(false);
         setSnapshot(null);
-        timer = setTimeout(connect, 1500);
+        timer = setTimeout(() => {
+          void fetch("/api/auth/session").then((response) => {
+            if (!active) return;
+            if (response.status === 401) onUnauthorized();
+            else connect();
+          }).catch(() => { if (active) connect(); });
+        }, 1500);
       };
     }
     connect();
@@ -128,7 +185,7 @@ export function App() {
       clearTimeout(timer);
       socket.close();
     };
-  }, [select]);
+  }, [select, onUnauthorized]);
 
   useLayoutEffect(() => {
     const container = scrollRef.current;
@@ -165,7 +222,8 @@ export function App() {
   function submit(event: FormEvent) {
     event.preventDefault();
     if (selected === null || !draft.trim() || pending || sending) return;
-    void sendMessage({ id: crypto.randomUUID(), chatId: selected, content: draft });
+    const id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    void sendMessage({ id, chatId: selected, content: draft });
   }
   async function loadEarlier() {
     if (!snapshot?.entries.length || loadingHistory) return;
@@ -188,6 +246,14 @@ export function App() {
     try { await post(`/api/sessions/${selected}/stop`); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "Could not stop the run"); }
   }
+  async function logout() {
+    try {
+      await post("/api/auth/logout");
+      onUnauthorized();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not sign out");
+    }
+  }
 
   const live = record(snapshot?.live);
   const generation = record(live.generation);
@@ -207,6 +273,7 @@ export function App() {
           {ids.map((id) => <button key={id} className={`chat-link ${selected === id ? "active" : ""}`} onClick={() => select(id)}><MessageCircle size={15} /><span>Chat {id}</span></button>)}
           {!ids.length && <p className="empty-sidebar">Your conversations will appear here.</p>}
         </nav>
+        <button className="sign-out" onClick={() => void logout()}>Sign out</button>
       </aside>
       <main className="main">
         <header><strong>{selected === null ? "Welcome to Teacup" : `Chat ${selected}`}</strong></header>

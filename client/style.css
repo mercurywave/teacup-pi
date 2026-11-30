@@ -14,8 +14,60 @@ body {
 }
 
 button,
+input,
 textarea {
     font: inherit
+}
+
+.pair-page {
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: 20px
+}
+
+.pair-card {
+    width: min(100%, 400px);
+    padding: 30px;
+    background: white;
+    border: 1px solid #e4e3db;
+    border-radius: 13px
+}
+
+.pair-card h1 {
+    font-family: "DM Serif Display", serif;
+    font-weight: 400
+}
+
+.pair-card p {
+    color: #74776d;
+    font-size: 14px;
+    line-height: 1.6
+}
+
+.pair-card label,
+.pair-card input {
+    display: block;
+    width: 100%;
+    margin-bottom: 12px
+}
+
+.pair-card input {
+    border: 1px solid #e4e3db;
+    border-radius: 7px;
+    padding: 10px
+}
+
+.pair-card .error {
+    margin: 15px 0 0
+}
+
+.sign-out {
+    border: 0;
+    background: none;
+    color: #74776d;
+    text-align: left;
+    padding: 11px
 }
 
 button {

@@ -9,6 +9,7 @@ export interface Config {
   maxTokens: number;
   port: number;
   host: string;
+  allowedHosts: string[];
 }
 
 function positiveInteger(value: string | undefined, fallback: number, name: string): number {
@@ -50,5 +51,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxTokens,
     port,
     host: env.HOST || "127.0.0.1",
+    allowedHosts: (env.TEACUP_ALLOWED_HOSTS || "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean),
   };
 }

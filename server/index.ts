@@ -3,11 +3,15 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createApp } from "./app.js";
 import { readConfig } from "./config.js";
 import { openHarness } from "./harness.js";
+import { Auth } from "./auth.js";
 
 const config = readConfig();
+const auth = new Auth(config.dataDir);
 const harness = await openHarness(config);
 const { server, sockets } = createApp(harness, path.resolve("dist/client"), {
   llmConfigured: Boolean(config.baseUrl && config.model),
+  auth,
+  allowedHosts: config.allowedHosts,
 });
 server.listen(config.port, config.host, () => {
   console.log(`Teacup listening on ${config.host}:${config.port}`);

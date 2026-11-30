@@ -1,10 +1,12 @@
 import { createServer } from "node:http";
+import { isIP } from "node:net";
 import path from "node:path";
 import express from "express";
 import { WebSocket, WebSocketServer } from "ws";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, Cursor, EntryId, Harness } from "@earendil-works/pi-durable";
 import type { ServerEvent } from "../shared/protocol.js";
+import { Auth } from "./auth.js";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Unexpected server error";
@@ -15,23 +17,32 @@ function parseId(value: string): ConversationId {
   return Number(value) as ConversationId;
 }
 
-function validOrigin(host: string | undefined, origin: string | undefined): boolean {
-  if (!host) return false;
+function validOrigin(host: string | undefined, origin: string | undefined, allowedHosts: string[]): boolean {
+  if (!host || !/^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d{1,5})?$/i.test(host)) return false;
   try {
-    const hostname = new URL(`http://${host}`).hostname;
-    if (!["localhost", "127.0.0.1", "[::1]"].includes(hostname)) return false;
+    const hostUrl = new URL(`http://${host}`);
+    const hostname = hostUrl.hostname.toLowerCase();
+    const octets = hostname.split(".").map(Number);
+    const privateIp = isIP(hostname) === 4 && (octets[0] === 10
+      || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
+      || (octets[0] === 192 && octets[1] === 168)
+      || octets[0] === 127);
+    if (!privateIp && !["localhost", "[::1]"].includes(hostname) && !allowedHosts.includes(hostname)) return false;
     if (!origin) return true;
     const url = new URL(origin);
-    return ["http:", "https:"].includes(url.protocol) && url.host === host;
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password
+      && url.origin === origin && url.host === new URL(`${url.protocol}//${host}`).host;
   } catch {
     return false;
   }
 }
 
-export function createApp(harness: Harness, staticDir: string, options: { llmConfigured?: boolean } = {}) {
+export function createApp(harness: Harness, staticDir: string, options: { auth: Auth; allowedHosts?: string[]; llmConfigured?: boolean }) {
   const app = express();
   const server = createServer(app);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+  const socketSessions = new Map<WebSocket, string>();
+  const allowedHosts = options.allowedHosts ?? [];
   const send = (socket: WebSocket, event: ServerEvent) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(event));
   };
@@ -56,14 +67,49 @@ export function createApp(harness: Harness, staticDir: string, options: { llmCon
   };
 
   app.use((req, res, next) => {
-    if (!validOrigin(req.headers.host, req.headers.origin)) {
-      res.status(403).json({ error: "Access is restricted to localhost and same-origin requests" });
+    if (!validOrigin(req.headers.host, req.headers.origin, allowedHosts)
+      || (!["GET", "HEAD"].includes(req.method) && !req.headers.origin)) {
+      res.status(403).json({ error: "Invalid host or origin" });
       return;
     }
     next();
   });
   app.use(express.json({ limit: "1mb" }));
   app.get("/api/health", (_req, res) => res.json({ ok: true, llmConfigured: options.llmConfigured ?? true }));
+  app.post("/api/auth/pair", (req, res) => {
+    const result = options.auth.pair(req.body?.code);
+    if (result === "limited") {
+      res.status(429).json({ error: "Too many attempts. Try again in a minute." });
+      return;
+    }
+    if (result === "invalid") {
+      res.status(401).json({ error: "Invalid pairing code." });
+      return;
+    }
+    res.setHeader("Set-Cookie", options.auth.cookie(result.token, result.expires, req.headers.origin?.startsWith("https:") === true));
+    res.json({ ok: true });
+  });
+  app.use("/api", (req, res, next) => {
+    if (!options.auth.session(req)) {
+      res.status(401).json({ error: "Pair this browser to continue." });
+      return;
+    }
+    next();
+  });
+  app.get("/api/auth/session", (_req, res) => res.json({ ok: true }));
+  app.post("/api/auth/logout", (req, res) => {
+    const session = options.auth.session(req);
+    if (!session) {
+      res.status(401).json({ error: "Pair this browser to continue." });
+      return;
+    }
+    options.auth.revoke(session);
+    for (const [socket, hash] of socketSessions) {
+      if (hash === session.hash) socket.close(1008, "Session revoked");
+    }
+    res.setHeader("Set-Cookie", options.auth.cookie("", 0, req.headers.origin?.startsWith("https:") === true));
+    res.json({ ok: true });
+  });
   app.get("/api/sessions", async (_req, res) => res.json({ ids: await list() }));
   app.post("/api/sessions", async (_req, res) => {
     const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
@@ -109,11 +155,23 @@ export function createApp(harness: Harness, staticDir: string, options: { llmCon
   });
 
   server.on("upgrade", (req, socket, head) => {
-    if (req.url !== "/api/live" || !req.headers.origin || !validOrigin(req.headers.host, req.headers.origin)) {
+    const session = options.auth.session(req);
+    if (req.url !== "/api/live" || !req.headers.origin || !validOrigin(req.headers.host, req.headers.origin, allowedHosts) || !session) {
       socket.destroy();
       return;
     }
-    sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit("connection", ws));
+    sockets.handleUpgrade(req, socket, head, (ws) => {
+      socketSessions.set(ws, session.hash);
+      let expiry: ReturnType<typeof setTimeout>;
+      const scheduleExpiry = () => {
+        const remaining = session.expires - Date.now();
+        if (remaining <= 0) ws.close(1008, "Session expired");
+        else expiry = setTimeout(scheduleExpiry, Math.min(remaining, 2_147_483_647));
+      };
+      scheduleExpiry();
+      ws.once("close", () => { clearTimeout(expiry); socketSessions.delete(ws); });
+      sockets.emit("connection", ws);
+    });
   });
   sockets.on("connection", (socket) => {
     let watch: Awaited<ReturnType<Awaited<ReturnType<typeof requireConversation>>["watch"]>> | undefined;
