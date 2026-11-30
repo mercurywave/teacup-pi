@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import {
+  ArrowRight,
+  Coffee,
+  LoaderCircle,
+  MessageCircle,
+  Plus,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Square,
+  Trash2,
+  UserRound,
+  X,
+} from "lucide-react";
 import type { HistoryPage, ServerEvent } from "../shared/protocol.js";
 
 interface Snapshot {
@@ -187,37 +201,37 @@ export function App() {
   return (
     <div className="layout">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-icon">T</span><strong>teacup</strong></div>
-        <button className="new-chat" onClick={() => void createChat()} disabled={creating}>+ <span>New chat</span></button>
+        <div className="brand"><span className="brand-icon"><Coffee size={20} strokeWidth={1.8} /></span><strong>teacup</strong></div>
+        <button className="new-chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /><span>New chat</span></button>
         <div className="sidebar-label">YOUR CHATS</div>
         <nav aria-label="Chats">
-          {ids.map((id) => <button key={id} className={`chat-link ${selected === id ? "active" : ""}`} onClick={() => select(id)}><span>◫</span> Chat {id}</button>)}
+          {ids.map((id) => <button key={id} className={`chat-link ${selected === id ? "active" : ""}`} onClick={() => select(id)}><MessageCircle size={15} /><span>Chat {id}</span></button>)}
           {!ids.length && <p className="empty-sidebar">Your conversations will appear here.</p>}
         </nav>
       </aside>
       <main className="main">
         <header><strong>{selected === null ? "Welcome to Teacup" : `Chat ${selected}`}</strong></header>
-        {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
+        {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
         <div className="conversation" ref={scrollRef} onScroll={(event) => {
           const element = event.currentTarget;
           atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
         }}>
-          {selected === null ? <div className="welcome"><div className="welcome-icon">✳</div><h1>A little help goes a long way.</h1><p>Start a new chat to build, explore, and get things done in your workspace.</p><button className="primary" onClick={() => void createChat()} disabled={creating}>Start a conversation <span>→</span></button></div> :
+          {selected === null ? <div className="welcome"><div className="welcome-icon"><Sparkles size={30} strokeWidth={1.7} /></div><h1>A little help goes a long way.</h1><p>Start a new chat to build, explore, and get things done in your workspace.</p><button className="primary" onClick={() => void createChat()} disabled={creating}><span>Start a conversation</span><ArrowRight size={15} /></button></div> :
             <div className="thread">
               {snapshot?.hasMore && <button className="load-more" onClick={() => void loadEarlier()} disabled={loadingHistory}>{loadingHistory ? "Loading…" : "Load earlier messages"}</button>}
               {!snapshot && <p className="muted">{connected ? "Loading chat…" : "Reconnecting…"}</p>}
-              {snapshot && !snapshot.entries.length && !busy && <div className="thread-empty"><div className="welcome-icon">✳</div><h1>What are we working on?</h1><p>Ask a question or describe a task. Your agent can read, edit, and run commands in the workspace.</p></div>}
+              {snapshot && !snapshot.entries.length && !busy && <div className="thread-empty"><div className="welcome-icon"><Sparkles size={30} strokeWidth={1.7} /></div><h1>What are we working on?</h1><p>Ask a question or describe a task. Your agent can read, edit, and run commands in the workspace.</p></div>}
               {snapshot?.entries.map((entry) => <Entry key={entry.id} entry={entry} />)}
               {typeof partial.content !== "undefined" && text(partial.content) && <Message role="assistant" content={text(partial.content)} />}
-              {tools.map((tool, i) => <div className="tool-live" key={String(tool.callId ?? i)}><span className="spinner">◌</span> {String(tool.name ?? "Tool")} · {String(tool.status ?? "running")}{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
-              {busy && !text(partial.content) && !tools.length && <div className="thinking"><span className="spinner">◌</span> Agent is working…</div>}
+              {tools.map((tool, i) => <div className="tool-live" key={String(tool.callId ?? i)}><LoaderCircle className="spinner" size={14} /> <span>{String(tool.name ?? "Tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
+              {busy && !text(partial.content) && !tools.length && <div className="thinking"><LoaderCircle className="spinner" size={14} /> Agent is working</div>}
               {queued.map((item, i) => <div className="tool-live" key={String(item.id ?? i)}>Queued: {text(item.content)}</div>)}
               {typeof failure.reason === "string" && <div className="run-failure">Run {failure.reason.replaceAll("_", " ")}{typeof failure.detail === "string" ? `: ${failure.detail}` : ""}</div>}
             </div>}
         </div>
         {selected !== null && <div className="composer-wrap"><form className="composer" onSubmit={submit}>
           <textarea aria-label="Message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Ask anything, or describe a task…" rows={3} disabled={Boolean(pending)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
-          <div className="composer-actions"><span>{pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span><div>{busy && <button type="button" className="stop" onClick={() => void stop()}>Stop</button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}>Discard retry</button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}>Retry</button></> : <button className="send" disabled={!draft.trim() || sending || !connected}>Send ↑</button>}</div></div>
+          <div className="composer-actions"><span>{pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={!draft.trim() || sending || !connected}><span>Send</span><Send size={13} /></button>}</div></div>
         </form></div>}
       </main>
     </div>
@@ -237,5 +251,5 @@ function Entry({ entry }: { entry: EntryRecord }) {
   })}</>;
 }
 function Message({ role, content }: { role: "user" | "assistant"; content: string }) {
-  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? "Y" : "✳"}</div><div><div className="message-label">{role === "user" ? "You" : "Teacup"}</div><div className="message-content">{content}</div></div></article>;
+  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? <UserRound size={15} /> : <Sparkles size={16} />}</div><div><div className="message-label">{role === "user" ? "You" : "Teacup"}</div><div className="message-content">{content}</div></div></article>;
 }

@@ -19,6 +19,7 @@
     "@earendil-works/pi-ai": "1.6.1",
     "@earendil-works/pi-durable": "1.6.1",
     "express": "^5.1.0",
+    "lucide-react": "^1.84.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "ws": "^8.18.3"
