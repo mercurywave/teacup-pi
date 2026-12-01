@@ -59,7 +59,15 @@ function validOrigin(host: string | undefined, origin: string | undefined, allow
   }
 }
 
-export function createApp(harness: Harness, staticDir: string, options: { auth: Auth; dataDir: string; allowedHosts?: string[]; llmConfigured?: boolean; plugins?: PluginManager }) {
+export function createApp(harness: Harness, staticDir: string, options: {
+  auth: Auth;
+  dataDir: string;
+  allowedHosts?: string[];
+  llmConfigured?: boolean;
+  plugins?: PluginManager;
+  getStartupFailure?: () => Promise<string | null>;
+  retryStartup?: () => void | Promise<void>;
+}) {
   const app = express();
   const server = createServer(app);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
@@ -87,6 +95,11 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
   };
   const broadcastSessions = async () => {
     const event: ServerEvent = { type: "sessions", ids: await list() };
+    for (const socket of sockets.clients) send(socket, event);
+  };
+  const broadcastStartupFailure = async () => {
+    const failure = await (options.getStartupFailure?.() ?? Promise.resolve(null));
+    const event: ServerEvent = { type: "startup-failure", failure };
     for (const socket of sockets.clients) send(socket, event);
   };
 
@@ -150,6 +163,18 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
     plugins: options.plugins?.list() ?? [],
     error: options.plugins?.registryError,
   }));
+  app.get("/api/startup-failure", async (_req, res) => {
+    const failure = await (options.getStartupFailure?.() ?? Promise.resolve(null));
+    res.json({ failure });
+  });
+  app.post("/api/startup-failure/retry", async (_req, res) => {
+    if (options.llmConfigured === false) {
+      res.status(503).json({ error: "LLM is not configured. Set LLM_BASE_URL and LLM_MODEL to enable retry." });
+      return;
+    }
+    res.json({ accepted: true });
+    void options.retryStartup?.();
+  });
   app.get("/api/soul", async (_req, res) => res.json({ content: await readSoul(options.dataDir) }));
   app.put("/api/soul", async (req, res) => {
     const content: unknown = req.body?.content;
@@ -308,5 +333,5 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
     socket.on("close", () => enqueue(async () => { if (watch) await watch.stop(); }));
     socket.on("error", (error) => console.error("WebSocket failed:", error));
   });
-  return { app, server, sockets, pluginSockets, broadcastSessions };
+  return { app, server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailure };
 }

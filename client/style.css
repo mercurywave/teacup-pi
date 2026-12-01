@@ -84,6 +84,34 @@ button:disabled {
     height: 100dvh
 }
 
+.startup-failure-banner {
+    position: fixed;
+    top: 12px;
+    left: 272px;
+    right: 12px;
+    z-index: 20;
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 12px 14px;
+    background: #fff7ed;
+    border: 1px solid #d8a55b;
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(48, 47, 42, .12)
+}
+
+.startup-failure-content {
+    min-width: 0;
+    flex: 1
+}
+
+.startup-failure-detail {
+    max-height: 180px;
+    overflow: auto;
+    margin: 8px 0 0;
+    white-space: pre-wrap
+}
+
 .sidebar {
     width: 260px;
     flex-shrink: 0;

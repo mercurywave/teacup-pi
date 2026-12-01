@@ -1,16 +1,13 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type { Harness } from "@earendil-works/pi-durable";
+import { clearStartupFailure, writeStartupFailure } from "./startup-failure.js";
 
 const OUTPUT_LIMIT = 16000;
 
 export async function runStartup(
   dataDir: string,
-  harness: Harness,
-  notifySessions: () => Promise<void>,
+  broadcastStartupFailure: () => Promise<void>,
   signal: AbortSignal,
 ): Promise<void> {
   const workspace = path.join(dataDir, "workspace");
@@ -20,7 +17,12 @@ export async function runStartup(
     try {
       await lstat(script);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        if (signal.aborted) return;
+        await clearStartupFailure(dataDir);
+        await broadcastStartupFailure();
+        return;
+      }
       throw error;
     }
     if (signal.aborted) return;
@@ -57,17 +59,14 @@ export async function runStartup(
   } catch (error) {
     failure = `Could not access or run startup.js: ${error instanceof Error ? error.message : String(error)}`;
   }
-  if (!failure || signal.aborted) return;
+  if (signal.aborted) return;
+  if (!failure) {
+    await clearStartupFailure(dataDir);
+    await broadcastStartupFailure();
+    return;
+  }
 
   console.error("Startup script failed:", failure);
-  const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
-  try {
-    await conversation.submit({
-      type: "input",
-      content: `The workspace startup script (${script}) failed while Teacup was starting. Please investigate and attempt to fix the error, then explain what went wrong and what you changed. The script runs on every server start.\n\n${failure}`,
-      requestId: randomUUID(),
-    }, context);
-  } finally {
-    await notifySessions();
-  }
+  await writeStartupFailure(dataDir, failure);
+  await broadcastStartupFailure();
 }

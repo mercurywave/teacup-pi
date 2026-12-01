@@ -146,6 +146,8 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(null);
   const [pluginReload, setPluginReload] = useState(0);
   const [soulOpened, setSoulOpened] = useState(false);
+  const [startupFailure, setStartupFailure] = useState<string | null>(null);
+  const [retryingStartup, setRetryingStartup] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const selectedRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -175,6 +177,38 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
     void refresh();
     return () => { active = false; clearTimeout(timer); };
   }, [onUnauthorized]);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const response = await fetch("/api/startup-failure");
+        if (response.status === 401) { onUnauthorized(); return; }
+        if (!response.ok) throw new Error(`Could not load startup state (${response.status})`);
+        const result = await response.json() as { failure: string | null };
+        if (active) setStartupFailure(result.failure);
+      } catch {
+        // Ignore load errors
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, [onUnauthorized]);
+
+  async function retryStartup() {
+    setRetryingStartup(true);
+    try {
+      const response = await fetch("/api/startup-failure/retry", { method: "POST" });
+      if (response.status === 401) { setRetryingStartup(false); onUnauthorized(); return; }
+      if (!response.ok) {
+        setRetryingStartup(false);
+        throw new Error(`Could not retry startup (${response.status})`);
+      }
+    } catch {
+      setRetryingStartup(false);
+      setError("Could not retry startup. Try restarting the server.");
+    }
+  }
 
   const select = useCallback((id: number) => {
     selectedRef.current = id;
@@ -215,6 +249,10 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
               inbox: value.view.docs["pi.inbox"],
             }));
           } else if (value.type === "error") setError(value.message);
+          else if (value.type === "startup-failure") {
+            setStartupFailure(value.failure);
+            setRetryingStartup(false);
+          }
         } catch {
           setError("Received an invalid update from the server.");
         }
@@ -342,6 +380,13 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
   const plugin = plugins.find((item) => item.id === selectedPlugin);
   return (
     <div className="layout">
+      {startupFailure && <div className="startup-failure-banner" role="alert">
+        <div className="startup-failure-content">
+          <strong>Startup script failed</strong>
+          <pre className="startup-failure-detail">{startupFailure}</pre>
+        </div>
+        <button className="primary" onClick={() => void retryStartup()} disabled={retryingStartup}>{retryingStartup ? "Retrying..." : "Retry startup"}</button>
+      </div>}
       <aside className="sidebar">
         <div className="brand"><img className="brand-icon" src="/teacup.svg" alt="" /><strong>teacup</strong></div>
         <button className="new-chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /><span>New chat</span></button>

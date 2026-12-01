@@ -7,26 +7,54 @@ import { Auth } from "./auth.js";
 import { runStartup } from "./startup.js";
 import { PluginManager } from "./plugins.js";
 import { closePluginControl, openPluginControl } from "./plugin-control.js";
+import { initializeStartupFailure, readStartupFailure } from "./startup-failure.js";
 
 const config = readConfig();
 const auth = new Auth(config.dataDir);
 const harness = await openHarness(config);
 const plugins = new PluginManager(config.dataDir, config.port);
 const control = await openPluginControl(config.dataDir, plugins);
-const { server, sockets, pluginSockets, broadcastSessions } = createApp(harness, path.resolve("dist/client"), {
+await initializeStartupFailure(config.dataDir);
+
+const getStartupFailure = () => readStartupFailure(config.dataDir);
+
+const { server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailure: broadcastStartupFailureRef } = createApp(harness, path.resolve("dist/client"), {
   llmConfigured: Boolean(config.baseUrl && config.model),
   auth,
   dataDir: config.dataDir,
   allowedHosts: config.allowedHosts,
   plugins,
+  getStartupFailure,
+  retryStartup: () => {
+    if (startupRetry) return startupRetry;
+    const newAbort = new AbortController();
+    startupRetry = (async () => {
+      try {
+        await runStartup(config.dataDir, broadcastStartupFailureRef, newAbort.signal);
+      } catch (error) {
+        console.error("Startup retry failed:", error);
+      }
+      if (!newAbort.signal.aborted) {
+        try { await plugins.reload(); }
+        catch (error) { console.error("Plugin registry failed:", error); }
+      }
+      startupRetry = undefined;
+    })();
+    return startupRetry;
+  },
 });
+
+// Alias for use in the initial startup phase (same function)
+const broadcastStartupFailure = broadcastStartupFailureRef;
+
 const startupAbort = new AbortController();
 let startup: Promise<void> | undefined;
+let startupRetry: Promise<void> | undefined;
 server.listen(config.port, config.host, () => {
   console.log(`Teacup listening on ${config.host}:${config.port}`);
   if (!startupAbort.signal.aborted) {
     startup = (async () => {
-      try { await runStartup(config.dataDir, harness, broadcastSessions, startupAbort.signal); }
+      try { await runStartup(config.dataDir, broadcastStartupFailure, startupAbort.signal); }
       catch (error) { console.error("Startup recovery failed:", error); }
       if (!startupAbort.signal.aborted) {
         try { await plugins.reload(); }

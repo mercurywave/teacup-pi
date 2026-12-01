@@ -12,6 +12,7 @@ export interface ImageAttachment {
 
 export type ServerEvent =
   | { type: "sessions"; ids: number[] }
+  | { type: "startup-failure"; failure: string | null }
   | { type: "view"; id: number; view: ConversationView }
   | { type: "error"; message: string };
 
