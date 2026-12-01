@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   ArrowRight,
   BookHeart,
   LoaderCircle,
   MessageCircle,
+  Paperclip,
   PanelsTopLeft,
   Plus,
   RotateCcw,
@@ -15,7 +18,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import type { HistoryPage, PluginStatus, ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type HistoryPage, type ImageAttachment, type PluginStatus, type ServerEvent } from "../shared/protocol.js";
 
 interface Snapshot {
   id: number;
@@ -24,7 +27,23 @@ interface Snapshot {
   live: unknown;
   inbox: unknown;
 }
-interface PendingMessage { id: string; chatId: number; content: string }
+interface DraftImage extends ImageAttachment { name: string; size: number }
+interface PendingMessage { id: string; chatId: number; content: string; images: DraftImage[] }
+
+function readImage(file: File): Promise<DraftImage> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.onload = () => {
+      if (typeof reader.result !== "string" || !reader.result.includes(",")) {
+        reject(new Error(`Could not read ${file.name}`));
+        return;
+      }
+      resolve({ type: "image", mimeType: file.type, data: reader.result.slice(reader.result.indexOf(",") + 1), name: file.name, size: file.size });
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
@@ -115,6 +134,8 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
+  const [images, setImages] = useState<DraftImage[]>([]);
+  const [readingImages, setReadingImages] = useState(false);
   const [pending, setPending] = useState<PendingMessage | null>(null);
   const [sending, setSending] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -128,6 +149,7 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
   const socketRef = useRef<WebSocket | null>(null);
   const selectedRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
 
@@ -244,18 +266,40 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
     setSending(true);
     setError("");
     try {
-      await post(`/api/sessions/${message.chatId}/messages`, { content: message.content, requestId: message.id });
+      await post(`/api/sessions/${message.chatId}/messages`, {
+        content: message.content, requestId: message.id,
+        images: message.images.map(({ type, mimeType, data }) => ({ type, mimeType, data })),
+      });
       setPending(null);
       setDraft((current) => current === message.content ? "" : current);
+      setImages((current) => current === message.images ? [] : current);
     } catch (failure) {
       setError(`${failure instanceof Error ? failure.message : "Message failed"}. Retry uses the same request ID.`);
     } finally { setSending(false); }
   }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (selected === null || !draft.trim() || pending || sending) return;
+    if (selected === null || (!draft.trim() && !images.length) || pending || sending || readingImages || !connected) return;
     const id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-    void sendMessage({ id, chatId: selected, content: draft });
+    void sendMessage({ id, chatId: selected, content: draft, images });
+  }
+  async function attachImages(files: FileList | null) {
+    if (!files?.length) return;
+    const selectedFiles = Array.from(files);
+    if (images.length + selectedFiles.length > MAX_IMAGES
+      || images.reduce((total, image) => total + image.size, 0) + selectedFiles.reduce((total, file) => total + file.size, 0) > MAX_IMAGE_BYTES
+      || selectedFiles.some((file) => !IMAGE_TYPES.some((type) => type === file.type) || !file.size)) {
+      setError("Choose up to 4 JPEG, PNG, GIF or WebP images, 5 MiB total.");
+      return;
+    }
+    setReadingImages(true);
+    setError("");
+    try {
+      const loaded = await Promise.all(selectedFiles.map(readImage));
+      setImages((current) => [...current, ...loaded]);
+    }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Could not read images"); }
+    finally { setReadingImages(false); }
   }
   async function loadEarlier() {
     if (!snapshot?.entries.length || loadingHistory) return;
@@ -337,7 +381,9 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
         </div>
         {selected !== null && <div className="composer-wrap"><form className="composer" onSubmit={submit}>
           <textarea aria-label="Message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Ask anything, or describe a task…" rows={3} disabled={Boolean(pending)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
-          <div className="composer-actions"><span>{pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={!draft.trim() || sending || !connected}><span>Send</span><Send size={13} /></button>}</div></div>
+          {images.length > 0 && <div className="attachments">{images.map((image, index) => <div className="attachment" key={`${image.name}-${index}`}><img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} /><button type="button" aria-label={`Remove ${image.name}`} disabled={Boolean(pending) || readingImages} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={14} /></button></div>)}</div>}
+          <input ref={imageInputRef} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden onChange={(event) => { void attachImages(event.target.files); event.target.value = ""; }} />
+          <div className="composer-actions"><div><button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button><span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span></div><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected}><span>Send</span><Send size={13} /></button>}</div></div>
         </form></div>}
       </main>
       {soulOpened && <SoulEditor hidden={page !== "soul"} />}
@@ -408,7 +454,7 @@ function SoulEditor({ hidden }: { hidden: boolean }) {
 
 function Entry({ entry }: { entry: EntryRecord }) {
   return <>{entry.model?.map((message, index) => {
-    if (message.role === "user") return <Message key={index} role="user" content={text(message.content)} />;
+    if (message.role === "user") return <Message key={index} role="user" content={text(message.content)} images={typeof message.content === "string" ? [] : message.content.filter((part) => part.type === "image")} />;
     if (message.role === "assistant") {
       const calls = message.content.filter((part) => part.type === "toolCall");
       const content = text(message.content) || message.errorMessage || "";
@@ -418,6 +464,6 @@ function Entry({ entry }: { entry: EntryRecord }) {
     return null;
   })}</>;
 }
-function Message({ role, content }: { role: "user" | "assistant"; content: string }) {
-  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? <UserRound size={15} /> : <Sparkles size={16} />}</div><div><div className="message-label">{role === "user" ? "You" : "Teacup"}</div><div className="message-content">{content}</div></div></article>;
+export function Message({ role, content, images = [] }: { role: "user" | "assistant"; content: string; images?: ImageAttachment[] }) {
+  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? <UserRound size={15} /> : <Sparkles size={16} />}</div><div className="message-body"><div className="message-label">{role === "user" ? "You" : "Teacup"}</div><div className="message-content">{role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown> : content}</div>{images.length > 0 && <div className="message-images">{images.map((image, index) => <img key={index} src={`data:${image.mimeType};base64,${image.data}`} alt={`Attached image ${index + 1}`} />)}</div>}</div></article>;
 }

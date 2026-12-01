@@ -225,6 +225,75 @@ test("persists the soul and applies changes to system prompts in existing chats"
   assert.match(system(4), /Persist after restart/);
 });
 
+test("sends image attachments to the model and persists them in chat history", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-images-"));
+  const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+  const model = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
+    const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const base = { id: "image-test", object: "chat.completion.chunk", created: 1, model: "mock" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "Seen." }, finish_reason: null }] }));
+    res.write(frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
+    res.end("data: [DONE]\n\n");
+  });
+  const modelPort = await listen(model);
+  const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${modelPort}/v1`, LLM_MODEL: "mock" });
+  let harness = await openHarness(config);
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const cookie = await pair(base, dataDir);
+  const headers = { Cookie: cookie, Origin: base, "Content-Type": "application/json" };
+  const created = await fetch(`${base}/api/sessions`, { method: "POST", headers });
+  const { id } = await created.json() as { id: number };
+  const send = (body: object, authHeaders = headers) => fetch(`${base}/api/sessions/${id}/messages`, {
+    method: "POST", headers: authHeaders, body: JSON.stringify(body),
+  });
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aX8AAAAASUVORK5CYII=";
+  const image = { type: "image", mimeType: "image/png", data };
+  const input = { content: "", requestId: "image-1", images: [image] };
+  assert.equal((await send(input, { ...headers, Cookie: "" })).status, 401);
+  assert.equal((await send({ ...input, images: [{ ...image, mimeType: "image/jpeg" }] })).status, 400);
+  assert.equal((await send({ ...input, images: [{ ...image, data: "not-base64" }] })).status, 400);
+  assert.equal((await send({ ...input, images: Array(5).fill(image) })).status, 400);
+  const oversized = Buffer.alloc(5 * 1024 * 1024 + 1);
+  Buffer.from(data, "base64").copy(oversized);
+  assert.equal((await send({ ...input, images: [{ ...image, data: oversized.toString("base64") }] })).status, 400);
+  assert.equal((await send({ ...input, images: [] })).status, 400);
+  const first = await send(input);
+  assert.equal(first.status, 202);
+  assert.deepEqual(await (await send(input)).json(), await first.json());
+  const conversation = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
+  assert.ok(conversation);
+  await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  assert.deepEqual(bodies[0].messages.find((item) => item.role === "user")?.content, [
+    { type: "image_url", image_url: { url: `data:image/png;base64,${data}` } },
+  ]);
+  await new Promise<void>((resolve) => app.server.close(() => resolve()));
+  await harness.close(BACKGROUND_CONTEXT);
+  harness = await openHarness(config);
+  const restored = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
+  assert.ok(restored);
+  const entries = await restored.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT);
+  const userMessages = entries.items.flatMap((entry) => entry.model ?? []).filter((item) => item.role === "user");
+  assert.equal(userMessages.length, 1);
+  assert.deepEqual(userMessages[0].content, [image]);
+  await restored.submit({ type: "input", content: "What did I attach?", requestId: "image-2" }, BACKGROUND_CONTEXT);
+  await restored.waitForIdle(BACKGROUND_CONTEXT);
+  assert.deepEqual(bodies[1].messages.find((item) => item.role === "user")?.content, [
+    { type: "image_url", image_url: { url: `data:image/png;base64,${data}` } },
+  ]);
+});
+
 test("synchronizes chats, runs coding tools, deduplicates messages and survives reopening SQLite", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-test-"));
   const bodies: Array<Record<string, unknown>> = [];

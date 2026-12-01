@@ -7,7 +7,7 @@ import httpProxy from "http-proxy";
 import { WebSocket, WebSocketServer } from "ws";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, Cursor, EntryId, Harness } from "@earendil-works/pi-durable";
-import type { ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type ImageAttachment, type ServerEvent } from "../shared/protocol.js";
 import { Auth } from "./auth.js";
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 import type { PluginManager } from "./plugins.js";
@@ -19,6 +19,24 @@ function message(error: unknown): string {
 function parseId(value: string): ConversationId {
   if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Error("Invalid chat ID");
   return Number(value) as ConversationId;
+}
+
+function validImage(value: unknown): value is ImageAttachment {
+  if (typeof value !== "object" || value === null) return false;
+  const image = value as Record<string, unknown>;
+  if (image.type !== "image" || typeof image.mimeType !== "string"
+    || !IMAGE_TYPES.some((type) => type === image.mimeType) || typeof image.data !== "string"
+    || image.data.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4
+    || /[^A-Za-z0-9+/=]/.test(image.data)) return false;
+  const bytes = Buffer.from(image.data, "base64");
+  if (!bytes.length || bytes.length > MAX_IMAGE_BYTES || bytes.toString("base64") !== image.data) return false;
+  switch (image.mimeType) {
+    case "image/jpeg": return bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
+    case "image/png": return bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    case "image/gif": return ["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString("ascii"));
+    case "image/webp": return bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+    default: return false;
+  }
 }
 
 function validOrigin(host: string | undefined, origin: string | undefined, allowedHosts: string[]): boolean {
@@ -104,6 +122,7 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
       else res.destroy();
     });
   });
+  app.use("/api/sessions/:id/messages", express.json({ limit: "8mb" }));
   app.use(express.json({ limit: "1mb" }));
   app.get("/api/health", (_req, res) => res.json({ ok: true, llmConfigured: options.llmConfigured ?? true }));
   app.post("/api/auth/pair", (req, res) => {
@@ -178,14 +197,18 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
       res.status(503).json({ error: "LLM is not configured. Set LLM_BASE_URL and LLM_MODEL to enable messages." });
       return;
     }
-    const { content, requestId } = req.body ?? {};
-    if (typeof content !== "string" || !content.trim() || content.length > 100000 ||
+    const { content, requestId, images = [] } = req.body ?? {};
+    if (typeof content !== "string" || content.length > 100000 ||
+        !Array.isArray(images) || images.length > MAX_IMAGES || !images.every(validImage) ||
+        (!content.trim() && images.length === 0) ||
+        images.reduce((total, image: ImageAttachment) => total + Buffer.byteLength(image.data, "base64"), 0) > MAX_IMAGE_BYTES ||
         typeof requestId !== "string" || !/^[a-zA-Z0-9-]{1,100}$/.test(requestId)) {
-      res.status(400).json({ error: "A message and valid request ID are required" });
+      res.status(400).json({ error: "A message, valid images (up to 4, 5 MiB total), and valid request ID are required" });
       return;
     }
     const conversation = await requireConversation(parseId(req.params.id));
-    const submission = await conversation.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
+    const input = images.length ? [...(content.trim() ? [{ type: "text" as const, text: content }] : []), ...images] : content;
+    const submission = await conversation.submit({ type: "input", content: input, requestId, whenBusy: "followUp" }, context);
     res.status(202).json({ submissionId: submission.id });
   });
   app.post("/api/sessions/:id/stop", async (req, res) => {
@@ -198,6 +221,10 @@ export function createApp(harness: Harness, staticDir: string, options: { auth: 
   app.get("/", (_req, res) => res.sendFile(path.join(staticDir, "index.html")));
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error("Request failed:", error);
+    if (typeof error === "object" && error !== null && "type" in error && error.type === "entity.too.large") {
+      res.status(413).json({ error: "Request is too large" });
+      return;
+    }
     res.status(500).json({ error: message(error) });
   });
 

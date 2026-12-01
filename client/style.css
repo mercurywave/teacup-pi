@@ -374,12 +374,105 @@ header strong {
     margin: 3px 0 9px
 }
 
+.message-body {
+    min-width: 0
+}
+
 .message-content {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     line-height: 1.7;
     font-size: 14px;
     color: #4e524b
+}
+
+.assistant .message-content {
+    white-space: normal
+}
+
+.assistant .message-content > :first-child {
+    margin-top: 0
+}
+
+.assistant .message-content > :last-child {
+    margin-bottom: 0
+}
+
+.assistant .message-content pre {
+    max-width: 100%;
+    overflow: auto;
+    padding: 12px;
+    border-radius: 7px;
+    background: #f1f3ee
+}
+
+.assistant .message-content code {
+    font-size: .9em
+}
+
+.assistant .message-content blockquote {
+    margin-left: 0;
+    padding-left: 14px;
+    border-left: 3px solid #e4ece1;
+    color: #74776d
+}
+
+.assistant .message-content table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse
+}
+
+.assistant .message-content th,
+.assistant .message-content td {
+    border: 1px solid #e4e3db;
+    padding: 4px 8px
+}
+
+.assistant .message-content img {
+    max-width: 100%;
+    height: auto
+}
+
+.message-images,
+.attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 8px 0
+}
+
+.message-images img {
+    max-width: min(100%, 300px);
+    max-height: 300px;
+    object-fit: contain;
+    border-radius: 7px
+}
+
+.attachment {
+    position: relative
+}
+
+.attachment img {
+    display: block;
+    width: 72px;
+    height: 72px;
+    object-fit: cover;
+    border-radius: 7px
+}
+
+.attachment button {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
+    color: #343a32;
+    padding: 3px
 }
 
 .tool-result,
