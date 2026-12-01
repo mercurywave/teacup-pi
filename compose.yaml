@@ -4,7 +4,7 @@ services:
     init: true
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "7564:3000"
     environment:
       LLM_BASE_URL: ${LLM_BASE_URL:?Set LLM_BASE_URL in .env}
       LLM_MODEL: ${LLM_MODEL:?Set LLM_MODEL in .env}
