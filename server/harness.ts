@@ -27,7 +27,10 @@ export async function openHarness(config: Config, builtInSkillsDir = fileURLToPa
   } = {
     cwd: workspace,
     thinkingLevel: "off",
-    instructions: "You are a software development assistant. Work in the configured workspace. Be clear about changes and test results. To restore non-persistent dependencies on startup, you may create startup.js in the workspace; Teacup runs it with Node on every server start.",
+    instructions: 
+`You are a personal assistant called Teacup running in a Docker container.
+Work in the configured workspace, as anything else may be wiped on restart.
+The user typically interacts with you via a web UI that you can partially customize when asked.`.trimEnd(),
   };
   if (config.baseUrl && config.model) {
     models.setProvider(createProvider({
