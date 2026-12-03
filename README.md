@@ -44,6 +44,17 @@ If present, `workspace/startup.js` runs with Node.js as the container user on ev
 
 Use **Agent soul** in the sidebar to edit `SOUL.md` as Markdown. It starts empty and is included alongside the baseline instructions in the system prompt for every chat, including existing chats. Saved changes (or edits made directly to the file) apply on the next model request, including subsequent requests in an active run; an already in-flight request is not changed. Clearing the file removes the soul section. The file is shared by all chats and browsers, so concurrent saves can overwrite each other. Soul contents are sent to the configured model provider and may remain in chat history.
 
+### Foreground sub-agents
+
+Teacup provides a `subagent` tool for focused, foreground work. The tool accepts an optional
+`general`, `explorer`, `reviewer`, or `tester` role and a task, creates a task-owned child
+conversation, waits for its answer, and returns the answer to the parent agent. Child agents
+use the shared workspace and configured model, cannot delegate to another sub-agent, and are
+aborted if the parent tool run is stopped or fails.
+
+Live nested calls appear inline below the parent tool activity. The child transcript is retained
+durably and replay-safe request IDs prevent duplicate submissions after a restart.
+
 ### Skills
 
 Put standard Pi/Agent Skills in `/data/skills/<skill-name>/SKILL.md`, for example:

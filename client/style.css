@@ -542,6 +542,12 @@ header strong {
     content: " ";
 }
 
+.nested-tool {
+    margin-left: 65px;
+    border-left: 2px solid #dfe4da;
+    padding-left: 12px
+}
+
 @keyframes spin {
     to { transform: rotate(360deg) }
 }

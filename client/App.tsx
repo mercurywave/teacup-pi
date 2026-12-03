@@ -374,6 +374,7 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
   const partial = record(generation.message);
   const failure = record(live.runFailure);
   const tools = Array.isArray(live.tools) ? live.tools.map(record) : [];
+  const nestedTools = Array.isArray(live.nestedTools) ? live.nestedTools.map(record) : [];
   const inbox = record(snapshot?.inbox);
   const queued = Array.isArray(inbox.items) ? inbox.items.map(record).filter((item) => item.mode !== "write") : [];
   const busy = live.run !== undefined;
@@ -419,6 +420,7 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
               {snapshot?.entries.map((entry) => <Entry key={entry.id} entry={entry} />)}
               {typeof partial.content !== "undefined" && text(partial.content) && <Message role="assistant" content={text(partial.content)} />}
               {tools.map((tool, i) => <div className="tool-live" key={String(tool.callId ?? i)}><LoaderCircle className="spinner" size={14} /> <span>{String(tool.name ?? "Tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
+              {nestedTools.map((tool, i) => <div className="tool-live nested-tool" key={String(tool.callId ?? i)}>{tool.status === "done" ? <Sparkles size={14} /> : <LoaderCircle className={tool.status === "running" ? "spinner" : ""} size={14} />} <span>Nested: {String(tool.name ?? "tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
               {busy && !text(partial.content) && !tools.length && <div className="thinking"><LoaderCircle className="spinner" size={14} /> Agent is working</div>}
               {queued.map((item, i) => <div className="tool-live" key={String(item.id ?? i)}>Queued: {text(item.content)}</div>)}
               {typeof failure.reason === "string" && <div className="run-failure">Run {failure.reason.replaceAll("_", " ")}{typeof failure.detail === "string" ? `: ${failure.detail}` : ""}</div>}
