@@ -7,6 +7,7 @@ import {
   BookHeart,
   LoaderCircle,
   MessageCircle,
+  Moon,
   Paperclip,
   PanelsTopLeft,
   Plus,
@@ -14,6 +15,7 @@ import {
   Send,
   Sparkles,
   Square,
+  Sun,
   Trash2,
   UserRound,
   X,
@@ -76,7 +78,16 @@ const post = <T,>(url: string, body?: unknown) => request<T>(url, {
   body: JSON.stringify(body ?? {}),
 });
 
+type ThemeMode = "light" | "dark";
+
+function getInitialTheme(): ThemeMode {
+  const stored = localStorage.getItem("teacup-theme");
+  if (stored === "light" || stored === "dark") return stored;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
 export function App() {
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -98,6 +109,13 @@ export function App() {
 
   useEffect(() => { void checkSession(); }, [checkSession]);
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#171916" : "#f6f5f1");
+    localStorage.setItem("teacup-theme", theme);
+  }, [theme]);
+
   async function pair(event: FormEvent) {
     event.preventDefault();
     setChecking(true);
@@ -111,7 +129,7 @@ export function App() {
     } finally { setChecking(false); }
   }
 
-  if (authenticated) return <Chat onUnauthorized={() => setAuthenticated(false)} />;
+  if (authenticated) return <Chat theme={theme} setTheme={setTheme} onUnauthorized={() => setAuthenticated(false)} />;
   return <main className="pair-page"><div className="pair-card">
     <img className="brand-icon" src="/teacup.svg" alt="" />
     <h1>Welcome to Teacup</h1>
@@ -127,7 +145,7 @@ export function App() {
   </div></main>;
 }
 
-function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
+function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme: React.Dispatch<React.SetStateAction<ThemeMode>>; onUnauthorized: () => void }) {
   const [ids, setIds] = useState<number[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -403,6 +421,16 @@ function Chat({ onUnauthorized }: { onUnauthorized: () => void }) {
           {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
         </div>
         <button className={`chat-link ${page === "soul" ? "active" : ""}`} onClick={() => { setSoulOpened(true); setPage("soul"); }}><BookHeart size={15} /><span>Agent soul</span></button>
+        <button
+          type="button"
+          className="theme-toggle"
+          onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
+          aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          aria-pressed={theme === "dark"}
+        >
+          {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+        </button>
         <button className="sign-out" onClick={() => void logout()}>Sign out</button>
       </aside>
       <main className="main" hidden={page !== "chat"}>
