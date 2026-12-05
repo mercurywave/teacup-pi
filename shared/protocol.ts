@@ -10,8 +10,13 @@ export interface ImageAttachment {
   data: string;
 }
 
+export interface ChatSummary {
+  id: number;
+  createdAt: string | null;
+}
+
 export type ServerEvent =
-  | { type: "sessions"; ids: number[] }
+  | { type: "sessions"; ids: ChatSummary[] }
   | { type: "startup-failure"; failure: string | null }
   | { type: "view"; id: number; view: ConversationView }
   | { type: "error"; message: string };

@@ -347,8 +347,8 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
   const created = await fetch(`${base}/api/sessions`, { method: "POST", headers: { Origin: base, Cookie: cookie } });
   assert.equal(created.status, 201);
   const { id } = await created.json() as { id: number };
-  await waitFor(() => first.events.some((event) => event.type === "sessions" && event.ids.includes(id))
-    && second.events.some((event) => event.type === "sessions" && event.ids.includes(id)), "both session lists");
+  await waitFor(() => [first, second].every(({ events }) => events.some((event) => event.type === "sessions"
+    && event.ids.some((chat) => chat.id === id && typeof chat.createdAt === "string"))), "both session lists");
   first.socket.send(JSON.stringify({ open: id }));
   second.socket.send(JSON.stringify({ open: id }));
   await waitFor(() => first.events.some((event) => event.type === "view" && event.id === id)

@@ -21,7 +21,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type HistoryPage, type ImageAttachment, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type ChatSummary, type HistoryPage, type ImageAttachment, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 
 interface Snapshot {
   id: number;
@@ -46,6 +46,17 @@ function readImage(file: File): Promise<DraftImage> {
     };
     reader.readAsDataURL(file);
   });
+}
+
+function chatLabel(chat: ChatSummary): string {
+  if (!chat.createdAt) return `Chat ${chat.id}`;
+  const date = new Date(chat.createdAt);
+  if (Number.isNaN(date.getTime())) return `Chat ${chat.id}`;
+  const now = new Date();
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (date.toDateString() === now.toDateString()) return time;
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return date.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" }) + `, ${time}`;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -147,7 +158,7 @@ export function App() {
 }
 
 function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme: React.Dispatch<React.SetStateAction<ThemeMode>>; onUnauthorized: () => void }) {
-  const [ids, setIds] = useState<number[]>([]);
+  const [chats, setChats] = useState<ChatSummary[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [connected, setConnected] = useState(false);
@@ -283,8 +294,8 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
         try {
           const value = JSON.parse(String(event.data)) as ServerEvent;
           if (value.type === "sessions") {
-            setIds(value.ids);
-            if (selectedRef.current === null && value.ids.length) select(value.ids[0]);
+            setChats(value.ids);
+            if (selectedRef.current === null && value.ids.length) select(value.ids[0].id);
           } else if (value.type === "view" && value.id === selectedRef.current) {
             setSnapshot((previous) => ({
               id: value.id,
@@ -438,8 +449,8 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
         <button className="new-chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /><span>New chat</span></button>
         <div className="sidebar-label">YOUR CHATS</div>
         <nav aria-label="Chats">
-          {ids.map((id) => <button key={id} className={`chat-link ${page === "chat" && selected === id ? "active" : ""}`} onClick={() => { select(id); setPage("chat"); }}><MessageCircle size={15} /><span>Chat {id}</span></button>)}
-          {!ids.length && <p className="empty-sidebar">Your conversations will appear here.</p>}
+          {chats.map((chat) => <button key={chat.id} className={`chat-link ${page === "chat" && selected === chat.id ? "active" : ""}`} onClick={() => { select(chat.id); setPage("chat"); }}><MessageCircle size={15} /><span>{chatLabel(chat)}</span></button>)}
+          {!chats.length && <p className="empty-sidebar">Your conversations will appear here.</p>}
         </nav>
         <div className="sidebar-label">APPS</div>
         <div className="plugin-list">

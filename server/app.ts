@@ -7,7 +7,7 @@ import httpProxy from "http-proxy";
 import { WebSocket, WebSocketServer } from "ws";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, Cursor, EntryId, Harness } from "@earendil-works/pi-durable";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type ImageAttachment, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type ChatSummary, type ImageAttachment, type ServerEvent } from "../shared/protocol.js";
 import { Auth } from "./auth.js";
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 import type { PluginManager } from "./plugins.js";
@@ -81,7 +81,8 @@ export function createApp(harness: Harness, staticDir: string, options: {
   const send = (socket: WebSocket, event: ServerEvent) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(event));
   };
-  const list = async () => {
+  const createdAt = new Map<number, string>();
+  const list = async (): Promise<ChatSummary[]> => {
     const ids: number[] = [];
     let cursor: Cursor | undefined;
     do {
@@ -89,7 +90,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
       ids.push(...page.items.filter((item) => !item.owner && !item.parent).map((item) => item.id));
       cursor = page.next;
     } while (cursor);
-    return ids.reverse();
+    return ids.reverse().map((id) => ({ id, createdAt: createdAt.get(id) ?? null }));
   };
   const requireConversation = async (id: ConversationId) => {
     const conversation = await harness.conversation(id, context);
@@ -220,6 +221,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
   app.get("/api/sessions", async (_req, res) => res.json({ ids: await list() }));
   app.post("/api/sessions", async (_req, res) => {
     const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
+    createdAt.set(conversation.id, new Date().toISOString());
     await broadcastSessions();
     res.status(201).json({ id: conversation.id });
   });
