@@ -417,7 +417,11 @@ test("resumes a model request interrupted by shutdown", { timeout: 30000 }, asyn
   const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
   await conversation.submit({ type: "input", content: "Continue after restart", requestId: "restart-1" }, BACKGROUND_CONTEXT);
   await waitFor(() => requests === 1, "first model request");
-  await conversation.submit({ type: "input", content: "Queued follow-up", requestId: "restart-2", whenBusy: "followUp" }, BACKGROUND_CONTEXT);
+  await conversation.submit({ type: "input", content: "Steering message", requestId: "restart-2", whenBusy: "steer" }, BACKGROUND_CONTEXT);
+  const watch = await conversation.watch(BACKGROUND_CONTEXT, { min: 100, max: 200 });
+  const inbox = watch.value.docs["pi.inbox"] as { items?: Array<{ mode?: string; content?: unknown }> } | undefined;
+  assert.ok(inbox?.items?.some((item) => item.mode === "steer" && item.content === "Steering message"));
+  await watch.stop();
   await harness.close(BACKGROUND_CONTEXT);
   harness = await openHarness(config);
   const restored = await harness.conversation(conversation.id, BACKGROUND_CONTEXT);

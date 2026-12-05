@@ -184,6 +184,8 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
   const selectedRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const restoreComposerFocus = useRef(false);
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
 
@@ -345,6 +347,13 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
     }
   }, [snapshot]);
 
+  useLayoutEffect(() => {
+    if (restoreComposerFocus.current && page === "chat" && selected !== null && !pending && !sending) {
+      restoreComposerFocus.current = false;
+      composerRef.current?.focus();
+    }
+  }, [page, pending, selected, sending]);
+
   async function createChat() {
     setCreating(true);
     try {
@@ -374,6 +383,7 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
   function submit(event: FormEvent) {
     event.preventDefault();
     if (selected === null || (!draft.trim() && !images.length) || pending || sending || readingImages || !connected) return;
+    restoreComposerFocus.current = true;
     const id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     void sendMessage({ id, chatId: selected, content: draft, images });
   }
@@ -489,12 +499,12 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
               {tools.map((tool, i) => <div className="tool-live" key={String(tool.callId ?? i)}><LoaderCircle className="spinner" size={14} /> <span>{String(tool.name ?? "Tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
               {nestedTools.map((tool, i) => <div className="tool-live nested-tool" key={String(tool.callId ?? i)}>{tool.status === "done" ? <Sparkles size={14} /> : <LoaderCircle className={tool.status === "running" ? "spinner" : ""} size={14} />} <span>Nested: {String(tool.name ?? "tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
               {busy && !text(partial.content) && !tools.length && <div className="thinking"><LoaderCircle className="spinner" size={14} /> Agent is working</div>}
-              {queued.map((item, i) => <div className="tool-live" key={String(item.id ?? i)}>Queued: {text(item.content)}</div>)}
+              {queued.map((item, i) => <div className="tool-live" key={String(item.id ?? i)}>Steering: {text(item.content)}</div>)}
               {typeof failure.reason === "string" && <div className="run-failure">Run {failure.reason.replaceAll("_", " ")}{typeof failure.detail === "string" ? `: ${failure.detail}` : ""}</div>}
             </div>}
         </div>
         {selected !== null && <div className="composer-wrap"><form className="composer" onSubmit={submit}>
-          <textarea aria-label="Message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Ask anything, or describe a task…" rows={3} disabled={Boolean(pending)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+          <textarea ref={composerRef} aria-label="Message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Ask anything, or describe a task…" rows={3} disabled={Boolean(pending)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
           {images.length > 0 && <div className="attachments">{images.map((image, index) => <div className="attachment" key={`${image.name}-${index}`}><img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} /><button type="button" aria-label={`Remove ${image.name}`} disabled={Boolean(pending) || readingImages} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={14} /></button></div>)}</div>}
           <input ref={imageInputRef} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden onChange={(event) => { void attachImages(event.target.files); event.target.value = ""; }} />
           <div className="composer-actions"><div><button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button><span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span></div><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected}><span>Send</span><Send size={13} /></button>}</div></div>

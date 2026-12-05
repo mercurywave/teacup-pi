@@ -251,7 +251,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
     }
     const conversation = await requireConversation(parseId(req.params.id));
     const input = images.length ? [...(content.trim() ? [{ type: "text" as const, text: content }] : []), ...images] : content;
-    const submission = await conversation.submit({ type: "input", content: input, requestId, whenBusy: "followUp" }, context);
+    const submission = await conversation.submit({ type: "input", content: input, requestId, whenBusy: "steer" }, context);
     res.status(202).json({ submissionId: submission.id });
   });
   app.post("/api/sessions/:id/stop", async (req, res) => {
