@@ -30,6 +30,7 @@ const { server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailu
   plugins,
   routines,
   getStartupFailure,
+  onRoutineRun: () => { void broadcastSessions(); },
   retryStartup: () => {
     if (startupRetry) return startupRetry;
     const newAbort = new AbortController();

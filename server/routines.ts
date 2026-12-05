@@ -88,6 +88,7 @@ export class RoutineManager {
   private harness?: Harness;
   private readonly jobs = new Map<string, Cron>();
   private readonly running = new Set<string>();
+  private onRun?: () => void;
 
   constructor(dataDir: string) {
     this.db = new DatabaseSync(path.join(dataDir, "config", "routines.sqlite"));
@@ -118,6 +119,10 @@ export class RoutineManager {
 
   attachHarness(harness: Harness): void {
     this.harness = harness;
+  }
+
+  setOnRun(onRun: () => void): void {
+    this.onRun = onRun;
   }
 
   start(): void {
@@ -242,6 +247,7 @@ export class RoutineManager {
     try {
       const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" } }, context);
       chatId = conversation.id;
+      this.onRun?.();
       const submission = await conversation.submit({
         type: "input",
         content: routine.prompt,

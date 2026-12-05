@@ -67,6 +67,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
   llmConfigured?: boolean;
   plugins?: PluginManager;
   routines?: RoutineManager;
+  onRoutineRun?: () => void;
   getStartupFailure?: () => Promise<string | null>;
   retryStartup?: () => void | Promise<void>;
 }) {
@@ -348,5 +349,6 @@ export function createApp(harness: Harness, staticDir: string, options: {
     socket.on("close", () => enqueue(async () => { if (watch) await watch.stop(); }));
     socket.on("error", (error) => console.error("WebSocket failed:", error));
   });
+  if (options.routines && options.onRoutineRun) options.routines.setOnRun(options.onRoutineRun);
   return { app, server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailure };
 }
