@@ -11,6 +11,7 @@ import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type ImageAttachment, type Se
 import { Auth } from "./auth.js";
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 import type { PluginManager } from "./plugins.js";
+import type { RoutineManager } from "./routines.js";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Unexpected server error";
@@ -65,6 +66,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
   allowedHosts?: string[];
   llmConfigured?: boolean;
   plugins?: PluginManager;
+  routines?: RoutineManager;
   getStartupFailure?: () => Promise<string | null>;
   retryStartup?: () => void | Promise<void>;
 }) {
@@ -184,6 +186,19 @@ export function createApp(harness: Harness, staticDir: string, options: {
     }
     await writeSoul(options.dataDir, content);
     res.json({ content });
+  });
+  app.get("/api/routines", (_req, res) => res.json({ routines: options.routines?.list() ?? [] }));
+  app.delete("/api/routines/:id", (req, res) => {
+    if (!options.routines) {
+      res.status(503).json({ error: "Routine management is unavailable." });
+      return;
+    }
+    const deleted = options.routines.delete(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: "Routine not found" });
+      return;
+    }
+    res.json({ ok: true });
   });
   app.post("/api/auth/logout", (req, res) => {
     const session = options.auth.session(req);

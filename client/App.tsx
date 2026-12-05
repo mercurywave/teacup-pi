@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import {
   ArrowRight,
   BookHeart,
+  CalendarClock,
   LoaderCircle,
   MessageCircle,
   Moon,
@@ -20,7 +21,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type HistoryPage, type ImageAttachment, type PluginStatus, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type HistoryPage, type ImageAttachment, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 
 interface Snapshot {
   id: number;
@@ -158,12 +159,14 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
   const [sending, setSending] = useState(false);
   const [creating, setCreating] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [page, setPage] = useState<"chat" | "soul" | "plugin">("chat");
+  const [page, setPage] = useState<"chat" | "soul" | "plugin" | "routines">("chat");
   const [plugins, setPlugins] = useState<PluginStatus[]>([]);
   const [pluginError, setPluginError] = useState("");
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(null);
   const [pluginReload, setPluginReload] = useState(0);
   const [soulOpened, setSoulOpened] = useState(false);
+  const [routines, setRoutines] = useState<Routine[]>([]);
+  const [routinesError, setRoutinesError] = useState("");
   const [startupFailure, setStartupFailure] = useState<string | null>(null);
   const [retryingStartup, setRetryingStartup] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
@@ -196,6 +199,20 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
     return () => { active = false; clearTimeout(timer); };
   }, [onUnauthorized]);
 
+  const loadRoutines = useCallback(async () => {
+    setRoutinesError("");
+    try {
+      const result = await request<{ routines: Routine[] }>("/api/routines");
+      setRoutines(result.routines);
+    } catch (failure) {
+      setRoutinesError(failure instanceof Error ? failure.message : "Could not load routines");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (page === "routines") void loadRoutines();
+  }, [page, loadRoutines]);
+
   useEffect(() => {
     let active = true;
     const load = async () => {
@@ -212,6 +229,16 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
     void load();
     return () => { active = false; };
   }, [onUnauthorized]);
+
+  async function deleteRoutine(id: string) {
+    if (!window.confirm("Delete this routine?")) return;
+    try {
+      await request(`/api/routines/${encodeURIComponent(id)}`, { method: "DELETE" });
+      await loadRoutines();
+    } catch (failure) {
+      setRoutinesError(failure instanceof Error ? failure.message : "Could not delete routine");
+    }
+  }
 
   async function retryStartup() {
     setRetryingStartup(true);
@@ -421,6 +448,7 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
           {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
         </div>
         <button className={`chat-link ${page === "soul" ? "active" : ""}`} onClick={() => { setSoulOpened(true); setPage("soul"); }}><BookHeart size={15} /><span>Agent soul</span></button>
+        <button className={`chat-link ${page === "routines" ? "active" : ""}`} onClick={() => setPage("routines")}><CalendarClock size={15} /><span>Routines</span></button>
         <button
           type="button"
           className="theme-toggle"
@@ -462,6 +490,28 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
         </form></div>}
       </main>
       {soulOpened && <SoulEditor hidden={page !== "soul"} />}
+      {page === "routines" && <main className="main routines-main">
+        <header><strong>Routines</strong><button onClick={() => void loadRoutines()}><RotateCcw size={14} /> Refresh</button></header>
+        <div className="routines-page">
+          <h1>Scheduled routines</h1>
+          {routinesError && <div className="error" role="alert">{routinesError}</div>}
+          {!routines.length ? <p className="muted">No routines configured.</p> : <div className="routine-list">
+            {routines.map((routine) => <article className="routine-card" key={routine.id}>
+              <div className="routine-heading">
+                <div><strong>{routine.name}</strong><small>{routine.enabled ? "Enabled" : "Disabled"}</small></div>
+                <button className="routine-delete" onClick={() => void deleteRoutine(routine.id)}><Trash2 size={14} /> Delete</button>
+              </div>
+              <dl>
+                <dt>Schedule</dt><dd><code>{routine.schedule}</code> · {routine.timezone}</dd>
+                <dt>Next run</dt><dd>{routine.nextRunAt ? new Date(routine.nextRunAt).toLocaleString() : "Not scheduled"}</dd>
+                <dt>Last run</dt><dd>{routine.lastRunAt ? new Date(routine.lastRunAt).toLocaleString() : "Never"}{routine.lastStatus ? ` · ${routine.lastStatus}` : ""}</dd>
+              </dl>
+              {routine.lastError && <pre className="routine-error">{routine.lastError}</pre>}
+              <pre className="routine-prompt">{routine.prompt}</pre>
+            </article>)}
+          </div>}
+        </div>
+      </main>}
       {page === "plugin" && <main className="main plugin-main">
         <header><strong>{plugin?.name ?? "App"}</strong>{plugin?.status === "running" && <button onClick={() => setPluginReload((value) => value + 1)}>Reload</button>}</header>
         {!plugin ? <p className="plugin-message">This app is no longer registered.</p> : plugin.status !== "running"

@@ -29,7 +29,7 @@ The Compose named volume is mounted at `/data`:
 
 ```text
 /data/chats/       SQLite harness database and SQLite sidecars
-/data/config/      pairing code and authentication sessions
+/data/config/      pairing code, authentication sessions, and scheduled routines
 /data/SOUL.md      editable agent personality and behavior instructions
 /data/skills/      shared agent skills
 /data/plugins.json optional hosted-app registry
@@ -43,6 +43,12 @@ Clone or copy projects into the workspace. For example, use the agent to clone a
 If present, `workspace/startup.js` runs with Node.js as the container user on every server start, with the workspace as its working directory. You can ask the agent to create it to restore tools or dependencies that do not survive container recreation. The server remains available while it runs; other work can overlap with it. A nonzero exit, signal, or execution error is logged and starts a new chat asking the agent to investigate, fix the problem, and explain it. The recent standard output and error are included in that chat and sent to the model provider; avoid printing secrets. If the model or recovery itself fails, check the chat and server logs. The script has the server's environment and permissions, so only use trusted startup code.
 
 Use **Agent soul** in the sidebar to edit `SOUL.md` as Markdown. It starts empty and is included alongside the baseline instructions in the system prompt for every chat, including existing chats. Saved changes (or edits made directly to the file) apply on the next model request, including subsequent requests in an active run; an already in-flight request is not changed. Clearing the file removes the soul section. The file is shared by all chats and browsers, so concurrent saves can overwrite each other. Soul contents are sent to the configured model provider and may remain in chat history.
+
+### Scheduled routines
+
+The agent can manage scheduled routines through the `list_routines` and `manage_routine` tools. Routines persist in `/data/config/routines.sqlite`, remain active across container restarts, and create a new chat thread when they run.
+
+Schedules use cron syntax and IANA timezone names. The agent can create, update, enable, disable, or delete routines; direct SQLite edits are not required. Open **Routines** in the sidebar to review them or delete them manually. The management page does not create routines.
 
 ### Foreground sub-agents
 

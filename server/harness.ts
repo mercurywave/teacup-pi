@@ -12,8 +12,13 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Config } from "./config.js";
 import { initializeSoul, readSoul } from "./soul.js";
 import { createSubagentExtension } from "./subagents.js";
+import type { RoutineManager } from "./routines.js";
 
-export async function openHarness(config: Config, builtInSkillsDir = fileURLToPath(new URL("../skills/", import.meta.url))): Promise<Harness> {
+export async function openHarness(
+  config: Config,
+  builtInSkillsDir = fileURLToPath(new URL("../skills/", import.meta.url)),
+  routines?: RoutineManager,
+): Promise<Harness> {
   const chatDir = path.join(config.dataDir, "chats");
   const workspace = path.join(config.dataDir, "workspace");
   const home = path.join(config.dataDir, "home");
@@ -61,6 +66,7 @@ The user typically interacts with you via a web UI that you can partially custom
   const registry = createRegistry();
   registry.install(CodingTools);
   registry.install(createSubagentExtension(workspace));
+  if (routines) registry.install(routines.extension());
   registry.install(defineExtension({
     name: "soul",
     sections: [section("soul", async () => (await readSoul(config.dataDir)) || undefined)],

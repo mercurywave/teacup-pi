@@ -240,6 +240,106 @@ button:disabled {
     overflow-wrap: anywhere
 }
 
+.routines-main header {
+    justify-content: space-between
+}
+
+.routines-main header button {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid #e4e3db;
+    background: #fff;
+    border-radius: 7px;
+    padding: 8px 10px
+}
+
+.routines-page {
+    width: 100%;
+    max-width: 850px;
+    margin: 0 auto;
+    padding: 35px 30px;
+    overflow: auto
+}
+
+.routines-page h1 {
+    font-family: "DM Serif Display", serif;
+    font-weight: 400
+}
+
+.routine-list {
+    display: grid;
+    gap: 12px
+}
+
+.routine-card {
+    border: 1px solid #e4e3db;
+    border-radius: 9px;
+    background: #fff;
+    padding: 16px
+}
+
+.routine-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px
+}
+
+.routine-heading strong,
+.routine-heading small {
+    display: block
+}
+
+.routine-heading small {
+    margin-top: 4px;
+    color: #74776d
+}
+
+.routine-delete {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid #d9b7a8;
+    background: #fffaf7;
+    color: #9a4f36;
+    border-radius: 7px;
+    padding: 7px 9px
+}
+
+.routine-card dl {
+    display: grid;
+    grid-template-columns: 90px 1fr;
+    gap: 7px 12px;
+    margin: 14px 0
+}
+
+.routine-card dt {
+    color: #74776d;
+    font-size: 12px
+}
+
+.routine-card dd {
+    margin: 0;
+    font-size: 12px
+}
+
+.routine-prompt,
+.routine-error {
+    max-height: 180px;
+    overflow: auto;
+    white-space: pre-wrap;
+    border-radius: 7px;
+    background: #f3f4ef;
+    padding: 10px;
+    font-size: 12px
+}
+
+.routine-error {
+    color: #9a4f36;
+    background: #fff7ed
+}
+
 .main {
     display: flex;
     flex-direction: column;
@@ -798,6 +898,38 @@ header strong {
 
 :root[data-theme="dark"] .theme-toggle:hover {
     background: #394139;
+}
+
+:root[data-theme="dark"] .routines-main header button {
+    background: #20231f;
+    border-color: #343933;
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .routine-card {
+    background: #20231f;
+    border-color: #343933
+}
+
+:root[data-theme="dark"] .routine-heading small,
+:root[data-theme="dark"] .routine-card dt {
+    color: #aaaFA4
+}
+
+:root[data-theme="dark"] .routine-delete {
+    background: #40271f;
+    border-color: #684234;
+    color: #edb5a2
+}
+
+:root[data-theme="dark"] .routine-prompt {
+    background: #222620;
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .routine-error {
+    background: #40271f;
+    color: #edb5a2
 }
 
 @media(max-width:650px) {

@@ -27,3 +27,20 @@ export interface PluginStatus {
   status: "starting" | "running" | "stopped" | "failed";
   detail?: string;
 }
+
+export interface Routine {
+  id: string;
+  name: string;
+  prompt: string;
+  schedule: string;
+  timezone: string;
+  enabled: boolean;
+  sourceConversationId: number | null;
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  lastError: string | null;
+  nextRunAt: string | null;
+  lastChatId: number | null;
+}

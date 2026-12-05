@@ -8,10 +8,14 @@ import { runStartup } from "./startup.js";
 import { PluginManager } from "./plugins.js";
 import { closePluginControl, openPluginControl } from "./plugin-control.js";
 import { initializeStartupFailure, readStartupFailure } from "./startup-failure.js";
+import { RoutineManager } from "./routines.js";
 
 const config = readConfig();
 const auth = new Auth(config.dataDir);
-const harness = await openHarness(config);
+const routines = await RoutineManager.open(config.dataDir);
+const harness = await openHarness(config, undefined, routines);
+routines.attachHarness(harness);
+routines.start();
 const plugins = new PluginManager(config.dataDir, config.port);
 const control = await openPluginControl(config.dataDir, plugins);
 await initializeStartupFailure(config.dataDir);
@@ -24,6 +28,7 @@ const { server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailu
   dataDir: config.dataDir,
   allowedHosts: config.allowedHosts,
   plugins,
+  routines,
   getStartupFailure,
   retryStartup: () => {
     if (startupRetry) return startupRetry;
@@ -77,6 +82,7 @@ async function shutdown() {
     () => closePluginControl(control, config.dataDir),
     () => plugins.shutdown(),
     () => harness.close(BACKGROUND_CONTEXT),
+    () => routines.close(),
   ]) {
     try { await close(); }
     catch (error) {
