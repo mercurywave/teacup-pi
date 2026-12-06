@@ -14,6 +14,7 @@ export interface ChatSummary {
   id: number;
   createdAt: string | null;
   title: string | null;
+  isRoutine: boolean;
 }
 
 export type ServerEvent =

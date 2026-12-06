@@ -93,7 +93,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
     } while (cursor);
     return ids.reverse().map((id) => {
       const metadata = chatMetadata.ensure(id);
-      return { id, createdAt: metadata.createdAt, title: metadata.title };
+      return { id, createdAt: metadata.createdAt, title: metadata.title, isRoutine: metadata.isRoutine };
     });
   };
   const requireConversation = async (id: ConversationId) => {

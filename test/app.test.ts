@@ -12,6 +12,7 @@ import { createApp } from "../server/app.js";
 import { Auth } from "../server/auth.js";
 import { readConfig } from "../server/config.js";
 import { openHarness } from "../server/harness.js";
+import { ChatMetadataStore } from "../server/chat-metadata.js";
 import type { ServerEvent } from "../shared/protocol.js";
 
 async function listen(server: Server): Promise<number> {
@@ -82,10 +83,18 @@ test("starts the UI and chat storage without model configuration", async (t) => 
   assert.equal(renamed.status, 200);
   assert.equal((await renamed.json() as { title: string }).title, "Project planning");
   const sessions = await fetch(`${base}/api/sessions`, { headers: { Origin: base, Cookie: cookie } });
-  const listed = await sessions.json() as { ids: Array<{ id: number; title: string; createdAt: string }> };
+  const listed = await sessions.json() as { ids: Array<{ id: number; title: string; createdAt: string; isRoutine: boolean }> };
   const chat = listed.ids.find((item) => item.id === id);
   assert.equal(chat?.title, "Project planning");
   assert.equal(typeof chat?.createdAt, "string");
+  assert.equal(chat?.isRoutine, false);
+
+  const metadataStore = new ChatMetadataStore(dataDir);
+  metadataStore.markRoutine(id);
+  const routineSessions = await fetch(`${base}/api/sessions`, { headers: { Origin: base, Cookie: cookie } });
+  const routineListed = await routineSessions.json() as { ids: Array<{ id: number; isRoutine: boolean }> };
+  assert.equal(routineListed.ids.find((item) => item.id === id)?.isRoutine, true);
+  metadataStore.close();
   const message = await fetch(`${base}/api/sessions/${id}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: base, Cookie: cookie },

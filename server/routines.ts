@@ -7,6 +7,7 @@ import type { Harness } from "@earendil-works/pi-durable";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { Cron } from "croner";
+import { ChatMetadataStore } from "./chat-metadata.js";
 
 export interface Routine {
   id: string;
@@ -85,6 +86,7 @@ function nextRun(schedule: string, timezone: string): Date | null {
 
 export class RoutineManager {
   private readonly db: DatabaseSync;
+  private readonly chatMetadata: ChatMetadataStore;
   private harness?: Harness;
   private readonly jobs = new Map<string, Cron>();
   private readonly running = new Set<string>();
@@ -92,6 +94,7 @@ export class RoutineManager {
 
   constructor(dataDir: string) {
     this.db = new DatabaseSync(path.join(dataDir, "config", "routines.sqlite"));
+    this.chatMetadata = new ChatMetadataStore(dataDir);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS routines (
         id TEXT PRIMARY KEY,
@@ -133,6 +136,7 @@ export class RoutineManager {
     for (const job of this.jobs.values()) job.stop();
     this.jobs.clear();
     this.db.close();
+    this.chatMetadata.close();
   }
 
   list(): Routine[] {
@@ -247,6 +251,7 @@ export class RoutineManager {
     try {
       const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" } }, context);
       chatId = conversation.id;
+      this.chatMetadata.markRoutine(chatId, now.toISOString());
       this.onRun?.();
       const submission = await conversation.submit({
         type: "input",

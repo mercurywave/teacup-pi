@@ -487,7 +487,7 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
         <button className="new-chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /><span>New chat</span></button>
         <div className="sidebar-label">YOUR CHATS</div>
         <nav aria-label="Chats">
-          {chats.map((chat) => <button key={chat.id} className={`chat-link ${page === "chat" && selected === chat.id ? "active" : ""}`} onClick={() => { select(chat.id); setPage("chat"); }}><MessageCircle size={15} /><span>{chatLabel(chat)}</span></button>)}
+          {chats.map((chat) => <button key={chat.id} className={`chat-link ${page === "chat" && selected === chat.id ? "active" : ""}`} onClick={() => { select(chat.id); setPage("chat"); }}>{chat.isRoutine ? <CalendarClock size={15} /> : <MessageCircle size={15} />}<span>{chatLabel(chat)}</span></button>)}
           {!chats.length && <p className="empty-sidebar">Your conversations will appear here.</p>}
         </nav>
         <div className="sidebar-label">APPS</div>
