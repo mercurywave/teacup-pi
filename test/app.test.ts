@@ -63,6 +63,7 @@ test("starts the UI and chat storage without model configuration", async (t) => 
   t.after(async () => {
     await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
     await rm(dataDir, { recursive: true, force: true });
   });
 
@@ -73,6 +74,18 @@ test("starts the UI and chat storage without model configuration", async (t) => 
   const created = await fetch(`${base}/api/sessions`, { method: "POST", headers: { Origin: base, Cookie: cookie } });
   assert.equal(created.status, 201);
   const { id } = await created.json() as { id: number };
+  const renamed = await fetch(`${base}/api/sessions/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Origin: base, Cookie: cookie },
+    body: JSON.stringify({ title: "Project planning" }),
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal((await renamed.json() as { title: string }).title, "Project planning");
+  const sessions = await fetch(`${base}/api/sessions`, { headers: { Origin: base, Cookie: cookie } });
+  const listed = await sessions.json() as { ids: Array<{ id: number; title: string; createdAt: string }> };
+  const chat = listed.ids.find((item) => item.id === id);
+  assert.equal(chat?.title, "Project planning");
+  assert.equal(typeof chat?.createdAt, "string");
   const message = await fetch(`${base}/api/sessions/${id}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: base, Cookie: cookie },
@@ -93,6 +106,7 @@ test("pairs once, protects HTTP and WebSockets, and persists and revokes session
     for (const socket of app.sockets.clients) socket.terminate();
     await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
     await rm(dataDir, { recursive: true, force: true });
   });
   assert.equal((await fetch(`${base}/api/sessions`)).status, 401);
@@ -172,6 +186,7 @@ test("persists the soul and applies changes to system prompts in existing chats"
   t.after(async () => {
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -248,6 +263,7 @@ test("sends image attachments to the model and persists them in chat history", a
   t.after(async () => {
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -330,6 +346,7 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
     for (const socket of sockets) socket.terminate();
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
   });

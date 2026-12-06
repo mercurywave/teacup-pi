@@ -13,6 +13,7 @@ export interface ImageAttachment {
 export interface ChatSummary {
   id: number;
   createdAt: string | null;
+  title: string | null;
 }
 
 export type ServerEvent =

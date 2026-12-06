@@ -414,6 +414,42 @@ header strong {
     font-size: 15px
 }
 
+.chat-header {
+    gap: 8px
+}
+
+.chat-title-edit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #74776d
+}
+
+.chat-title-edit:hover {
+    background: #eceee8;
+    color: #3f5b48
+}
+
+.chat-title-input {
+    min-width: 0;
+    max-width: 520px;
+    height: 34px;
+    padding: 6px 8px;
+    border: 1px solid #cbd3c6;
+    border-radius: 6px;
+    background: #fff;
+    color: #2f332d;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700
+}
+
 .conversation {
     overflow: auto;
     flex: 1
@@ -795,6 +831,21 @@ header strong {
 
 :root[data-theme="dark"] header {
     border-color: #30352f
+}
+
+:root[data-theme="dark"] .chat-title-edit {
+    color: #aaaFA4
+}
+
+:root[data-theme="dark"] .chat-title-edit:hover {
+    background: #30352f;
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .chat-title-input {
+    border-color: #454c43;
+    background: #20231f;
+    color: #dddeda
 }
 
 :root[data-theme="dark"] .chat-link,

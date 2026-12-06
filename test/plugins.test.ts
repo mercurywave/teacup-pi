@@ -89,6 +89,7 @@ test("supervises apps and proxies authenticated HTTP and WebSockets", async (t) 
     await closePluginControl(control, dataDir);
     await manager.shutdown();
     await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
     await rm(dataDir, { recursive: true, force: true });
   });
   const workspace = path.join(dataDir, "workspace");

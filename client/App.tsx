@@ -11,6 +11,7 @@ import {
   Moon,
   Paperclip,
   PanelsTopLeft,
+  Pencil,
   Plus,
   RotateCcw,
   Send,
@@ -49,6 +50,7 @@ function readImage(file: File): Promise<DraftImage> {
 }
 
 function chatLabel(chat: ChatSummary): string {
+  if (chat.title?.trim()) return chat.title;
   if (!chat.createdAt) return `Chat ${chat.id}`;
   const date = new Date(chat.createdAt);
   if (Number.isNaN(date.getTime())) return `Chat ${chat.id}`;
@@ -180,6 +182,9 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
   const [routinesError, setRoutinesError] = useState("");
   const [startupFailure, setStartupFailure] = useState<string | null>(null);
   const [retryingStartup, setRetryingStartup] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const selectedRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -275,6 +280,7 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
     setSelected(id);
     setSnapshot(null);
     setError("");
+    setEditingTitle(false);
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: id }));
   }, []);
@@ -353,6 +359,10 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
       composerRef.current?.focus();
     }
   }, [page, pending, selected, sending]);
+
+  useEffect(() => {
+    if (editingTitle) titleInputRef.current?.select();
+  }, [editingTitle]);
 
   async function createChat() {
     setCreating(true);
@@ -435,6 +445,22 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
     }
   }
 
+  async function saveTitle() {
+    if (selected === null) return;
+    const title = titleDraft.trim();
+    setEditingTitle(false);
+    if (!title) return;
+    try {
+      await request<{ id: number; title: string; createdAt: string }>(`/api/sessions/${selected}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not rename chat");
+    }
+  }
+
   const live = record(snapshot?.live);
   const generation = record(live.generation);
   const partial = record(generation.message);
@@ -445,6 +471,8 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
   const queued = Array.isArray(inbox.items) ? inbox.items.map(record).filter((item) => item.mode !== "write") : [];
   const busy = live.run !== undefined;
   const plugin = plugins.find((item) => item.id === selectedPlugin);
+  const selectedChat = chats.find((chat) => chat.id === selected);
+  const selectedTitle = selectedChat ? chatLabel(selectedChat) : selected === null ? "Welcome to Teacup" : `Chat ${selected}`;
   return (
     <div className="layout">
       {startupFailure && <div className="startup-failure-banner" role="alert">
@@ -483,7 +511,28 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
         <button className="sign-out" onClick={() => void logout()}>Sign out</button>
       </aside>
       <main className="main" hidden={page !== "chat"}>
-        <header><strong>{selected === null ? "Welcome to Teacup" : `Chat ${selected}`}</strong></header>
+        <header className="chat-header">
+          {editingTitle && selected !== null ? <input
+            ref={titleInputRef}
+            className="chat-title-input"
+            aria-label="Chat title"
+            value={titleDraft}
+            maxLength={200}
+            onChange={(event) => setTitleDraft(event.target.value)}
+            onBlur={() => void saveTitle()}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+              if (event.key === "Escape") setEditingTitle(false);
+            }}
+          /> : <strong>{selectedTitle}</strong>}
+          {selected !== null && !editingTitle && <button
+            type="button"
+            className="chat-title-edit"
+            aria-label="Edit chat title"
+            title="Edit chat title"
+            onClick={() => { setTitleDraft(selectedTitle); setEditingTitle(true); }}
+          ><Pencil size={14} /></button>}
+        </header>
         {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
         <div className="conversation" ref={scrollRef} onScroll={(event) => {
           const element = event.currentTarget;

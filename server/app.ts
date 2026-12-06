@@ -12,6 +12,7 @@ import { Auth } from "./auth.js";
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 import type { PluginManager } from "./plugins.js";
 import type { RoutineManager } from "./routines.js";
+import { ChatMetadataStore } from "./chat-metadata.js";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Unexpected server error";
@@ -78,10 +79,10 @@ export function createApp(harness: Harness, staticDir: string, options: {
   const pluginSockets = new Map<Duplex, string>();
   const proxy = httpProxy.createProxyServer({});
   const allowedHosts = options.allowedHosts ?? [];
+  const chatMetadata = new ChatMetadataStore(options.dataDir);
   const send = (socket: WebSocket, event: ServerEvent) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(event));
   };
-  const createdAt = new Map<number, string>();
   const list = async (): Promise<ChatSummary[]> => {
     const ids: number[] = [];
     let cursor: Cursor | undefined;
@@ -90,7 +91,10 @@ export function createApp(harness: Harness, staticDir: string, options: {
       ids.push(...page.items.filter((item) => !item.owner && !item.parent).map((item) => item.id));
       cursor = page.next;
     } while (cursor);
-    return ids.reverse().map((id) => ({ id, createdAt: createdAt.get(id) ?? null }));
+    return ids.reverse().map((id) => {
+      const metadata = chatMetadata.ensure(id);
+      return { id, createdAt: metadata.createdAt, title: metadata.title };
+    });
   };
   const requireConversation = async (id: ConversationId) => {
     const conversation = await harness.conversation(id, context);
@@ -221,9 +225,22 @@ export function createApp(harness: Harness, staticDir: string, options: {
   app.get("/api/sessions", async (_req, res) => res.json({ ids: await list() }));
   app.post("/api/sessions", async (_req, res) => {
     const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
-    createdAt.set(conversation.id, new Date().toISOString());
+    const createdAt = new Date().toISOString();
+    chatMetadata.ensure(conversation.id, createdAt);
     await broadcastSessions();
     res.status(201).json({ id: conversation.id });
+  });
+  app.put("/api/sessions/:id", async (req, res) => {
+    const id = parseId(req.params.id);
+    await requireConversation(id as ConversationId);
+    const title = req.body?.title;
+    if (typeof title !== "string" || !title.trim() || title.trim().length > 200) {
+      res.status(400).json({ error: "Chat title must be between 1 and 200 characters" });
+      return;
+    }
+    const metadata = chatMetadata.setTitle(id, title.trim());
+    await broadcastSessions();
+    res.json({ id, title: metadata.title, createdAt: metadata.createdAt });
   });
   app.get("/api/sessions/:id/entries", async (req, res) => {
     const conversation = await requireConversation(parseId(req.params.id));
@@ -352,5 +369,5 @@ export function createApp(harness: Harness, staticDir: string, options: {
     socket.on("error", (error) => console.error("WebSocket failed:", error));
   });
   if (options.routines && options.onRoutineRun) options.routines.setOnRun(options.onRoutineRun);
-  return { app, server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailure };
+  return { app, server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailure, closeChatMetadata: () => chatMetadata.close() };
 }
