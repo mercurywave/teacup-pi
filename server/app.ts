@@ -545,6 +545,15 @@ export function createApp(harness: Harness, staticDir: string, options: {
       }
       // A client may follow its selected bot across, so the subscription carries both.
       const nextBot = "botId" in command && command.botId !== undefined ? resolveBot(command.botId as number | string) ?? bot : bot;
+      // `open: 0` means "stop watching and follow this bot": a brand-new bot has no chats to open,
+      // and the sessions event that follows tells the client what to select.
+      if (command.open === 0) {
+        if (watch) await watch.stop();
+        watch = undefined;
+        bot = nextBot;
+        send(socket, { type: "sessions", ids: await list(nextBot), botId: nextBot.id });
+        return;
+      }
       const id = parseId(String(command.open));
       const conversation = await requireBotConversation(id, nextBot);
       if (watch) await watch.stop();

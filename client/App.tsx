@@ -208,6 +208,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [pending, setPending] = useState<PendingMessage | null>(null);
   const [sending, setSending] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [newBotOpen, setNewBotOpen] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [page, setPage] = useState<"chat" | "soul" | "plugin" | "routines">("chat");
   const [plugins, setPlugins] = useState<PluginStatus[]>([]);
@@ -220,6 +221,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [retryingStartup, setRetryingStartup] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
+  const [newBotName, setNewBotName] = useState("");
+  const [newBotSlug, setNewBotSlug] = useState("");
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const selectedRef = useRef<number | null>(null);
@@ -229,6 +232,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const chatsMenuRef = useRef<HTMLDivElement | null>(null);
+  const newBotMenuRef = useRef<HTMLDivElement | null>(null);
   const restoreComposerFocus = useRef(false);
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
@@ -531,6 +535,43 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: 0, botId: id }));
   }
 
+  /**
+   * Creates a bot through the backend and switches to it. The `bots` event the server broadcasts
+   * adds it to the sidebar; the session switch is what loads its chats.
+   */
+  async function createBot(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = newBotName.trim();
+    const slug = newBotSlug.trim();
+    if (!name || creating) return;
+    setCreating(true);
+    setError("");
+    try {
+      const bot = await post<{ id: number }>("/api/bots", slug ? { name, slug } : { name });
+      setNewBotOpen(false);
+      setNewBotName("");
+      setNewBotSlug("");
+      chooseBot(bot.id);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create bot");
+    } finally { setCreating(false); }
+  }
+
+  // The new-bot pop-over closes on outside clicks and Escape, exactly like the chat dropdown.
+  useEffect(() => {
+    if (!newBotOpen) return;
+    const close = (event: MouseEvent) => {
+      if (!newBotMenuRef.current?.contains(event.target as Node)) setNewBotOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setNewBotOpen(false); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [newBotOpen]);
+
   // The chat dropdown closes when you click outside it, exactly like a native menu.
   useEffect(() => {
     if (!chatsOpen) return;
@@ -570,7 +611,44 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       </div>}
       <aside className="sidebar">
         <div className="brand"><img className="brand-icon" src="/teacup.svg" alt="" /><strong>teacup</strong></div>
-        <div className="sidebar-label">YOUR BOTS</div>
+        <div className="sidebar-label-row">
+          <span className="sidebar-label">YOUR BOTS</span>
+          <button
+            type="button"
+            className="sidebar-add"
+            aria-label="Create a bot"
+            title="Create a bot"
+            aria-haspopup="dialog"
+            aria-expanded={newBotOpen}
+            onClick={() => setNewBotOpen((open) => !open)}
+          ><Plus size={13} /></button>
+          {newBotOpen && <div className="new-bot-popover" role="dialog" aria-label="Create a bot" ref={newBotMenuRef}>
+            <form onSubmit={(event) => void createBot(event)}>
+              <strong>New bot</strong>
+              <label htmlFor="new-bot-name">Name</label>
+              <input
+                id="new-bot-name"
+                value={newBotName}
+                maxLength={100}
+                placeholder="Research helper"
+                autoFocus
+                onChange={(event) => setNewBotName(event.target.value)}
+              />
+              <label htmlFor="new-bot-slug">Slug <small>optional</small></label>
+              <input
+                id="new-bot-slug"
+                value={newBotSlug}
+                maxLength={64}
+                placeholder="research-helper"
+                onChange={(event) => setNewBotSlug(event.target.value)}
+              />
+              <div className="new-bot-actions">
+                <button type="button" onClick={() => setNewBotOpen(false)} disabled={creating}>Cancel</button>
+                <button type="submit" className="primary" disabled={creating || !newBotName.trim()}>{creating ? "Creating…" : "Create bot"}</button>
+              </div>
+            </form>
+          </div>}
+        </div>
         <nav aria-label="Bots">
           {bots.map((bot) => <button key={bot.id} className={`chat-link ${botId === bot.id ? "active" : ""}`} onClick={() => chooseBot(bot.id)}><BotIcon size={15} /><span>{bot.name}</span></button>)}
           {!bots.length && <p className="empty-sidebar">Your bots will appear here.</p>}

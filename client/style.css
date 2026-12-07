@@ -146,7 +146,134 @@ button:disabled {
     font-weight: 700;
     letter-spacing: 1px;
     color: #a6a99f;
-    margin: 34px 7px 12px
+    margin: 0 7px 12px
+}
+
+.sidebar-label-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 12px
+}
+
+.sidebar-label-row .sidebar-label {
+    margin: 0
+}
+
+.sidebar-add {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #a6a99f
+}
+
+.sidebar-add:hover {
+    background: #e2e8de;
+    color: #3f5b48
+}
+
+.new-bot-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    z-index: 30;
+    width: 236px;
+    background: #fff;
+    border: 1px solid #e4e3db;
+    border-radius: 9px;
+    box-shadow: 0 10px 30px #293c2b1f;
+    padding: 12px
+}
+
+.new-bot-popover strong {
+    display: block;
+    font-size: 13px;
+    margin-bottom: 10px
+}
+
+.new-bot-popover label {
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: #a6a99f;
+    margin: 0 0 4px
+}
+
+.new-bot-popover label small {
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none
+}
+
+.new-bot-popover input {
+    display: block;
+    width: 100%;
+    margin-bottom: 10px;
+    padding: 8px 9px;
+    border: 1px solid #e4e3db;
+    border-radius: 7px;
+    background: #fff;
+    color: #302f2a;
+    font-size: 13px
+}
+
+.new-bot-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 2px
+}
+
+.new-bot-actions button {
+    border: 1px solid #e4e3db;
+    background: #fff;
+    color: #74776d;
+    border-radius: 7px;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 600
+}
+
+.new-bot-actions .primary {
+    border: 0;
+    padding: 6px 12px;
+    color: #fff
+}
+
+:root[data-theme="dark"] .sidebar-add {
+    color: #959c91
+}
+
+:root[data-theme="dark"] .sidebar-add:hover {
+    background: #2d3a31;
+    color: #b9cbbd
+}
+
+:root[data-theme="dark"] .new-bot-popover {
+    background: #20231f;
+    border-color: #343933;
+    box-shadow: 0 10px 30px #00000055;
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .new-bot-popover input {
+    background: #262a25;
+    border-color: #343933;
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .new-bot-actions button {
+    background: #262a25;
+    border-color: #343933;
+    color: #aaafa4
 }
 
 .sidebar nav {
