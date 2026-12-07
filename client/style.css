@@ -608,6 +608,14 @@ header strong {
     gap: 4px
 }
 
+.chat-header-bot-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 8px
+}
+
 .chat-header-bot {
     font-size: 13px;
     font-weight: 700;
@@ -615,8 +623,43 @@ header strong {
     max-width: 220px;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-    margin-right: 8px
+    white-space: nowrap
+}
+
+.bot-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 30;
+    min-width: 180px;
+    background: #fff;
+    border: 1px solid #e4e3db;
+    border-radius: 9px;
+    box-shadow: 0 10px 30px #293c2b1f;
+    padding: 6px
+}
+
+.chats-menu-item.danger {
+    color: #9a4f36
+}
+
+.chats-menu-item.danger:hover {
+    background: #faf0eb
+}
+
+.modal-actions .danger {
+    border: 1px solid #d9b7a8;
+    background: #fffaf7;
+    color: #9a4f36
+}
+
+.modal-actions .danger:hover {
+    background: #f4e3da;
+    color: #9a4f36
+}
+
+.modal-actions button:disabled {
+    opacity: .6
 }
 
 .header-icon {
@@ -1216,6 +1259,31 @@ header strong {
 
 :root[data-theme="dark"] .chat-header-bot {
     color: #aaafa4
+}
+
+:root[data-theme="dark"] .bot-menu {
+    background: #20231f;
+    border-color: #343933;
+    box-shadow: 0 10px 30px #00000055
+}
+
+:root[data-theme="dark"] .chats-menu-item.danger {
+    color: #edb5a2
+}
+
+:root[data-theme="dark"] .chats-menu-item.danger:hover {
+    background: #34271f
+}
+
+:root[data-theme="dark"] .modal-actions .danger {
+    background: #40271f;
+    border-color: #684234;
+    color: #edb5a2
+}
+
+:root[data-theme="dark"] .modal-actions .danger:hover {
+    background: #4a2d23;
+    color: #edb5a2
 }
 
 :root[data-theme="dark"] .chats-menu-item {

@@ -20,6 +20,7 @@ import {
   Send,
   Sparkles,
   Square,
+  MoreHorizontal,
   Sun,
   Trash2,
   UserRound,
@@ -223,6 +224,11 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [titleDraft, setTitleDraft] = useState("");
   const [newBotName, setNewBotName] = useState("");
   const [newBotSlug, setNewBotSlug] = useState("");
+  const [botMenuOpen, setBotMenuOpen] = useState(false);
+  const [renamingBot, setRenamingBot] = useState(false);
+  const [renameBotDraft, setRenameBotDraft] = useState("");
+  const [deleteBotOpen, setDeleteBotOpen] = useState(false);
+  const [deletingBot, setDeletingBot] = useState(false);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const selectedRef = useRef<number | null>(null);
@@ -233,6 +239,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const chatsMenuRef = useRef<HTMLDivElement | null>(null);
   const newBotMenuRef = useRef<HTMLDivElement | null>(null);
+  const botMenuRef = useRef<HTMLDivElement | null>(null);
+  const renameBotInputRef = useRef<HTMLInputElement | null>(null);
   const restoreComposerFocus = useRef(false);
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
@@ -429,6 +437,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     if (editingTitle) titleInputRef.current?.select();
   }, [editingTitle]);
 
+  useEffect(() => {
+    if (renamingBot) renameBotInputRef.current?.select();
+  }, [renamingBot]);
+
   async function createChat() {
     setCreating(true);
     try {
@@ -535,6 +547,44 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: 0, botId: id }));
   }
 
+  /** Renames the current bot through the backend; the `bots` broadcast updates the sidebar. */
+  async function saveBotName(event?: FormEvent) {
+    event?.preventDefault();
+    const name = renameBotDraft.trim();
+    setRenamingBot(false);
+    const current = bots.find((bot) => bot.id === botIdRef.current);
+    if (!name || !current || name === current.name) return;
+    setError("");
+    try {
+      await request(`/api/bots/${current.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not rename bot");
+    }
+  }
+
+  /**
+   * Deletes the current bot after its confirmation. The `bots` broadcast removes it from the
+   * sidebar and the selection falls back to the server's active bot. The default bot cannot be
+   * deleted, so its menu never offers this.
+   */
+  async function deleteBot() {
+    const current = bots.find((bot) => bot.id === botIdRef.current);
+    if (!current || current.slug === "bot" || deletingBot) return;
+    setDeletingBot(true);
+    setError("");
+    try {
+      await request(`/api/bots/${current.id}`, { method: "DELETE" });
+      setDeleteBotOpen(false);
+      setBotMenuOpen(false);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not delete bot");
+    } finally { setDeletingBot(false); }
+  }
+
   /**
    * Creates a bot through the backend and switches to it. The `bots` event the server broadcasts
    * adds it to the sidebar; the session switch is what loads its chats.
@@ -571,6 +621,25 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       document.removeEventListener("keydown", onKey);
     };
   }, [newBotOpen]);
+
+  // The bot menu and the delete confirmation close on outside clicks and Escape, like the others.
+  useEffect(() => {
+    if (!botMenuOpen && !deleteBotOpen) return;
+    const close = (event: MouseEvent) => {
+      if (!botMenuRef.current?.contains(event.target as Node)) { setBotMenuOpen(false); setDeleteBotOpen(false); }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (deleteBotOpen) setDeleteBotOpen(false);
+      else setBotMenuOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [botMenuOpen, deleteBotOpen]);
 
   // The chat dropdown closes when you click outside it, exactly like a native menu.
   useEffect(() => {
@@ -689,7 +758,56 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             <button type="button" className="chat-new" title="New chat" aria-label="New chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /></button>
           </div>
           <div className="chat-header-right">
-            {activeBot && <span className="chat-header-bot">{activeBot.name}</span>}
+            {activeBot && <span className="chat-header-bot-wrap">
+              {renamingBot ? <input
+                ref={renameBotInputRef}
+                className="chat-title-input"
+                aria-label="Bot name"
+                value={renameBotDraft}
+                maxLength={100}
+                onChange={(event) => setRenameBotDraft(event.target.value)}
+                onBlur={() => void saveBotName()}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.currentTarget.blur();
+                  if (event.key === "Escape") setRenamingBot(false);
+                }}
+              /> : <span className="chat-header-bot">{activeBot.name}</span>}
+              <button
+                type="button"
+                className="header-icon"
+                title="Bot options"
+                aria-label="Bot options"
+                aria-haspopup="menu"
+                aria-expanded={botMenuOpen}
+                onClick={() => setBotMenuOpen((open) => !open)}
+              ><MoreHorizontal size={16} /></button>
+              {botMenuOpen && <div className="bot-menu" role="menu" ref={botMenuRef}>
+                <button role="menuitem" className="chats-menu-item" onClick={() => {
+                  setBotMenuOpen(false);
+                  setRenameBotDraft(activeBot.name);
+                  setRenamingBot(true);
+                }}><Pencil size={14} /><span>Rename bot</span></button>
+                {activeBot.slug !== "bot" && <button role="menuitem" className="chats-menu-item danger" onClick={() => {
+                  setBotMenuOpen(false);
+                  setDeleteBotOpen(true);
+                }}><Trash2 size={14} /><span>Delete bot</span></button>}
+              </div>}
+              {deleteBotOpen && <div className="modal-backdrop">
+                <div className="modal" role="dialog" aria-modal="true" aria-labelledby="delete-bot-title" ref={botMenuRef}>
+                  <div className="modal-heading">
+                    <div>
+                      <strong id="delete-bot-title">Delete {activeBot.name}?</strong>
+                      <p>This permanently removes the bot, its {activeBot.chatCount} chat{activeBot.chatCount === 1 ? "" : "s"}, its routines, and its soul, workspace, and skills. This cannot be undone.</p>
+                    </div>
+                    <button type="button" className="modal-close" aria-label="Close" onClick={() => setDeleteBotOpen(false)} disabled={deletingBot}><X size={16} /></button>
+                  </div>
+                  <div className="modal-actions">
+                    <button type="button" onClick={() => setDeleteBotOpen(false)} disabled={deletingBot}>Cancel</button>
+                    <button type="button" className="danger" onClick={() => void deleteBot()} disabled={deletingBot}>{deletingBot ? "Deleting…" : "Delete bot"}</button>
+                  </div>
+                </div>
+              </div>}
+            </span>}
             <button
               type="button"
               className="header-icon"
