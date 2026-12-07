@@ -22,7 +22,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type ChatSummary, type HistoryPage, type ImageAttachment, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type ChatSummary, type HistoryPage, type ImageAttachment, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 
 interface Snapshot {
   id: number;
@@ -59,6 +59,31 @@ function chatLabel(chat: ChatSummary): string {
   if (date.toDateString() === now.toDateString()) return time;
   const sameYear = date.getFullYear() === now.getFullYear();
   return date.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" }) + `, ${time}`;
+}
+
+const BOT_STORAGE_KEY = "teacup-bot";
+
+/**
+ * The bot the UI is showing. It is view state, held in memory so several open front ends can follow
+ * different bots, and mirrored to localStorage only so a refresh keeps the same bot.
+ */
+function readStoredBotId(): number | null {
+  try {
+    const stored = localStorage.getItem(BOT_STORAGE_KEY);
+    if (!stored || !/^[1-9]\d*$/.test(stored)) return null;
+    return Number(stored);
+  } catch {
+    return null;
+  }
+}
+
+function storeBotId(botId: number | null): void {
+  try {
+    if (botId === null) localStorage.removeItem(BOT_STORAGE_KEY);
+    else localStorage.setItem(BOT_STORAGE_KEY, String(botId));
+  } catch {
+    // Storage is unavailable; the selection simply does not survive a reload.
+  }
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -102,6 +127,7 @@ function getInitialTheme(): ThemeMode {
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const [botId, setBotId] = useState<number | null>(readStoredBotId);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -143,7 +169,7 @@ export function App() {
     } finally { setChecking(false); }
   }
 
-  if (authenticated) return <Chat theme={theme} setTheme={setTheme} onUnauthorized={() => setAuthenticated(false)} />;
+  if (authenticated) return <Chat theme={theme} setTheme={setTheme} botId={botId} setBotId={setBotId} onUnauthorized={() => setAuthenticated(false)} />;
   return <main className="pair-page"><div className="pair-card">
     <img className="brand-icon" src="/teacup.svg" alt="" />
     <h1>Welcome to Teacup</h1>
@@ -159,7 +185,13 @@ export function App() {
   </div></main>;
 }
 
-function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme: React.Dispatch<React.SetStateAction<ThemeMode>>; onUnauthorized: () => void }) {
+function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
+  theme: ThemeMode;
+  setTheme: React.Dispatch<React.SetStateAction<ThemeMode>>;
+  botId: number | null;
+  setBotId: React.Dispatch<React.SetStateAction<number | null>>;
+  onUnauthorized: () => void;
+}) {
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -187,6 +219,8 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const selectedRef = useRef<number | null>(null);
+  const botIdRef = useRef<number | null>(botId);
+  botIdRef.current = botId;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -220,7 +254,8 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
   const loadRoutines = useCallback(async () => {
     setRoutinesError("");
     try {
-      const result = await request<{ routines: Routine[] }>("/api/routines");
+      const query = botIdRef.current === null ? "" : `?bot=${botIdRef.current}`;
+      const result = await request<{ routines: Routine[] }>(`/api/routines${query}`);
       setRoutines(result.routines);
     } catch (failure) {
       setRoutinesError(failure instanceof Error ? failure.message : "Could not load routines");
@@ -229,7 +264,7 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
 
   useEffect(() => {
     if (page === "routines") void loadRoutines();
-  }, [page, loadRoutines]);
+  }, [page, botId, loadRoutines]);
 
   useEffect(() => {
     let active = true;
@@ -282,8 +317,21 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
     setError("");
     setEditingTitle(false);
     const socket = socketRef.current;
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: id }));
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: id, botId: botIdRef.current ?? undefined }));
   }, []);
+
+  /**
+   * Adopts the bot the server reports as active when this front end has no selection yet, and keeps
+   * the stored copy in step with the selection so a reload lands on the same bot.
+   */
+  const adoptBot = useCallback((bots: BotList) => {
+    const current = botIdRef.current;
+    if (current !== null && bots.bots.some((bot) => bot.id === current)) return;
+    const next = current === null ? bots.activeBotId : bots.bots[0]?.id ?? null;
+    botIdRef.current = next;
+    storeBotId(next);
+    setBotId(next);
+  }, [setBotId]);
 
   useEffect(() => {
     let active = true;
@@ -296,15 +344,17 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
       socket.onopen = () => {
         if (!active) return;
         setConnected(true);
-        if (selectedRef.current !== null) socket.send(JSON.stringify({ open: selectedRef.current }));
+        if (selectedRef.current !== null) socket.send(JSON.stringify({ open: selectedRef.current, botId: botIdRef.current ?? undefined }));
       };
       socket.onmessage = (event) => {
         try {
           const value = JSON.parse(String(event.data)) as ServerEvent;
-          if (value.type === "sessions") {
+          if (value.type === "bots") adoptBot(value.bots);
+          else if (value.type === "sessions") {
+            if (botIdRef.current !== null && value.botId !== botIdRef.current) return;
             setChats(value.ids);
             if (selectedRef.current === null && value.ids.length) select(value.ids[0].id);
-          } else if (value.type === "view" && value.id === selectedRef.current) {
+          } else if (value.type === "view" && value.id === selectedRef.current && (botIdRef.current === null || value.botId === botIdRef.current)) {
             setSnapshot((previous) => ({
               id: value.id,
               entries: mergeEntries(previous?.id === value.id ? previous.entries : [], value.view.entries),
@@ -367,7 +417,7 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
   async function createChat() {
     setCreating(true);
     try {
-      const result = await post<{ id: number }>("/api/sessions");
+      const result = await post<{ id: number }>("/api/sessions", botId === null ? {} : { bot: botId });
       select(result.id);
       setPage("chat");
     } catch (failure) {
@@ -380,7 +430,7 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
     setError("");
     try {
       await post(`/api/sessions/${message.chatId}/messages`, {
-        content: message.content, requestId: message.id,
+        content: message.content, requestId: message.id, bot: botIdRef.current ?? undefined,
         images: message.images.map(({ type, mimeType, data }) => ({ type, mimeType, data })),
       });
       setPending(null);
@@ -420,7 +470,8 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
     const { id, entries } = snapshot;
     setLoadingHistory(true);
     try {
-      const page = await request<HistoryPage>(`/api/sessions/${id}/entries?before=${entries[0].id}`);
+      const bot = botIdRef.current === null ? "" : `&bot=${botIdRef.current}`;
+      const page = await request<HistoryPage>(`/api/sessions/${id}/entries?before=${entries[0].id}${bot}`);
       if (selectedRef.current !== id) return;
       const container = scrollRef.current;
       if (container) historyAnchor.current = { top: container.scrollTop, height: container.scrollHeight };
@@ -433,7 +484,7 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
   }
   async function stop() {
     if (selected === null) return;
-    try { await post(`/api/sessions/${selected}/stop`); }
+    try { await post(`/api/sessions/${selected}/stop`, botId === null ? {} : { bot: botId }); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "Could not stop the run"); }
   }
   async function logout() {
@@ -454,7 +505,7 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
       await request<{ id: number; title: string; createdAt: string }>(`/api/sessions/${selected}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title }),
+        body: JSON.stringify({ title, bot: botId ?? undefined }),
       });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not rename chat");
@@ -559,7 +610,7 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
           <div className="composer-actions"><div><button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button><span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span></div><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected}><span>Send</span><Send size={13} /></button>}</div></div>
         </form></div>}
       </main>
-      {soulOpened && <SoulEditor hidden={page !== "soul"} />}
+      {soulOpened && <SoulEditor hidden={page !== "soul"} botId={botId} />}
       {page === "routines" && <main className="main routines-main">
         <header><strong>Routines</strong><button onClick={() => void loadRoutines()}><RotateCcw size={14} /> Refresh</button></header>
         <div className="routines-page">
@@ -592,7 +643,8 @@ function Chat({ theme, setTheme, onUnauthorized }: { theme: ThemeMode; setTheme:
   );
 }
 
-function SoulEditor({ hidden }: { hidden: boolean }) {
+/** The soul of one bot. Reloading when the selected bot changes keeps the editor honest. */
+function SoulEditor({ hidden, botId }: { hidden: boolean; botId: number | null }) {
   const [content, setContent] = useState("");
   const [saved, setSaved] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -604,14 +656,15 @@ function SoulEditor({ hidden }: { hidden: boolean }) {
     setLoading(true);
     setError("");
     try {
-      const result = await request<{ content: string }>("/api/soul");
+      const query = botId === null ? "" : `?bot=${botId}`;
+      const result = await request<{ content: string }>(`/api/soul${query}`);
       setContent(result.content);
       setSaved(result.content);
       setLoaded(true);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not load agent soul");
     } finally { setLoading(false); }
-  }, []);
+  }, [botId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -623,7 +676,7 @@ function SoulEditor({ hidden }: { hidden: boolean }) {
       const result = await request<{ content: string }>("/api/soul", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, bot: botId ?? undefined }),
       });
       setSaved(result.content);
     } catch (failure) {

@@ -13,7 +13,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createApp } from "../server/app.js";
 import { Auth } from "../server/auth.js";
 import { readConfig } from "../server/config.js";
-import { openHarness } from "../server/harness.js";
+import { openDefaultHarness } from "./helpers.js";
 import { closePluginControl, openPluginControl, pluginControlRequest } from "../server/plugin-control.js";
 import { PluginManager, readPlugins } from "../server/plugins.js";
 
@@ -41,7 +41,8 @@ async function waitFor(fn: () => boolean | Promise<boolean>): Promise<void> {
 test("validates the registry and keeps applied apps on invalid reload", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-plugin-validation-"));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
-  await mkdir(path.join(dataDir, "workspace"));
+  const workspace = path.join(dataDir, "workspace");
+  await mkdir(workspace, { recursive: true });
   const file = path.join(dataDir, "plugins.json");
   const plugin = { id: "my-app", name: "My App", port: 4101, cwd: ".", command: [process.execPath, "-e", "setInterval(() => {}, 1000)"] };
   const registry = (plugins: unknown[]) => writeFile(file, JSON.stringify({ plugins }));
@@ -71,12 +72,12 @@ test("validates the registry and keeps applied apps on invalid reload", async (t
 
 test("supervises apps and proxies authenticated HTTP and WebSockets", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-plugin-integration-"));
-  const harness = await openHarness(readConfig({ DATA_DIR: dataDir }));
+  const { harness, bots, close } = await openDefaultHarness(readConfig({ DATA_DIR: dataDir }));
   const auth = new Auth(dataDir);
   const port = await unusedPort();
   const manager = new PluginManager(dataDir, 3000);
   const control = await openPluginControl(dataDir, manager);
-  const app = createApp(harness, dataDir, { auth, dataDir, plugins: manager });
+  const app = createApp(harness, dataDir, { auth, dataDir, bots, plugins: manager });
   app.server.listen(0, "127.0.0.1");
   await once(app.server, "listening");
   const address = app.server.address();
@@ -90,8 +91,10 @@ test("supervises apps and proxies authenticated HTTP and WebSockets", async (t) 
     await manager.shutdown();
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    close();
     await rm(dataDir, { recursive: true, force: true });
   });
+  // Hosted apps are application-level, so their code lives in the shared workspace.
   const workspace = path.join(dataDir, "workspace");
   await writeFile(path.join(workspace, "plugin.cjs"), `
 const http = require("node:http");
@@ -159,8 +162,9 @@ server.listen(Number(process.env.PORT), process.env.HOST, () => console.log("rea
 
 test("starts registered apps after workspace setup and stops them with the parent", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-plugin-startup-"));
+  // startup.js and hosted apps both resolve against the shared workspace.
   const workspace = path.join(dataDir, "workspace");
-  await mkdir(workspace);
+  await mkdir(workspace, { recursive: true });
   const port = await unusedPort();
   await writeFile(path.join(workspace, "startup.js"), `setTimeout(() => require("node:fs").writeFileSync("setup-done", ""), 250);`);
   await writeFile(path.join(workspace, "plugin.cjs"), `
@@ -209,7 +213,7 @@ setInterval(() => {}, 1000);
 
 test("cleans up a process group when its leader exits", { skip: process.platform === "win32" }, async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-plugin-group-"));
-  await mkdir(path.join(dataDir, "workspace"));
+  await mkdir(path.join(dataDir, "workspace"), { recursive: true });
   const script = `const {spawn}=require("node:child_process"); const child=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"inherit"}); child.on("spawn",()=>process.exit(0));`;
   await writeFile(path.join(dataDir, "plugins.json"), JSON.stringify({
     plugins: [{ id: "group", name: "Group", port: 4101, cwd: ".", command: [process.execPath, "-e", script] }],

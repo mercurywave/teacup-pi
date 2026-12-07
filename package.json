@@ -12,7 +12,7 @@
     "build": "tsc -p tsconfig.server.json && node -e \"const fs = require('node:fs'); fs.rmSync('dist/skills', { recursive: true, force: true }); fs.cpSync('skills', 'dist/skills', { recursive: true });\" && vite build",
     "check": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json",
     "start": "node dist/server/index.js",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node test/run.mjs"
   },
   "dependencies": {
     "@earendil-works/chord": "1.6.1",

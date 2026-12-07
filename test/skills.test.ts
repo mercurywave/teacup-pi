@@ -7,15 +7,13 @@ import path from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { readConfig } from "../server/config.js";
-import { openHarness } from "../server/harness.js";
+import { openDefaultHarness } from "./helpers.js";
 
 test("discovers persistent skills and lets the model read them in existing chats", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-skills-"));
   const builtInSkillsDir = path.join(dataDir, "built-in-skills");
   await mkdir(builtInSkillsDir);
-  const skillDir = path.join(dataDir, "skills", "review-code");
-  const skillFile = path.join(skillDir, "SKILL.md");
-  let fileToRead = skillFile;
+  let fileToRead = "";
   const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
   let requestSkill = false;
   const model = createServer(async (req, res) => {
@@ -40,9 +38,14 @@ test("discovers persistent skills and lets the model read them in existing chats
   const address = model.address();
   assert.ok(address && typeof address !== "string");
   const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LLM_MODEL: "mock" });
-  let harness = await openHarness(config, builtInSkillsDir);
+  let opened = await openDefaultHarness(config, builtInSkillsDir);
+  const skillDir = path.join(opened.bots.paths(opened.bot).skills, "review-code");
+  const skillFile = path.join(skillDir, "SKILL.md");
+  fileToRead = skillFile;
+  let harness = opened.harness;
   t.after(async () => {
     await harness.close(BACKGROUND_CONTEXT);
+    opened.close();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -73,7 +76,8 @@ test("discovers persistent skills and lets the model read them in existing chats
 
   const id = conversation.id;
   await harness.close(BACKGROUND_CONTEXT);
-  harness = await openHarness(config, builtInSkillsDir);
+  opened = await openDefaultHarness(config, builtInSkillsDir);
+  harness = opened.harness;
   const restored = await harness.conversation(id, BACKGROUND_CONTEXT);
   assert.ok(restored);
   conversation = restored;
@@ -99,7 +103,7 @@ test("discovers persistent skills and lets the model read them in existing chats
   assert.ok(system(7).includes(JSON.stringify(builtInFile).slice(1, -1)));
   assert.match(JSON.stringify(bodies[8].messages.filter((message) => message.role === "tool")), /Built-in instructions/);
 
-  const otherSkillDir = path.join(dataDir, "skills", "other-skill");
+  const otherSkillDir = path.join(opened.bots.paths(opened.bot).skills, "other-skill");
   await mkdir(otherSkillDir);
   await writeFile(path.join(otherSkillDir, "SKILL.md"), "---\nname: other-skill\ndescription: Another volume skill.\n---\n\nOther instructions.\n");
   await writeFile(skillFile, "---\nname: review-code\ndescription: Volume override.\n---\n\nVolume instructions.\n");
@@ -142,9 +146,11 @@ test("advertises the built-in dependency skill and lets the agent read it", asyn
   await once(model, "listening");
   const address = model.address();
   assert.ok(address && typeof address !== "string");
-  const harness = await openHarness(readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LLM_MODEL: "mock" }));
+  const opened = await openDefaultHarness(readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LLM_MODEL: "mock" }));
+  const harness = opened.harness;
   t.after(async () => {
     await harness.close(BACKGROUND_CONTEXT);
+    opened.close();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
   });

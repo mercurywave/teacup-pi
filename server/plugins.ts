@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { PluginStatus } from "../shared/protocol.js";
+import { sharedWorkspace } from "./bots.js";
 
 export interface Plugin {
   id: string;
@@ -28,7 +29,12 @@ export function controlAddress(dataDir: string): string {
   return path.join(dataDir, "config", "plugins.sock");
 }
 
+/**
+ * Reads and validates the app registry. Hosted apps are application-level, so app `cwd` values are
+ * resolved inside the shared workspace rather than any one bot's private workspace.
+ */
 export async function readPlugins(dataDir: string, serverPort: number): Promise<Plugin[]> {
+  const workspace = sharedWorkspace(dataDir);
   const file = path.join(dataDir, "plugins.json");
   let contents: string;
   try {
@@ -48,7 +54,6 @@ export async function readPlugins(dataDir: string, serverPort: number): Promise<
   }
   const ids = new Set<string>();
   const ports = new Set<number>([serverPort]);
-  const workspace = path.join(dataDir, "workspace");
   const plugins: Plugin[] = [];
   for (const [index, item] of value.plugins.entries()) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) throw new Error(`Plugin ${index + 1} must be an object`);
@@ -113,6 +118,8 @@ export class PluginManager {
       if (this.closing) throw new Error("Plugin supervisor is shutting down");
       let plugins: Plugin[];
       try {
+        // The shared workspace exists before the first reload, so an app's cwd can be checked.
+        await mkdir(sharedWorkspace(this.dataDir), { recursive: true });
         plugins = await readPlugins(this.dataDir, this.serverPort);
         this.registryError = undefined;
       } catch (error) {
@@ -164,7 +171,7 @@ export class PluginManager {
     };
     delete env.LLM_API_KEY;
     const child = spawn(command[0], command.slice(1), {
-      cwd: path.resolve(this.dataDir, "workspace", cwd),
+      cwd: path.resolve(sharedWorkspace(this.dataDir), cwd),
       env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32",
     });
     record.child = child;

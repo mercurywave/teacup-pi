@@ -13,7 +13,7 @@ test("persists startup failures and clears them after a successful run", async (
   });
 
   const workspace = path.join(dataDir, "workspace");
-  await mkdir(workspace);
+  await mkdir(workspace, { recursive: true });
   const script = path.join(workspace, "startup.js");
   let broadcasts = 0;
   const broadcast = async () => { broadcasts++; };
@@ -56,7 +56,7 @@ test("shutdown aborts startup without persisting a failure", async (t) => {
     await rm(dataDir, { recursive: true, force: true });
   });
   const workspace = path.join(dataDir, "workspace");
-  await mkdir(workspace);
+  await mkdir(workspace, { recursive: true });
   await writeFile(path.join(workspace, "startup.js"), `require("node:fs").writeFileSync("running", ""); setInterval(() => {}, 1000);`);
   const controller = new AbortController();
   const startup = runStartup(dataDir, async () => { assert.fail("Unexpected startup broadcast"); }, controller.signal);

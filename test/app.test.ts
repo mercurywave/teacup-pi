@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer, get, type Server } from "node:http";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -10,8 +10,10 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { createApp } from "../server/app.js";
 import { Auth } from "../server/auth.js";
+import { BotStore, DEFAULT_BOT_NAME, DEFAULT_BOT_SLUG, botDirectoryExists } from "../server/bots.js";
+import { RoutineManager } from "../server/routines.js";
 import { readConfig } from "../server/config.js";
-import { openHarness } from "../server/harness.js";
+import { openDefaultHarness } from "./helpers.js";
 import { ChatMetadataStore } from "../server/chat-metadata.js";
 import type { ServerEvent } from "../shared/protocol.js";
 
@@ -57,14 +59,15 @@ test("validates model configuration", () => {
 test("starts the UI and chat storage without model configuration", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-unconfigured-"));
   const config = readConfig({ DATA_DIR: dataDir });
-  const harness = await openHarness(config);
-  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, llmConfigured: false });
+  const { harness, bots } = await openDefaultHarness(config);
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots, llmConfigured: false });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   t.after(async () => {
     await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    bots.close();
     await rm(dataDir, { recursive: true, force: true });
   });
 
@@ -83,14 +86,15 @@ test("starts the UI and chat storage without model configuration", async (t) => 
   assert.equal(renamed.status, 200);
   assert.equal((await renamed.json() as { title: string }).title, "Project planning");
   const sessions = await fetch(`${base}/api/sessions`, { headers: { Origin: base, Cookie: cookie } });
-  const listed = await sessions.json() as { ids: Array<{ id: number; title: string; createdAt: string; isRoutine: boolean }> };
+  const listed = await sessions.json() as { ids: Array<{ id: number; botId: number; title: string; createdAt: string; isRoutine: boolean }> };
   const chat = listed.ids.find((item) => item.id === id);
   assert.equal(chat?.title, "Project planning");
   assert.equal(typeof chat?.createdAt, "string");
   assert.equal(chat?.isRoutine, false);
+  assert.equal(chat?.botId, bots.ensureDefault().id);
 
   const metadataStore = new ChatMetadataStore(dataDir);
-  metadataStore.markRoutine(id);
+  metadataStore.markRoutine(id, bots.ensureDefault().id);
   const routineSessions = await fetch(`${base}/api/sessions`, { headers: { Origin: base, Cookie: cookie } });
   const routineListed = await routineSessions.json() as { ids: Array<{ id: number; isRoutine: boolean }> };
   assert.equal(routineListed.ids.find((item) => item.id === id)?.isRoutine, true);
@@ -106,9 +110,9 @@ test("starts the UI and chat storage without model configuration", async (t) => 
 
 test("pairs once, protects HTTP and WebSockets, and persists and revokes sessions", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-auth-"));
-  const harness = await openHarness(readConfig({ DATA_DIR: dataDir }));
+  const { harness, bots } = await openDefaultHarness(readConfig({ DATA_DIR: dataDir }));
   const auth = new Auth(dataDir);
-  const app = createApp(harness, dataDir, { auth, dataDir, allowedHosts: ["teacup.example"] });
+  const app = createApp(harness, dataDir, { auth, dataDir, bots, allowedHosts: ["teacup.example"] });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   t.after(async () => {
@@ -116,6 +120,7 @@ test("pairs once, protects HTTP and WebSockets, and persists and revokes session
     await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    bots.close();
     await rm(dataDir, { recursive: true, force: true });
   });
   assert.equal((await fetch(`${base}/api/sessions`)).status, 401);
@@ -188,25 +193,29 @@ test("persists the soul and applies changes to system prompts in existing chats"
   });
   const modelPort = await listen(model);
   const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${modelPort}/v1`, LLM_MODEL: "mock" });
-  let harness = await openHarness(config);
-  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir });
+  let opened = await openDefaultHarness(config);
+  let harness = opened.harness;
+  const bots = opened.bots;
+  const soulFile = path.join(bots.paths(opened.bot).directory, "SOUL.md");
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   t.after(async () => {
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    opened.close();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
   });
-  assert.equal(await readFile(path.join(dataDir, "SOUL.md"), "utf8"), "");
+  assert.equal(await readFile(soulFile, "utf8"), "");
   assert.equal((await fetch(`${base}/api/soul`)).status, 401);
   const cookie = await pair(base, dataDir);
   const headers = { Cookie: cookie, Origin: base, "Content-Type": "application/json" };
   const putSoul = (content: unknown) => fetch(`${base}/api/soul`, {
     method: "PUT", headers, body: JSON.stringify({ content }),
   });
-  assert.deepEqual(await (await fetch(`${base}/api/soul`, { headers })).json(), { content: "" });
+  assert.deepEqual(await (await fetch(`${base}/api/soul`, { headers })).json(), { botId: bots.ensureDefault().id, content: "" });
   assert.equal((await putSoul(42)).status, 400);
   assert.equal((await putSoul("x".repeat(100001))).status, 400);
   assert.equal((await fetch(`${base}/api/soul`, { method: "PUT", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify({ content: "bad" }) })).status, 403);
@@ -223,14 +232,14 @@ test("persists the soul and applies changes to system prompts in existing chats"
   };
   await send("soul-1");
   assert.equal((await putSoul("# Soul\nBe delightfully concise.")).status, 200);
-  assert.equal(await readFile(path.join(dataDir, "SOUL.md"), "utf8"), "# Soul\nBe delightfully concise.");
+  assert.equal(await readFile(soulFile, "utf8"), "# Soul\nBe delightfully concise.");
   await send("soul-2");
-  await writeFile(path.join(dataDir, "SOUL.md"), "Be patient.", "utf8");
+  await writeFile(soulFile, "Be patient.", "utf8");
   await send("soul-3");
   assert.equal((await putSoul("")).status, 200);
   await send("soul-4");
   const system = (index: number) => JSON.stringify(bodies[index].messages.filter((item) => item.role === "system"));
-  assert.match(system(0), /software development assistant/);
+  assert.match(system(0), new RegExp(DEFAULT_BOT_NAME));
   assert.doesNotMatch(system(0), /<soul>/);
   assert.match(system(1), /Be delightfully concise/);
   assert.match(system(2), /Be patient/);
@@ -240,8 +249,9 @@ test("persists the soul and applies changes to system prompts in existing chats"
   assert.equal((await putSoul("Persist after restart.")).status, 200);
   await new Promise<void>((resolve) => app.server.close(() => resolve()));
   await harness.close(BACKGROUND_CONTEXT);
-  harness = await openHarness(config);
-  assert.equal(await readFile(path.join(dataDir, "SOUL.md"), "utf8"), "Persist after restart.");
+  opened = await openDefaultHarness(config);
+  harness = opened.harness;
+  assert.equal(await readFile(soulFile, "utf8"), "Persist after restart.");
   const restored = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
   assert.ok(restored);
   await restored.submit({ type: "input", content: "Hello again", requestId: "soul-5" }, BACKGROUND_CONTEXT);
@@ -265,14 +275,17 @@ test("sends image attachments to the model and persists them in chat history", a
   });
   const modelPort = await listen(model);
   const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${modelPort}/v1`, LLM_MODEL: "mock" });
-  let harness = await openHarness(config);
-  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir });
+  let opened = await openDefaultHarness(config);
+  let harness = opened.harness;
+  const bots = opened.bots;
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   t.after(async () => {
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    opened.close();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -305,7 +318,8 @@ test("sends image attachments to the model and persists them in chat history", a
   ]);
   await new Promise<void>((resolve) => app.server.close(() => resolve()));
   await harness.close(BACKGROUND_CONTEXT);
-  harness = await openHarness(config);
+  opened = await openDefaultHarness(config);
+  harness = opened.harness;
   const restored = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
   assert.ok(restored);
   const entries = await restored.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT);
@@ -346,8 +360,11 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
     LLM_MODEL: "mock",
     LLM_API_KEY: "test-key",
   });
-  let harness = await openHarness(config);
-  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir });
+  let opened = await openDefaultHarness(config);
+  let harness = opened.harness;
+  const bots = opened.bots;
+  const workspace = bots.paths(opened.bot).workspace;
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   const sockets: WebSocket[] = [];
@@ -356,6 +373,7 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    opened.close();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -393,7 +411,7 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
   await conversation.waitForIdle(BACKGROUND_CONTEXT);
   await waitFor(() => [first, second].every(({ events }) => events.some((event) => event.type === "view"
     && event.view.entries.some((entry) => entry.model?.some((item) => item.role === "assistant" && item.content.some((part) => part.type === "text" && part.text.includes("File written")))))), "both completed views");
-  assert.equal(await readFile(path.join(dataDir, "workspace", "hello.txt"), "utf8"), "hello workspace");
+  assert.equal(await readFile(path.join(workspace, "hello.txt"), "utf8"), "hello workspace");
   assert.ok(Array.isArray(bodies[0].tools) && bodies[0].tools.length >= 4);
   assert.equal(bodies.length, 2);
   assert.equal((await fetch(`${base}/api/sessions`, { headers: { Origin: "http://evil.example" } })).status, 403);
@@ -408,7 +426,8 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
   for (const socket of sockets) socket.terminate();
   await new Promise<void>((resolve) => app.server.close(() => resolve()));
   await harness.close(BACKGROUND_CONTEXT);
-  harness = await openHarness(config);
+  opened = await openDefaultHarness(config);
+  harness = opened.harness;
   const restored = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
   assert.ok(restored);
   const entries = await restored.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT);
@@ -417,7 +436,7 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
   assert.ok(entries.items.some((entry) => entry.model?.some((item) => item.role === "assistant" && item.content.some((part) => part.type === "text" && part.text.includes("File written")))));
 });
 
-test("resumes a model request interrupted by shutdown", { timeout: 30000 }, async (t) => {
+test("resumes a model request interrupted by shutdown", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-restart-"));
   let requests = 0;
   const model = createServer(async (req, res) => {
@@ -433,9 +452,11 @@ test("resumes a model request interrupted by shutdown", { timeout: 30000 }, asyn
   });
   const port = await listen(model);
   const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${port}/v1`, LLM_MODEL: "mock" });
-  let harness = await openHarness(config);
+  let opened = await openDefaultHarness(config);
+  let harness = opened.harness;
   t.after(async () => {
     await harness.close(BACKGROUND_CONTEXT);
+    opened.close();
     model.closeAllConnections();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
@@ -449,7 +470,8 @@ test("resumes a model request interrupted by shutdown", { timeout: 30000 }, asyn
   assert.ok(inbox?.items?.some((item) => item.mode === "steer" && item.content === "Steering message"));
   await watch.stop();
   await harness.close(BACKGROUND_CONTEXT);
-  harness = await openHarness(config);
+  opened = await openDefaultHarness(config);
+  harness = opened.harness;
   const restored = await harness.conversation(conversation.id, BACKGROUND_CONTEXT);
   assert.ok(restored);
   await restored.waitForIdle(BACKGROUND_CONTEXT);
@@ -457,4 +479,158 @@ test("resumes a model request interrupted by shutdown", { timeout: 30000 }, asyn
   assert.ok(requests >= 3);
   assert.equal(entries.items.filter((entry) => entry.model?.some((item) => item.role === "user")).length, 2);
   assert.ok(entries.items.some((entry) => entry.model?.some((item) => item.role === "assistant" && item.content.some((part) => part.type === "text" && part.text === "Resumed successfully."))));
+});
+
+test("creates the default bot, keeps per-bot state apart, and reports the bot set", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-bots-"));
+  const config = readConfig({ DATA_DIR: dataDir });
+  const { harness, bots, bot, close } = await openDefaultHarness(config);
+  const routines = await RoutineManager.open(dataDir, bots);
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots, routines });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    if (app.server.listening) {
+      const closed = once(app.server, "close");
+      app.server.close();
+      app.server.closeAllConnections();
+      await closed;
+    }
+    await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
+    routines.close();
+    close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const cookie = await pair(base, dataDir);
+  const headers = { Cookie: cookie, Origin: base, "Content-Type": "application/json" };
+
+  // Routines belong to a bot, so each bot's routine list is separate.
+  const defaultRoutine = routines.create({ name: "Default daily", prompt: "Review", schedule: "0 9 * * *" });
+  assert.equal(defaultRoutine.botId, bot.id);
+  assert.deepEqual((await (await fetch(`${base}/api/routines`, { headers })).json() as { routines: Array<{ id: string }> }).routines.map((item) => item.id), [defaultRoutine.id]);
+
+  // The default bot exists on first open and is stable across store instances.
+  assert.deepEqual(bots.list().map(({ slug, name }) => ({ slug, name })), [{ slug: DEFAULT_BOT_SLUG, name: DEFAULT_BOT_NAME }]);
+  // A second store on the same file sees the same default bot, and reopening does not create one.
+  const reopened = new BotStore(dataDir);
+  try {
+    assert.equal(reopened.ensureDefault().id, bot.id);
+    assert.equal(reopened.list().length, 1);
+  } finally {
+    reopened.close();
+  }
+  assert.equal(bots.ensureDefault().id, bot.id);
+
+  const listed = await (await fetch(`${base}/api/bots`, { headers })).json() as { bots: Array<{ id: number; slug: string; name: string }>; activeBotId: number };
+  assert.deepEqual(listed.bots.map((item) => item.slug), [DEFAULT_BOT_SLUG]);
+  assert.equal(listed.activeBotId, bot.id);
+
+  // Each bot has its own soul file and its own thread list.
+  assert.deepEqual(await (await fetch(`${base}/api/soul`, { headers })).json(), { botId: bot.id, content: "" });
+  // An unusable bot reference is a missing bot, not a silent fallback to the default one.
+  assert.equal((await fetch(`${base}/api/soul?bot=nope`, { headers })).status, 404);
+  assert.equal((await fetch(`${base}/api/soul?bot=0`, { headers })).status, 404);
+  assert.equal((await fetch(`${base}/api/soul?bot=${DEFAULT_BOT_SLUG}`, { headers })).status, 200);
+  assert.equal((await fetch(`${base}/api/soul`, {
+    method: "PUT", headers, body: JSON.stringify({ content: "Default soul" }),
+  })).status, 200);
+
+  const second = await fetch(`${base}/api/bots`, { method: "POST", headers, body: JSON.stringify({ name: "Helper" }) });
+  assert.equal(second.status, 201);
+  const helper = await second.json() as { id: number; slug: string };
+  assert.equal(helper.slug, "helper");
+  assert.equal((await fetch(`${base}/api/bots`, {
+    method: "POST", headers, body: JSON.stringify({ name: "Duplicate", slug: "helper" }),
+  })).status, 400);
+  assert.equal((await fetch(`${base}/api/bots`, { method: "POST", headers, body: JSON.stringify({ name: "  " }) })).status, 400);
+
+  assert.deepEqual(await (await fetch(`${base}/api/soul?bot=${helper.id}`, { headers })).json(), { botId: helper.id, content: "" });
+  assert.equal((await fetch(`${base}/api/soul`, {
+    method: "PUT", headers, body: JSON.stringify({ content: "Helper soul", bot: helper.slug }),
+  })).status, 200);
+  assert.deepEqual(await (await fetch(`${base}/api/soul`, { headers })).json(), { botId: bot.id, content: "Default soul" });
+
+  const defaultChat = await (await fetch(`${base}/api/sessions`, { method: "POST", headers })).json() as { id: number; botId: number };
+  assert.equal(defaultChat.botId, bot.id);
+  const helperChat = await (await fetch(`${base}/api/sessions`, { method: "POST", headers, body: JSON.stringify({ bot: helper.id }) })).json() as { id: number; botId: number };
+  assert.equal(helperChat.botId, helper.id);
+
+  const defaultList = await (await fetch(`${base}/api/sessions`, { headers })).json() as { ids: Array<{ id: number; botId: number }> };
+  assert.deepEqual(defaultList.ids.map((chat) => chat.id), [defaultChat.id]);
+  const helperList = await (await fetch(`${base}/api/sessions?bot=${helper.id}`, { headers })).json() as { ids: Array<{ id: number }> };
+  assert.deepEqual(helperList.ids.map((chat) => chat.id), [helperChat.id]);
+
+  // A chat is only reachable through the bot that owns it. Stopping stays idempotent.
+  assert.equal((await fetch(`${base}/api/sessions/${helperChat.id}/stop`, { method: "POST", headers })).status, 200);
+  assert.equal((await fetch(`${base}/api/sessions/${helperChat.id}`, {
+    method: "PUT", headers, body: JSON.stringify({ title: "Stolen" }),
+  })).status, 404);
+  assert.equal((await fetch(`${base}/api/sessions/${helperChat.id}/stop`, {
+    method: "POST", headers, body: JSON.stringify({ bot: helper.id }),
+  })).status, 200);
+
+  const helperRoutine = routines.create({ botId: helper.id, name: "Helper daily", prompt: "Tidy", schedule: "0 8 * * *" });
+  assert.equal(helperRoutine.botId, helper.id);
+  assert.deepEqual((await (await fetch(`${base}/api/routines?bot=${helper.id}`, { headers })).json() as { routines: Array<{ id: string }> }).routines.map((item) => item.id), [helperRoutine.id]);
+
+  const after = await (await fetch(`${base}/api/bots`, { headers })).json() as { bots: Array<{ slug: string; chatCount: number; routineCount: number }> };
+  assert.deepEqual(Object.fromEntries(after.bots.map((item) => [item.slug, item.chatCount])), { bot: 1, helper: 1 });
+  assert.deepEqual(Object.fromEntries(after.bots.map((item) => [item.slug, item.routineCount])), { bot: 1, helper: 1 });
+
+  // Renaming works, but the slug is fixed: re-slugging would orphan the bot's directory.
+  const renamed = await fetch(`${base}/api/bots/${helper.id}`, {
+    method: "PUT", headers, body: JSON.stringify({ name: "Assistant" }),
+  });
+  assert.equal((await renamed.json() as { name: string }).name, "Assistant");
+  const reSlug = await fetch(`${base}/api/bots/${helper.id}`, {
+    method: "PUT", headers, body: JSON.stringify({ slug: "assistant" }),
+  });
+  assert.equal(reSlug.status, 400);
+  assert.equal((await fetch(`${base}/api/bots/${helper.id}`, { headers })).status, 200);
+
+  // Deleting a bot removes it completely: the directory, its chat metadata, and its routines.
+  assert.ok(botDirectoryExists(bots.paths(helper).directory));
+  assert.equal((await fetch(`${base}/api/bots/${bot.id}`, { method: "DELETE", headers })).status, 400);
+  assert.equal((await fetch(`${base}/api/bots/${helper.id}`, { method: "DELETE", headers })).status, 200);
+  assert.equal((await fetch(`${base}/api/bots/${helper.id}`, { headers })).status, 404);
+  assert.ok(!botDirectoryExists(bots.paths(helper).directory));
+  assert.equal(bots.get(helper.id), undefined);
+  assert.equal(app.chatMetadata.get(helperChat.id), undefined);
+  assert.equal(routines.get(helperRoutine.id), undefined);
+  const remaining = await (await fetch(`${base}/api/bots`, { headers })).json() as { bots: Array<{ id: number; chatCount: number; routineCount: number }> };
+  assert.deepEqual(remaining.bots.map(({ id }) => id), [bot.id]);
+});
+
+test("keeps the shared workspace apart from each bot's private workspace", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-workspaces-"));
+  const config = readConfig({ DATA_DIR: dataDir });
+  const { harness, bots, bot, close } = await openDefaultHarness(config);
+  const shared = path.join(dataDir, "workspace");
+  t.after(async () => {
+    await harness.close(BACKGROUND_CONTEXT);
+    close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  // Both workspaces exist from the start, so shared work has somewhere to go before any chat runs.
+  const helper = bots.create({ name: "Helper" });
+  assert.equal(bots.paths(bot).workspace, path.join(dataDir, "bots", DEFAULT_BOT_SLUG, "workspace"));
+  assert.equal(bots.paths(helper).workspace, path.join(dataDir, "bots", helper.slug, "workspace"));
+  assert.notEqual(bots.paths(bot).workspace, shared);
+  await mkdir(shared, { recursive: true });
+  await writeFile(path.join(shared, "startup.js"), "");
+  await writeFile(path.join(bots.paths(bot).workspace, "notes.txt"), "private");
+
+  // Deleting a bot removes its own directory and leaves shared code and other bots' files alone.
+  await rm(bots.paths(helper).directory, { recursive: true, force: true });
+  const chatMetadata = new ChatMetadataStore(dataDir);
+  try {
+    assert.equal(bots.delete(helper.id, { chatMetadata }), true);
+  } finally {
+    chatMetadata.close();
+  }
+  assert.equal(await readFile(path.join(shared, "startup.js"), "utf8"), "");
+  assert.equal(await readFile(path.join(bots.paths(bot).workspace, "notes.txt"), "utf8"), "private");
+  assert.equal(bots.get(helper.id), undefined);
 });

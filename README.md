@@ -23,26 +23,77 @@ The port is published on the host's network interfaces by default, subject to yo
 
 The application does not provide TLS itself. Use a trusted HTTPS reverse proxy or VPN when network traffic could be observed: HTTP exposes the pairing code, session cookie, chats, and commands. HTTPS pairing sets a Secure cookie; plain HTTP pairing remains available for localhost and trusted-network testing. A proxy should not be publicly accessible, and must preserve the external Host header and forward WebSocket upgrades. Hostnames in `TEACUP_ALLOWED_HOSTS` must be names you control; avoid wildcards or untrusted DNS names.
 
+## Bots
+
+A bot is the ownership root for everything user-facing: its name, its soul, its thread list, and
+its routines. Teacup ships with exactly one bot, **Bot** (slug `bot`), created on first start; the
+backend supports many, while the interface works with the one it has. Bots live in
+`/data/config/bots.sqlite`.
+
+Each bot owns a directory under `/data/bots/<slug>/` holding its soul file, workspace, home, and
+skills. Chats and routines are tagged with their bot, so each bot sees only its own threads and
+routines, and a chat is only reachable through the bot that owns it. The API is bot-scoped: send
+`?bot=<id-or-slug>` (or a `bot` field in the request body) to work with a specific bot; requests
+that name no bot use the default one, and a request that names a bot that does not exist is a 404.
+
+```text
+GET    /api/bots             list bots with chat and routine counts
+POST   /api/bots             create a bot ({ name, slug? })
+GET    /api/bots/:id         read one bot
+PUT    /api/bots/:id         rename a bot (the slug is fixed at creation)
+DELETE /api/bots/:id         delete a bot (the default bot cannot be deleted)
+```
+
+A bot's slug is assigned when it is created and never changes: the bot's directory is derived from
+it, so re-slugging would orphan the soul, workspace, home, and skills. Deleting a bot removes it
+completely — its row, its chat metadata and routines (stopping their schedules), and its directory
+under `/data/bots/`. The shared workspace and the harness database are never touched, and bot ids
+are never reused.
+
+`/api/soul`, `/api/sessions`, and `/api/routines` are bot-scoped as well. The interface keeps its
+selected bot in the browser only; there is no interface for creating or switching bots yet.
+
 ## Data and workspace
 
 The Compose named volume is mounted at `/data`:
 
 ```text
-/data/chats/       SQLite harness database and SQLite sidecars
-/data/config/      pairing code, authentication sessions, and scheduled routines
-/data/SOUL.md      editable agent personality and behavior instructions
-/data/skills/      shared agent skills
-/data/plugins.json optional hosted-app registry
-/data/workspace/   agent working directory, projects, and generated files
-/data/workspace/startup.js  optional startup script
-/data/home/        container user's home and tool configuration
+/data/chats/               SQLite harness database and SQLite sidecars (all bots' transcripts)
+/data/config/              pairing code, authentication sessions, bots, chat metadata, and routines
+/data/plugins.json         optional hosted-app registry
+/data/workspace/           the shared workspace, owned by the application rather than any bot:
+/data/workspace/repos/       checked-out repositories, by convention
+/data/workspace/apps/        hosted app source, by convention
+/data/workspace/startup.js   optional startup script
+/data/bots/<slug>/         everything a bot owns:
+/data/bots/<slug>/SOUL.md    editable agent personality and behavior instructions
+/data/bots/<slug>/skills/    the bot's own skills
+/data/bots/<slug>/workspace/ the bot's private scratch workspace
+/data/bots/<slug>/home/      tool configuration for the bot
 ```
 
-Clone or copy projects into the workspace. For example, use the agent to clone a repository, or use `docker compose cp` to copy a project to `/data/workspace/`. Copied files must be writable by the `node` user; adjust their ownership if necessary. All chats share this workspace; simultaneous edits can conflict. The image includes Git, Bash, and ripgrep, but language runtimes and other development tools may need to be added to the image.
+The harness database, authentication, the plugin registry, and `startup.js` are shared rather than
+per-bot, and the shared workspace is where anything that outlives a single bot belongs: git
+checkouts, hosted apps, and deployed sites. `repos/` and `apps/` are conventions rather than
+enforced structure; what matters is that they live under `/data/workspace`.
 
-If present, `workspace/startup.js` runs with Node.js as the container user on every server start, with the workspace as its working directory. You can ask the agent to create it to restore tools or dependencies that do not survive container recreation. The server remains available while it runs; other work can overlap with it. A nonzero exit, signal, or execution error is logged and starts a new chat asking the agent to investigate, fix the problem, and explain it. The recent standard output and error are included in that chat and sent to the model provider; avoid printing secrets. If the model or recovery itself fails, check the chat and server logs. The script has the server's environment and permissions, so only use trusted startup code.
+Each bot's working directory is instead its **private** workspace, `/data/bots/<slug>/workspace`.
+That is where a bot keeps its own notes, drafts, and experiments, and the default for anything it
+creates without saying otherwise. Keeping the default private means a slip lands in scratch space
+rather than on shared code, and deleting a bot cannot take shared projects with it. The agent's
+baseline instructions tell it to name the shared workspace explicitly when it means shared work and
+to leave what is there alone unless asked. Sub-agents inherit their parent bot's private workspace.
 
-Use **Agent soul** in the sidebar to edit `SOUL.md` as Markdown. It starts empty and is included alongside the baseline instructions in the system prompt for every chat, including existing chats. Saved changes (or edits made directly to the file) apply on the next model request, including subsequent requests in an active run; an already in-flight request is not changed. Clearing the file removes the soul section. The file is shared by all chats and browsers, so concurrent saves can overwrite each other. Soul contents are sent to the configured model provider and may remain in chat history.
+Clone or copy shared projects into the shared workspace. For example, use the agent to clone a
+repository into `/data/workspace/repos/`, or use `docker compose cp` to copy a project there.
+Copied files must be writable by the `node` user; adjust their ownership if necessary. Every chat of
+every bot can read and write the shared workspace, so simultaneous edits can conflict. The image
+includes Git, Bash, and ripgrep, but language runtimes and other development tools may need to be
+added to the image.
+
+If present, `/data/workspace/startup.js` runs with Node.js as the container user on every server start, with the shared workspace as its working directory. You can ask the agent to create it to restore tools or dependencies that do not survive container recreation. The server remains available while it runs; other work can overlap with it. A nonzero exit, signal, or execution error is logged and starts a new chat asking the agent to investigate, fix the problem, and explain it. The recent standard output and error are included in that chat and sent to the model provider; avoid printing secrets. If the model or recovery itself fails, check the chat and server logs. The script has the server's environment and permissions, so only use trusted startup code.
+
+Use **Agent soul** in the sidebar to edit the bot's `SOUL.md` (`/data/bots/bot/SOUL.md`). It starts empty and is included alongside the baseline instructions in the system prompt for every chat, including existing chats. Saved changes (or edits made directly to the file) apply on the next model request, including subsequent requests in an active run; an already in-flight request is not changed. Clearing the file removes the soul section. The file is shared by all chats and browsers, so concurrent saves can overwrite each other. Soul contents are sent to the configured model provider and may remain in chat history.
 
 ### Scheduled routines
 
@@ -55,15 +106,15 @@ Schedules use cron syntax and IANA timezone names. The agent can create, update,
 Teacup provides a `subagent` tool for focused, foreground work. The tool accepts an optional
 `general`, `explorer`, `reviewer`, or `tester` role and a task, creates a task-owned child
 conversation, waits for its answer, and returns the answer to the parent agent. Child agents
-use the shared workspace and configured model, cannot delegate to another sub-agent, and are
-aborted if the parent tool run is stopped or fails.
+use their parent bot's private workspace and the configured model, cannot delegate to another
+sub-agent, and are aborted if the parent tool run is stopped or fails.
 
 Live nested calls appear inline below the parent tool activity. The child transcript is retained
 durably and replay-safe request IDs prevent duplicate submissions after a restart.
 
 ### Skills
 
-Put standard Pi/Agent Skills in `/data/skills/<skill-name>/SKILL.md`, for example:
+Put standard Pi/Agent Skills in the bot's skills directory (`/data/bots/bot/skills/<skill-name>/SKILL.md`), for example:
 
 ```markdown
 ---
@@ -74,9 +125,13 @@ description: Review code for correctness and regressions.
 Follow the project's review conventions.
 ```
 
-The directory is created automatically and is shared by all chats. The application also loads built-in skills from the repository's `skills/` directory, using the same format. The build copies that directory into the application image; rebuild and recreate the container to update bundled skills. A volume skill takes precedence over a built-in skill with the same name, including when its `disable-model-invocation` is set.
+The directory is created automatically and is shared by all of the bot's chats. The application
+also loads built-in skills from the repository's `skills/` directory, using the same format; those
+are shared by every bot. The build copies that directory into the application image; rebuild and
+recreate the container to update bundled skills. A bot skill takes precedence over a built-in skill
+with the same name, including when its `disable-model-invocation` is set.
 
-The built-in `install-dependencies` skill guides the agent through installing tools and dependencies and, when needed, maintaining `workspace/startup.js` so setup can be repeated after container recreation.
+The built-in `install-dependencies` skill guides the agent through installing tools and dependencies and, when needed, maintaining the shared workspace's `startup.js` so setup can be repeated after container recreation.
 
 ### Hosted apps
 
@@ -89,18 +144,18 @@ Trusted apps can appear in the sidebar and open inside Teacup. Ask the agent to 
       "id": "garden-planner",
       "name": "Garden planner",
       "port": 4101,
-      "cwd": "garden-planner",
+      "cwd": "apps/garden-planner",
       "command": ["node", "server.js"]
     }
   ]
 }
 ```
 
-IDs are unique lowercase letters and digits separated by single hyphens, at most 64 characters. Ports must be unique and different from Teacup's port. `cwd` is an existing directory relative to `/data/workspace`; `command` is an executable and argument array, without shell expansion. Teacup provides `HOST=127.0.0.1`, `PORT` set to the registered port, and `TEACUP_APP_BASE_PATH=/apps/<id>/` to each process. Apps must listen on loopback and support that complete base path for pages, assets, API calls, redirects, and WebSockets. The proxy preserves the prefix. No additional Docker ports are needed. Apps must allow iframe embedding.
+IDs are unique lowercase letters and digits separated by single hyphens, at most 64 characters. Ports must be unique and different from Teacup's port. `cwd` is an existing directory relative to the shared workspace `/data/workspace`, and must stay inside it; hosted apps are application-level, so no bot owns them and deleting a bot does not affect them. `command` is an executable and argument array, without shell expansion. Teacup provides `HOST=127.0.0.1`, `PORT` set to the registered port, and `TEACUP_APP_BASE_PATH=/apps/<id>/` to each process. Apps must listen on loopback and support that complete base path for pages, assets, API calls, redirects, and WebSockets. The proxy preserves the prefix. No additional Docker ports are needed. Apps must allow iframe embedding.
 
 Inside the container, use `teacup-plugins lint` to validate the registry and `teacup-plugins reload` to apply it; use `list`, `status`, `logs <id>`, `start <id>`, `stop <id>`, and `restart <id>` to manage apps. For example, `docker compose exec teacup teacup-plugins status`. In development, run `node --import tsx server/plugin-cli.ts` instead. Write registry updates atomically. Invalid updates leave the last applied configuration running and report an error. Reload starts new or changed apps and stops removed or changed apps; it does not restart unchanged stopped or failed apps. Apps start automatically after `startup.js` completes, including when that script fails. A running status means the process started, not that it is ready; the app pane has a Reload button. Crashed processes are not automatically restarted. Recent output is retained in memory and may contain secrets; it is lost on Teacup restart.
 
-On Linux, Teacup supervises each app's process group and stops it on shutdown. Apps must not daemonize or create detached process groups. Docker's init reaps orphaned processes. On Windows development hosts, only the direct child is stopped; avoid commands that spawn persistent descendants. App processes share the container user's permissions, workspace and network. Teacup omits `LLM_API_KEY` from their inherited environment, but this is not isolation. Hosted pages share Teacup's browser origin and can use its authenticated APIs; install only trusted apps. Proxy requests and WebSockets require a paired session, and Teacup's session cookie is not forwarded to the app. The built-in `host-apps` skill explains these constraints and instructs the agent to create new apps only on explicit request.
+On Linux, Teacup supervises each app's process group and stops it on shutdown. Apps must not daemonize or create detached process groups. Docker's init reaps orphaned processes. On Windows development hosts, only the direct child is stopped; avoid commands that spawn persistent descendants. App processes share the container user's permissions, the shared workspace, and the network. Teacup omits `LLM_API_KEY` from their inherited environment, but this is not isolation. Hosted pages share Teacup's browser origin and can use its authenticated APIs; install only trusted apps. Proxy requests and WebSockets require a paired session, and Teacup's session cookie is not forwarded to the app. The built-in `host-apps` skill explains these constraints and instructs the agent to create new apps only on explicit request.
 
 Pi discovers skills recursively, advertises their names, descriptions, and paths to the model, and instructs it to read the matching file on demand. Add, edit, or remove skills directly in the volume; changes apply on the next model request, including in existing chats. Diagnostics, including name collisions, appear in server logs. Only install skills you trust: their instructions and supporting files can direct the agent's actions and may be sent to the model provider. Skills with `disable-model-invocation: true` are not advertised; Teacup does not provide Pi's `/skill:name` command.
 

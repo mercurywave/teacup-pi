@@ -3,6 +3,8 @@ import { mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 export interface ChatMetadata {
+  conversationId: number;
+  botId: number;
   title: string;
   createdAt: string;
   isRoutine: boolean;
@@ -20,6 +22,28 @@ export function formatChatTitle(createdAt: string): string {
   });
 }
 
+interface ChatRow {
+  conversation_id: number;
+  bot_id: number;
+  title: string;
+  created_at: string;
+  is_routine: number;
+}
+
+function rowMetadata(row: ChatRow): ChatMetadata {
+  return {
+    conversationId: row.conversation_id,
+    botId: row.bot_id,
+    title: row.title,
+    createdAt: row.created_at,
+    isRoutine: row.is_routine === 1,
+  };
+}
+
+/**
+ * Titles, creation times, and routine flags for chat threads, keyed by conversation id and owned by
+ * a bot. Every chat belongs to exactly one bot, which is what makes the thread list per-bot.
+ */
 export class ChatMetadataStore {
   private readonly db: DatabaseSync;
 
@@ -29,35 +53,58 @@ export class ChatMetadataStore {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS chat_metadata (
         conversation_id INTEGER PRIMARY KEY,
+        bot_id INTEGER NOT NULL DEFAULT 1,
         title TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         is_routine INTEGER NOT NULL DEFAULT 0
       )
     `);
+    // Databases created before the bot pivot have a chat_metadata table without bot_id; assign
+    // every pre-existing chat to the default bot so they stay visible in its thread list.
     const columns = this.db.prepare("PRAGMA table_info(chat_metadata)").all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "is_routine")) {
       this.db.exec("ALTER TABLE chat_metadata ADD COLUMN is_routine INTEGER NOT NULL DEFAULT 0");
     }
+    if (!columns.some((column) => column.name === "bot_id")) {
+      this.db.exec("ALTER TABLE chat_metadata ADD COLUMN bot_id INTEGER NOT NULL DEFAULT 1");
+    }
+    this.db.exec("CREATE INDEX IF NOT EXISTS chat_metadata_bot ON chat_metadata (bot_id)");
   }
 
-  ensure(conversationId: number, createdAt?: string): ChatMetadata {
-    const existing = this.db.prepare(
-      "SELECT title, created_at AS createdAt, is_routine AS isRoutine FROM chat_metadata WHERE conversation_id = ?",
-    ).get(conversationId) as { title: string; createdAt: string; isRoutine: number } | undefined;
-    if (existing) return { ...existing, isRoutine: existing.isRoutine === 1 };
-
+  /**
+   * Reads the metadata for a chat, or creates it for the given bot. An existing chat is returned
+   * unchanged: a bot is assigned once, when its thread is first recorded.
+   */
+  ensure(conversationId: number, botId: number, createdAt?: string): ChatMetadata {
+    const existing = this.get(conversationId);
+    if (existing) return existing;
     const timestamp = createdAt ?? new Date().toISOString();
     const title = formatChatTitle(timestamp);
     this.db.prepare(`
-      INSERT INTO chat_metadata (conversation_id, title, created_at, updated_at, is_routine)
-      VALUES (?, ?, ?, ?, 0)
-    `).run(conversationId, title, timestamp, timestamp);
-    return { title, createdAt: timestamp, isRoutine: false };
+      INSERT INTO chat_metadata (conversation_id, bot_id, title, created_at, updated_at, is_routine)
+      VALUES (?, ?, ?, ?, ?, 0)
+    `).run(conversationId, botId, title, timestamp, timestamp);
+    return { conversationId, botId, title, createdAt: timestamp, isRoutine: false };
   }
 
-  markRoutine(conversationId: number, createdAt?: string): ChatMetadata {
-    const metadata = this.ensure(conversationId, createdAt);
+  get(conversationId: number): ChatMetadata | undefined {
+    const row = this.db.prepare(
+      "SELECT conversation_id, bot_id, title, created_at, is_routine FROM chat_metadata WHERE conversation_id = ?",
+    ).get(conversationId) as ChatRow | undefined;
+    return row ? rowMetadata(row) : undefined;
+  }
+
+  /** Chats of one bot, newest first. */
+  list(botId: number): ChatMetadata[] {
+    const rows = this.db.prepare(
+      "SELECT conversation_id, bot_id, title, created_at, is_routine FROM chat_metadata WHERE bot_id = ? ORDER BY conversation_id DESC",
+    ).all(botId) as unknown as ChatRow[];
+    return rows.map(rowMetadata);
+  }
+
+  markRoutine(conversationId: number, botId: number, createdAt?: string): ChatMetadata {
+    const metadata = this.ensure(conversationId, botId, createdAt);
     const now = new Date().toISOString();
     this.db.prepare(`
       UPDATE chat_metadata
@@ -68,7 +115,8 @@ export class ChatMetadataStore {
   }
 
   setTitle(conversationId: number, title: string): ChatMetadata {
-    const metadata = this.ensure(conversationId);
+    const metadata = this.get(conversationId);
+    if (!metadata) throw new Error("Chat not found");
     const now = new Date().toISOString();
     this.db.prepare(`
       UPDATE chat_metadata
@@ -76,6 +124,29 @@ export class ChatMetadataStore {
       WHERE conversation_id = ?
     `).run(title, now, conversationId);
     return { ...metadata, title };
+  }
+
+  /**
+   * Removes every chat-metadata row of a bot. Called when a bot is deleted; the transcripts in the
+   * shared harness database are left in place, unreachable because no bot owns them anymore.
+   */
+  deleteBot(botId: number): number {
+    return Number(this.db.prepare("DELETE FROM chat_metadata WHERE bot_id = ?").run(botId).changes);
+  }
+
+  /** Conversation ids owned by a bot, used to scope harness work to one bot. */
+  conversationIds(botId: number): number[] {
+    const rows = this.db.prepare("SELECT conversation_id FROM chat_metadata WHERE bot_id = ?").all(botId) as Array<{ conversation_id: number }>;
+    return rows.map((row) => row.conversation_id);
+  }
+
+  /** Chats per bot, for the bot list counts. */
+  counts(): Map<number, number> {
+    const counts = new Map<number, number>();
+    for (const row of this.db.prepare("SELECT bot_id, COUNT(*) AS count FROM chat_metadata GROUP BY bot_id").all() as Array<{ bot_id: number; count: number }>) {
+      counts.set(row.bot_id, row.count);
+    }
+    return counts;
   }
 
   close(): void {

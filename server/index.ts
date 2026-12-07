@@ -2,6 +2,7 @@ import path from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createApp } from "./app.js";
 import { readConfig } from "./config.js";
+import { BotStore } from "./bots.js";
 import { openHarness } from "./harness.js";
 import { Auth } from "./auth.js";
 import { runStartup } from "./startup.js";
@@ -12,8 +13,11 @@ import { RoutineManager } from "./routines.js";
 
 const config = readConfig();
 const auth = new Auth(config.dataDir);
-const routines = await RoutineManager.open(config.dataDir);
-const harness = await openHarness(config, undefined, routines);
+const bots = new BotStore(config.dataDir);
+const bot = bots.ensureDefault();
+const botPaths = bots.paths(bot);
+const routines = await RoutineManager.open(config.dataDir, bots);
+const harness = await openHarness(config, bot, botPaths, { routines });
 routines.attachHarness(harness);
 routines.start();
 const plugins = new PluginManager(config.dataDir, config.port);
@@ -26,11 +30,12 @@ const { server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailu
   llmConfigured: Boolean(config.baseUrl && config.model),
   auth,
   dataDir: config.dataDir,
+  bots,
   allowedHosts: config.allowedHosts,
   plugins,
   routines,
   getStartupFailure,
-  onRoutineRun: () => { void broadcastSessions(); },
+  onRoutineRun: (botId) => { void broadcastSessions(bots.get(botId) ?? bot); },
   retryStartup: () => {
     if (startupRetry) return startupRetry;
     const newAbort = new AbortController();
@@ -85,6 +90,7 @@ async function shutdown() {
     () => harness.close(BACKGROUND_CONTEXT),
     () => routines.close(),
     closeChatMetadata,
+    () => bots.close(),
   ]) {
     try { await close(); }
     catch (error) {

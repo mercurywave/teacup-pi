@@ -1,17 +1,25 @@
 import { spawn } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
+import { sharedWorkspace } from "./bots.js";
 import { clearStartupFailure, writeStartupFailure } from "./startup-failure.js";
 
 const OUTPUT_LIMIT = 16000;
 
+/**
+ * Runs the optional startup script from the shared workspace. Startup is application-level: one
+ * script, run once per server start, for every bot.
+ */
 export async function runStartup(
   dataDir: string,
   broadcastStartupFailure: () => Promise<void>,
   signal: AbortSignal,
 ): Promise<void> {
-  const workspace = path.join(dataDir, "workspace");
+  const workspace = sharedWorkspace(dataDir);
   const script = path.join(workspace, "startup.js");
+  // The startup failure is server-wide state, not per-bot state, so it stays at the data root.
+  const recordFailure = (text: string) => writeStartupFailure(dataDir, text);
+  const clearFailure = () => clearStartupFailure(dataDir);
   let failure: string;
   try {
     try {
@@ -19,7 +27,7 @@ export async function runStartup(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         if (signal.aborted) return;
-        await clearStartupFailure(dataDir);
+        await clearFailure();
         await broadcastStartupFailure();
         return;
       }
@@ -61,12 +69,12 @@ export async function runStartup(
   }
   if (signal.aborted) return;
   if (!failure) {
-    await clearStartupFailure(dataDir);
+    await clearFailure();
     await broadcastStartupFailure();
     return;
   }
 
   console.error("Startup script failed:", failure);
-  await writeStartupFailure(dataDir, failure);
+  await recordFailure(failure);
   await broadcastStartupFailure();
 }

@@ -10,17 +10,37 @@ export interface ImageAttachment {
   data: string;
 }
 
+export interface Bot {
+  id: number;
+  slug: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface BotSummary extends Bot {
+  chatCount: number;
+  routineCount: number;
+}
+
+export interface BotList {
+  bots: BotSummary[];
+  /** The bot the server treats as active when a request does not name one. */
+  activeBotId: number;
+}
+
 export interface ChatSummary {
   id: number;
+  botId: number;
   createdAt: string | null;
   title: string | null;
   isRoutine: boolean;
 }
 
 export type ServerEvent =
-  | { type: "sessions"; ids: ChatSummary[] }
+  | { type: "bots"; bots: BotList }
+  | { type: "sessions"; ids: ChatSummary[]; botId: number }
   | { type: "startup-failure"; failure: string | null }
-  | { type: "view"; id: number; view: ConversationView }
+  | { type: "view"; id: number; botId: number; view: ConversationView }
   | { type: "error"; message: string };
 
 export interface HistoryPage {
@@ -37,6 +57,7 @@ export interface PluginStatus {
 
 export interface Routine {
   id: string;
+  botId: number;
   name: string;
   prompt: string;
   schedule: string;

@@ -1,17 +1,19 @@
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import type { Duplex } from "node:stream";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import express from "express";
 import httpProxy from "http-proxy";
 import { WebSocket, WebSocketServer } from "ws";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, Cursor, EntryId, Harness } from "@earendil-works/pi-durable";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type ChatSummary, type ImageAttachment, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type Bot, type BotList, type ChatSummary, type ImageAttachment, type ServerEvent } from "../shared/protocol.js";
 import { Auth } from "./auth.js";
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 import type { PluginManager } from "./plugins.js";
 import type { RoutineManager } from "./routines.js";
+import type { BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
 
 function message(error: unknown): string {
@@ -64,11 +66,12 @@ function validOrigin(host: string | undefined, origin: string | undefined, allow
 export function createApp(harness: Harness, staticDir: string, options: {
   auth: Auth;
   dataDir: string;
+  bots: BotStore;
   allowedHosts?: string[];
   llmConfigured?: boolean;
   plugins?: PluginManager;
   routines?: RoutineManager;
-  onRoutineRun?: () => void;
+  onRoutineRun?: (botId: number) => void;
   getStartupFailure?: () => Promise<string | null>;
   retryStartup?: () => void | Promise<void>;
 }) {
@@ -83,7 +86,18 @@ export function createApp(harness: Harness, staticDir: string, options: {
   const send = (socket: WebSocket, event: ServerEvent) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(event));
   };
-  const list = async (): Promise<ChatSummary[]> => {
+  /** The bot every request falls back to when it does not name one. */
+  const defaultBot = options.bots.ensureDefault();
+  /**
+   * The bot a request operates on. An absent reference means the default bot; a reference that
+   * names no bot is reported as a missing bot rather than silently falling back.
+   */
+  const resolveBot = (value: unknown): Bot | undefined => {
+    if (value === undefined || value === null || value === "") return defaultBot;
+    if (typeof value !== "string" && typeof value !== "number") return undefined;
+    return options.bots.resolve(value);
+  };
+  const list = async (bot: Bot): Promise<ChatSummary[]> => {
     const ids: number[] = [];
     let cursor: Cursor | undefined;
     do {
@@ -91,18 +105,36 @@ export function createApp(harness: Harness, staticDir: string, options: {
       ids.push(...page.items.filter((item) => !item.owner && !item.parent).map((item) => item.id));
       cursor = page.next;
     } while (cursor);
-    return ids.reverse().map((id) => {
-      const metadata = chatMetadata.ensure(id);
-      return { id, createdAt: metadata.createdAt, title: metadata.title, isRoutine: metadata.isRoutine };
+    return ids.reverse().flatMap((id) => {
+      const metadata = chatMetadata.get(id);
+      if (!metadata || metadata.botId !== bot.id) return [];
+      return [{ id, botId: bot.id, createdAt: metadata.createdAt, title: metadata.title, isRoutine: metadata.isRoutine }];
     });
   };
-  const requireConversation = async (id: ConversationId) => {
-    const conversation = await harness.conversation(id, context);
+  /**
+   * A chat the caller may use: it must exist and belong to the bot in scope. Returns undefined
+   * instead of throwing, so a caller can choose between a quiet "nothing to do" and an error.
+   */
+  const findBotConversation = async (id: ConversationId, bot: Bot) => {
+    const metadata = chatMetadata.get(id);
+    if (!metadata || metadata.botId !== bot.id) return undefined;
+    return (await harness.conversation(id, context)) ?? undefined;
+  };
+  const requireBotConversation = async (id: ConversationId, bot: Bot) => {
+    const conversation = await findBotConversation(id, bot);
     if (!conversation) throw new Error("Chat not found");
     return conversation;
   };
-  const broadcastSessions = async () => {
-    const event: ServerEvent = { type: "sessions", ids: await list() };
+  const botList = async (): Promise<BotList> => ({
+    bots: options.bots.summaries({ chats: chatMetadata.counts(), routines: options.routines?.counts() ?? new Map() }),
+    activeBotId: defaultBot.id,
+  });
+  const broadcastBots = async () => {
+    const event: ServerEvent = { type: "bots", bots: await botList() };
+    for (const socket of sockets.clients) send(socket, event);
+  };
+  const broadcastSessions = async (bot: Bot = defaultBot) => {
+    const event: ServerEvent = { type: "sessions", ids: await list(bot), botId: bot.id };
     for (const socket of sockets.clients) send(socket, event);
   };
   const broadcastStartupFailure = async () => {
@@ -183,17 +215,130 @@ export function createApp(harness: Harness, staticDir: string, options: {
     res.json({ accepted: true });
     void options.retryStartup?.();
   });
-  app.get("/api/soul", async (_req, res) => res.json({ content: await readSoul(options.dataDir) }));
-  app.put("/api/soul", async (req, res) => {
+
+  // Bots. The UI keeps its own selected bot, so these endpoints only report and manage the set.
+  app.get("/api/bots", async (_req, res, next) => {
+    try {
+      res.json(await botList());
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.post("/api/bots", async (req, res, next) => {
+    try {
+      const name: unknown = req.body?.name;
+      const slug: unknown = req.body?.slug;
+      if (typeof name !== "string") {
+        res.status(400).json({ error: "A bot name is required" });
+        return;
+      }
+      if (slug !== undefined && (typeof slug !== "string" || !slug)) {
+        res.status(400).json({ error: "Bot slug must be text when provided" });
+        return;
+      }
+      const bot = options.bots.create({ name, slug: slug as string | undefined });
+      res.status(201).json(bot);
+      await broadcastBots();
+    } catch (error) {
+      if (res.headersSent) { next(error); return; }
+      res.status(400).json({ error: message(error) });
+    }
+  });
+  app.get("/api/bots/:id", (req, res) => {
+    const bot = resolvePathBot(req.params.id);
+    if (!bot) { res.status(404).json({ error: "Bot not found" }); return; }
+    res.json(bot);
+  });
+  app.put("/api/bots/:id", async (req, res, next) => {
+    try {
+      const bot = resolvePathBot(req.params.id);
+      if (!bot) { res.status(404).json({ error: "Bot not found" }); return; }
+      const name: unknown = req.body?.name;
+      const slug: unknown = req.body?.slug;
+      if (name !== undefined && typeof name !== "string") {
+        res.status(400).json({ error: "Bot name must be text" });
+        return;
+      }
+      if (slug !== undefined && (typeof slug !== "string" || !slug)) {
+        res.status(400).json({ error: "Bot slug must be text when provided" });
+        return;
+      }
+      // A bot's directory is derived from its slug, so re-slugging would orphan everything it owns.
+      if (slug !== undefined && slug !== bot.slug) {
+        res.status(400).json({ error: "A bot's slug cannot be changed after it is created" });
+        return;
+      }
+      const updated = options.bots.update(bot.id, { name: name as string | undefined, slug: slug as string | undefined });
+      res.json(updated);
+      await broadcastBots();
+    } catch (error) {
+      if (res.headersSent) { next(error); return; }
+      res.status(400).json({ error: message(error) });
+    }
+  });
+  app.delete("/api/bots/:id", async (req, res, next) => {
+    const bot = resolvePathBot(req.params.id);
+    if (!bot) { res.status(404).json({ error: "Bot not found" }); return; }
+    try {
+      options.bots.delete(bot.id, { chatMetadata, routines: options.routines });
+      // The bot's row is gone, so its directory can no longer be recovered through the API; remove
+      // it here. The shared workspace is never touched. Best-effort: a directory that cannot be
+      // removed is logged, not a failed delete.
+      await rm(options.bots.paths(bot).directory, { recursive: true, force: true })
+        .catch((error: unknown) => console.error(`Bot directory for ${bot.slug} could not be removed:`, error));
+      res.json({ ok: true });
+      await broadcastBots();
+    } catch (error) {
+      if (res.headersSent) { next(error); return; }
+      res.status(400).json({ error: message(error) });
+    }
+  });
+
+  // Soul, routines, and sessions are all scoped to the bot in play for the request.
+  const botOf = (req: express.Request, res: express.Response): Bot | undefined => {
+    try {
+      const bot = resolveBot(req.query.bot ?? req.body?.bot ?? req.params.bot);
+      if (!bot) {
+        res.status(404).json({ error: "Bot not found" });
+        return undefined;
+      }
+      return bot;
+    } catch (error) {
+      res.status(404).json({ error: message(error) });
+      return undefined;
+    }
+  };
+  /** A bot named in a path. An unusable id is a missing bot, not a server error. */
+  const resolvePathBot = (value: string | undefined): Bot | undefined => options.bots.resolve(value);
+  app.get("/api/soul", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    try {
+      res.json({ botId: bot.id, content: await readSoul(options.bots.paths(bot).directory) });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.put("/api/soul", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
     const content: unknown = req.body?.content;
     if (typeof content !== "string" || content.length > MAX_SOUL_LENGTH) {
       res.status(400).json({ error: `Soul must be text no longer than ${MAX_SOUL_LENGTH} characters` });
       return;
     }
-    await writeSoul(options.dataDir, content);
-    res.json({ content });
+    try {
+      await writeSoul(options.bots.paths(bot).directory, content);
+      res.json({ botId: bot.id, content });
+    } catch (error) {
+      next(error);
+    }
   });
-  app.get("/api/routines", (_req, res) => res.json({ routines: options.routines?.list() ?? [] }));
+  app.get("/api/routines", (req, res) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    res.json({ routines: options.routines?.list(bot.id) ?? [], botId: bot.id });
+  });
   app.delete("/api/routines/:id", (req, res) => {
     if (!options.routines) {
       res.status(503).json({ error: "Routine management is unavailable." });
@@ -204,6 +349,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
       res.status(404).json({ error: "Routine not found" });
       return;
     }
+    void broadcastBots();
     res.json({ ok: true });
   });
   app.post("/api/auth/logout", (req, res) => {
@@ -222,37 +368,64 @@ export function createApp(harness: Harness, staticDir: string, options: {
     res.setHeader("Set-Cookie", options.auth.cookie("", 0, req.headers.origin?.startsWith("https:") === true));
     res.json({ ok: true });
   });
-  app.get("/api/sessions", async (_req, res) => res.json({ ids: await list() }));
-  app.post("/api/sessions", async (_req, res) => {
-    const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
-    const createdAt = new Date().toISOString();
-    chatMetadata.ensure(conversation.id, createdAt);
-    await broadcastSessions();
-    res.status(201).json({ id: conversation.id });
-  });
-  app.put("/api/sessions/:id", async (req, res) => {
-    const id = parseId(req.params.id);
-    await requireConversation(id as ConversationId);
-    const title = req.body?.title;
-    if (typeof title !== "string" || !title.trim() || title.trim().length > 200) {
-      res.status(400).json({ error: "Chat title must be between 1 and 200 characters" });
-      return;
+  app.get("/api/sessions", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    try {
+      res.json({ ids: await list(bot), botId: bot.id });
+    } catch (error) {
+      next(error);
     }
-    const metadata = chatMetadata.setTitle(id, title.trim());
-    await broadcastSessions();
-    res.json({ id, title: metadata.title, createdAt: metadata.createdAt });
   });
-  app.get("/api/sessions/:id/entries", async (req, res) => {
-    const conversation = await requireConversation(parseId(req.params.id));
+  app.post("/api/sessions", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    try {
+      const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
+      const createdAt = new Date().toISOString();
+      chatMetadata.ensure(conversation.id, bot.id, createdAt);
+      res.status(201).json({ id: conversation.id, botId: bot.id });
+      await broadcastSessions(bot);
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.put("/api/sessions/:id", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    const id = parseId(req.params.id);
+    try {
+      // Renaming another bot's chat is a missing chat here, so it is reported before any work starts.
+      if (!(await findBotConversation(id as ConversationId, bot))) throw new Error("Chat not found");
+      const title = req.body?.title;
+      if (typeof title !== "string" || !title.trim() || title.trim().length > 200) {
+        res.status(400).json({ error: "Chat title must be between 1 and 200 characters" });
+        return;
+      }
+      const metadata = chatMetadata.setTitle(id, title.trim());
+      res.json({ id, botId: bot.id, title: metadata.title, createdAt: metadata.createdAt });
+      await broadcastSessions(bot);
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.get("/api/sessions/:id/entries", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
     const before = req.query.before;
     if (typeof before !== "string" || !/^[1-9]\d*$/.test(before) || !Number.isSafeInteger(Number(before))) {
       res.status(400).json({ error: "A valid before entry ID is required" });
       return;
     }
-    const page = await conversation.entries({ maxEntryId: (Number(before) - 1) as EntryId }, 101, undefined, context);
-    res.json({ entries: page.items.slice(0, 100).reverse(), hasMore: page.items.length > 100 || page.next !== undefined });
+    try {
+      const conversation = await requireBotConversation(parseId(req.params.id), bot);
+      const page = await conversation.entries({ maxEntryId: (Number(before) - 1) as EntryId }, 101, undefined, context);
+      res.json({ entries: page.items.slice(0, 100).reverse(), hasMore: page.items.length > 100 || page.next !== undefined });
+    } catch (error) {
+      next(error);
+    }
   });
-  app.post("/api/sessions/:id/messages", async (req, res) => {
+  app.post("/api/sessions/:id/messages", async (req, res, next) => {
     if (options.llmConfigured === false) {
       res.status(503).json({ error: "LLM is not configured. Set LLM_BASE_URL and LLM_MODEL to enable messages." });
       return;
@@ -266,21 +439,42 @@ export function createApp(harness: Harness, staticDir: string, options: {
       res.status(400).json({ error: "A message, valid images (up to 4, 5 MiB total), and valid request ID are required" });
       return;
     }
-    const conversation = await requireConversation(parseId(req.params.id));
-    const input = images.length ? [...(content.trim() ? [{ type: "text" as const, text: content }] : []), ...images] : content;
-    const submission = await conversation.submit({ type: "input", content: input, requestId, whenBusy: "steer" }, context);
-    res.status(202).json({ submissionId: submission.id });
+    const bot = botOf(req, res);
+    if (!bot) return;
+    try {
+      const conversation = await requireBotConversation(parseId(req.params.id), bot);
+      const input = images.length ? [...(content.trim() ? [{ type: "text" as const, text: content }] : []), ...images] : content;
+      const submission = await conversation.submit({ type: "input", content: input, requestId, whenBusy: "steer" }, context);
+      res.status(202).json({ submissionId: submission.id });
+    } catch (error) {
+      next(error);
+    }
   });
-  app.post("/api/sessions/:id/stop", async (req, res) => {
-    const conversation = await requireConversation(parseId(req.params.id));
-    await conversation.abort(context);
-    res.json({ ok: true });
+  app.post("/api/sessions/:id/stop", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    // Stopping is idempotent, so a chat this bot does not own simply has nothing to stop.
+    const conversation = await findBotConversation(parseId(req.params.id), bot);
+    if (!conversation) { res.json({ ok: true }); return; }
+    try {
+      await conversation.abort(context);
+      res.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
   });
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
   app.use(express.static(staticDir));
   app.get("/", (_req, res) => res.sendFile(path.join(staticDir, "index.html")));
-  app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    console.error("Request failed:", error);
+  app.use((error: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    // A chat or bot that is not there is an expected outcome, reported as 404 rather than a fault.
+    if (error instanceof Error && (error.message === "Chat not found" || error.message === "Bot not found")) {
+      if (res.headersSent) { next(error); return; }
+      res.status(404).json({ error: error.message });
+      return;
+    }
+    console.error(`Request failed (${req.method} ${req.originalUrl}):`, error);
+
     if (typeof error === "object" && error !== null && "type" in error && error.type === "entity.too.large") {
       res.status(413).json({ error: "Request is too large" });
       return;
@@ -331,7 +525,8 @@ export function createApp(harness: Harness, staticDir: string, options: {
     });
   });
   sockets.on("connection", (socket) => {
-    let watch: Awaited<ReturnType<Awaited<ReturnType<typeof requireConversation>>["watch"]>> | undefined;
+    let bot = defaultBot;
+    let watch: Awaited<ReturnType<Awaited<ReturnType<typeof requireBotConversation>>["watch"]>> | undefined;
     let operations = Promise.resolve();
     const enqueue = (fn: () => Promise<void>) => {
       operations = operations.then(fn).catch((error: unknown) => {
@@ -339,29 +534,35 @@ export function createApp(harness: Harness, staticDir: string, options: {
         send(socket, { type: "error", message: message(error) });
       });
     };
-    enqueue(async () => send(socket, { type: "sessions", ids: await list() }));
+    enqueue(async () => {
+      send(socket, { type: "bots", bots: await botList() });
+      send(socket, { type: "sessions", ids: await list(bot), botId: bot.id });
+    });
     socket.on("message", (data) => enqueue(async () => {
       const command: unknown = JSON.parse(data.toString());
       if (typeof command !== "object" || command === null || !("open" in command) || typeof command.open !== "number") {
         throw new Error("Invalid live subscription");
       }
+      // A client may follow its selected bot across, so the subscription carries both.
+      const nextBot = "botId" in command && command.botId !== undefined ? resolveBot(command.botId as number | string) ?? bot : bot;
       const id = parseId(String(command.open));
+      const conversation = await requireBotConversation(id, nextBot);
       if (watch) await watch.stop();
-      const conversation = await requireConversation(id);
+      bot = nextBot;
       const next = await conversation.watch(context, { min: 100, max: 200 });
       if (socket.readyState !== WebSocket.OPEN) {
         await next.stop();
         return;
       }
       watch = next;
-      send(socket, { type: "view", id, view: next.value });
+      send(socket, { type: "view", id, botId: bot.id, view: next.value });
       next.start(async (call) => {
         if (watch !== next) return;
         if (call.kind === "failed") {
           console.error("Conversation watch failed:", call.error);
           send(socket, { type: "error", message: "Conversation updates failed; reconnecting may help." });
         } else {
-          send(socket, { type: "view", id, view: call.value });
+          send(socket, { type: "view", id, botId: bot.id, view: call.value });
         }
       });
     }));
@@ -369,5 +570,15 @@ export function createApp(harness: Harness, staticDir: string, options: {
     socket.on("error", (error) => console.error("WebSocket failed:", error));
   });
   if (options.routines && options.onRoutineRun) options.routines.setOnRun(options.onRoutineRun);
-  return { app, server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailure, closeChatMetadata: () => chatMetadata.close() };
+  return {
+    app,
+    server,
+    sockets,
+    pluginSockets,
+    broadcastBots,
+    broadcastSessions,
+    broadcastStartupFailure,
+    chatMetadata,
+    closeChatMetadata: () => chatMetadata.close(),
+  };
 }

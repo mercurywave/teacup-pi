@@ -7,10 +7,12 @@ import type { Harness } from "@earendil-works/pi-durable";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { Cron } from "croner";
+import type { Bot, BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
 
 export interface Routine {
   id: string;
+  botId: number;
   name: string;
   prompt: string;
   schedule: string;
@@ -28,6 +30,7 @@ export interface Routine {
 
 interface RoutineRow {
   id: string;
+  bot_id: number;
   name: string;
   prompt: string;
   schedule: string;
@@ -46,6 +49,7 @@ interface RoutineRow {
 function rowRoutine(row: RoutineRow): Routine {
   return {
     id: row.id,
+    botId: row.bot_id,
     name: row.name,
     prompt: row.prompt,
     schedule: row.schedule,
@@ -84,20 +88,28 @@ function nextRun(schedule: string, timezone: string): Date | null {
   }
 }
 
+/**
+ * Scheduled routines, owned by bots. Each routine belongs to one bot, and a run creates a new chat
+ * thread in that bot's thread list. Cron jobs are keyed by routine id, so jobs across bots never
+ * collide, and every job resolves its bot at run time.
+ */
 export class RoutineManager {
   private readonly db: DatabaseSync;
   private readonly chatMetadata: ChatMetadataStore;
+  private readonly bots: BotStore;
   private harness?: Harness;
   private readonly jobs = new Map<string, Cron>();
   private readonly running = new Set<string>();
-  private onRun?: () => void;
+  private onRun?: (botId: number) => void;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, bots: BotStore) {
+    this.bots = bots;
     this.db = new DatabaseSync(path.join(dataDir, "config", "routines.sqlite"));
     this.chatMetadata = new ChatMetadataStore(dataDir);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS routines (
         id TEXT PRIMARY KEY,
+        bot_id INTEGER NOT NULL,
         name TEXT NOT NULL,
         prompt TEXT NOT NULL,
         schedule TEXT NOT NULL,
@@ -113,18 +125,23 @@ export class RoutineManager {
         last_chat_id INTEGER
       )
     `);
+    const columns = this.db.prepare("PRAGMA table_info(routines)").all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "bot_id")) {
+      this.db.exec("ALTER TABLE routines ADD COLUMN bot_id INTEGER NOT NULL DEFAULT 1");
+    }
+    this.db.exec("CREATE INDEX IF NOT EXISTS routines_bot ON routines (bot_id)");
   }
 
-  static async open(dataDir: string): Promise<RoutineManager> {
+  static async open(dataDir: string, bots: BotStore): Promise<RoutineManager> {
     await mkdir(path.join(dataDir, "config"), { recursive: true });
-    return new RoutineManager(dataDir);
+    return new RoutineManager(dataDir, bots);
   }
 
   attachHarness(harness: Harness): void {
     this.harness = harness;
   }
 
-  setOnRun(onRun: () => void): void {
+  setOnRun(onRun: (botId: number) => void): void {
     this.onRun = onRun;
   }
 
@@ -139,8 +156,10 @@ export class RoutineManager {
     this.chatMetadata.close();
   }
 
-  list(): Routine[] {
-    const rows = this.db.prepare("SELECT * FROM routines ORDER BY created_at DESC").all() as unknown as RoutineRow[];
+  list(botId?: number): Routine[] {
+    const rows = (botId === undefined
+      ? this.db.prepare("SELECT * FROM routines ORDER BY created_at DESC").all()
+      : this.db.prepare("SELECT * FROM routines WHERE bot_id = ? ORDER BY created_at DESC").all(botId)) as unknown as RoutineRow[];
     return rows.map(rowRoutine);
   }
 
@@ -150,6 +169,7 @@ export class RoutineManager {
   }
 
   create(input: {
+    botId?: number;
     name: string;
     prompt: string;
     schedule: string;
@@ -157,6 +177,7 @@ export class RoutineManager {
     enabled?: boolean;
     sourceConversationId?: number;
   }): Routine {
+    const bot = this.requireBot(input.botId);
     validateText(input.name, "Name", 100);
     validateText(input.prompt, "Prompt", 100000);
     validateText(input.schedule, "Schedule", 200);
@@ -168,11 +189,12 @@ export class RoutineManager {
     const now = new Date().toISOString();
     this.db.prepare(`
       INSERT INTO routines (
-        id, name, prompt, schedule, timezone, enabled, source_conversation_id,
+        id, bot_id, name, prompt, schedule, timezone, enabled, source_conversation_id,
         created_at, updated_at, last_run_at, last_status, last_error, next_run_at, last_chat_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, NULL)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, NULL)
     `).run(
       id,
+      bot.id,
       input.name.trim(),
       input.prompt,
       input.schedule.trim(),
@@ -223,6 +245,31 @@ export class RoutineManager {
     return result.changes === 1;
   }
 
+  /**
+   * Removes every routine of a bot and stops its cron jobs. Called when a bot is deleted; without
+   * this, the jobs would keep firing against a bot that no longer exists.
+   */
+  deleteForBot(botId: number): number {
+    const result = this.db.prepare("DELETE FROM routines WHERE bot_id = ?").run(botId);
+    this.refreshJobs();
+    return Number(result.changes);
+  }
+
+  /** Routines per bot, for the bot list counts. */
+  counts(): Map<number, number> {
+    const counts = new Map<number, number>();
+    for (const row of this.db.prepare("SELECT bot_id, COUNT(*) AS count FROM routines GROUP BY bot_id").all() as Array<{ bot_id: number; count: number }>) {
+      counts.set(row.bot_id, row.count);
+    }
+    return counts;
+  }
+
+  private requireBot(botId: number | undefined): Bot {
+    const bot = botId === undefined ? this.bots.ensureDefault() : this.bots.get(botId);
+    if (!bot) throw new Error("Bot not found");
+    return bot;
+  }
+
   private refreshJobs(): void {
     for (const [id, job] of this.jobs) {
       job.stop();
@@ -245,14 +292,22 @@ export class RoutineManager {
     if (this.running.has(id)) return;
     const routine = this.get(id);
     if (!routine?.enabled || !this.harness) return;
+    const bot = this.bots.get(routine.botId);
+    if (!bot) {
+      // Routine rows of a deleted bot are removed when the bot is deleted, so a missing bot here
+      // means data was removed out of band. Drop the routine rather than firing it forever.
+      console.error(`Routine ${routine.id} references missing bot ${routine.botId}; deleting it.`);
+      this.delete(routine.id);
+      return;
+    }
     this.running.add(id);
     const now = new Date();
     let chatId: number | undefined;
     try {
       const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" } }, context);
       chatId = conversation.id;
-      this.chatMetadata.markRoutine(chatId, now.toISOString());
-      this.onRun?.();
+      this.chatMetadata.markRoutine(chatId, bot.id, now.toISOString());
+      this.onRun?.(bot.id);
       const submission = await conversation.submit({
         type: "input",
         content: routine.prompt,
@@ -288,19 +343,23 @@ export class RoutineManager {
     }
   }
 
-  extension(): import("@earendil-works/pi-durable").Extension {
+  /**
+   * The agent-facing routine tools. They operate on the bot the conversation belongs to, which is
+   * passed in when the extension is created for that bot.
+   */
+  extension(bot: Bot): import("@earendil-works/pi-durable").Extension {
     const ListRoutines = defineTool({
       name: "list_routines",
-      description: "List all scheduled routines and their current status.",
+      description: `List all scheduled routines for the ${bot.name} bot and their current status.`,
       parameters: obj({}),
       replay: "safe",
       execute: async () => ({
-        output: [{ type: "text" as const, text: JSON.stringify(this.list(), null, 2) }],
+        output: [{ type: "text" as const, text: JSON.stringify(this.list(bot.id), null, 2) }],
       }),
     });
     const ManageRoutine = defineTool({
       name: "manage_routine",
-      description: "Create, update, enable, disable, or delete a scheduled routine. Use action=create with name/prompt/schedule, action=update with id and changed fields, or action=delete with id.",
+      description: `Create, update, enable, disable, or delete a scheduled routine for the ${bot.name} bot. Use action=create with name/prompt/schedule, action=update with id and changed fields, or action=delete with id.`,
       parameters: obj({
         action: oneOf(["create", "update", "delete"]),
         id: opt(str({ minLength: 1, maxLength: 100 })),
@@ -318,6 +377,7 @@ export class RoutineManager {
               throw new Error("Create requires name, prompt, and schedule");
             }
             const routine = this.create({
+              botId: bot.id,
               name: args.name,
               prompt: args.prompt,
               schedule: args.schedule,
