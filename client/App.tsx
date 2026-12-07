@@ -9,6 +9,7 @@ import {
   Bot as BotIcon,
   CalendarClock,
   ChevronDown,
+  Dices,
   LoaderCircle,
   MessageCircle,
   Moon,
@@ -38,6 +39,18 @@ interface Snapshot {
 }
 interface DraftImage extends ImageAttachment { name: string; size: number }
 interface PendingMessage { id: string; chatId: number; content: string; images: DraftImage[] }
+type AvatarStyle = "gaze" | "moods" | "sprouts" | "critters";
+
+function diceBearUrl(bot: Pick<BotSummary, "avatarStyle" | "avatarSeed">): string | null {
+  if (!bot.avatarStyle || !bot.avatarSeed) return null;
+  return `https://api.dicebear.com/11.x/${encodeURIComponent(bot.avatarStyle)}/svg?seed=${encodeURIComponent(bot.avatarSeed)}`;
+}
+
+function BotAvatar({ bot, size = "medium" }: { bot: BotSummary; size?: "small" | "medium" }) {
+  const url = diceBearUrl(bot);
+  if (!url) return null;
+  return <img className={`bot-avatar bot-avatar-${size}`} src={url} alt="" />;
+}
 
 function readImage(file: File): Promise<DraftImage> {
   return new Promise((resolve, reject) => {
@@ -225,9 +238,13 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [titleDraft, setTitleDraft] = useState("");
   const [newBotName, setNewBotName] = useState("");
   const [newBotSlug, setNewBotSlug] = useState("");
+  const [newBotAvatarStyle, setNewBotAvatarStyle] = useState<AvatarStyle | "">("");
+  const [newBotAvatarSeed, setNewBotAvatarSeed] = useState("");
   const [botMenuOpen, setBotMenuOpen] = useState(false);
   const [botSettingsOpen, setBotSettingsOpen] = useState(false);
   const [botNameDraft, setBotNameDraft] = useState("");
+  const [botAvatarStyle, setBotAvatarStyle] = useState<AvatarStyle | "">("");
+  const [botAvatarSeed, setBotAvatarSeed] = useState("");
   const [savingBotSettings, setSavingBotSettings] = useState(false);
   const [deleteBotOpen, setDeleteBotOpen] = useState(false);
   const [deletingBot, setDeletingBot] = useState(false);
@@ -551,6 +568,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     if (!current) return;
     setBotMenuOpen(false);
     setBotNameDraft(current.name);
+    setBotAvatarStyle(current.avatarStyle ?? "");
+    setBotAvatarSeed(current.avatarSeed ?? "");
     setBotSettingsOpen(true);
   }
 
@@ -559,14 +578,20 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     event.preventDefault();
     const current = bots.find((bot) => bot.id === botIdRef.current);
     const name = botNameDraft.trim();
-    if (!current || !name || name === current.name || savingBotSettings) return;
+    const avatarChanged = botAvatarStyle !== (current?.avatarStyle ?? "") ||
+      (botAvatarStyle && botAvatarSeed !== (current?.avatarSeed ?? ""));
+    if (!current || !name || (name === current.name && !avatarChanged) || savingBotSettings) return;
     setSavingBotSettings(true);
     setError("");
     try {
       await request(`/api/bots/${current.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({
+          name,
+          avatarStyle: botAvatarStyle || null,
+          avatarSeed: botAvatarStyle ? botAvatarSeed : null,
+        }),
       });
       setBotSettingsOpen(false);
     } catch (failure) {
@@ -605,10 +630,17 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     setCreating(true);
     setError("");
     try {
-      const bot = await post<{ id: number }>("/api/bots", slug ? { name, slug } : { name });
+      const bot = await post<{ id: number }>("/api/bots", {
+        name,
+        ...(slug ? { slug } : {}),
+        avatarStyle: newBotAvatarStyle || null,
+        ...(newBotAvatarStyle ? { avatarSeed: newBotAvatarSeed } : {}),
+      });
       setNewBotOpen(false);
       setNewBotName("");
       setNewBotSlug("");
+      setNewBotAvatarStyle("");
+      setNewBotAvatarSeed("");
       chooseBot(bot.id);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not create bot");
@@ -704,7 +736,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           ><Plus size={13} /></button>
         </div>
         <nav aria-label="Bots">
-          {bots.map((bot) => <button key={bot.id} className={`chat-link ${botId === bot.id ? "active" : ""}`} onClick={() => chooseBot(bot.id)}><BotIcon size={15} /><span>{bot.name}</span></button>)}
+          {bots.map((bot) => <button key={bot.id} className={`chat-link ${botId === bot.id ? "active" : ""}`} onClick={() => chooseBot(bot.id)}>{bot.avatarStyle && bot.avatarSeed ? <BotAvatar bot={bot} size="small" /> : <BotIcon size={15} />}<span>{bot.name}</span></button>)}
           {!bots.length && <p className="empty-sidebar">Your bots will appear here.</p>}
         </nav>
         <div className="sidebar-label">APPS</div>
@@ -770,6 +802,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           </div>
           <div className="chat-header-right">
             {activeBot && <span className="chat-header-bot-wrap">
+              <BotAvatar bot={activeBot} />
               <span className="chat-header-bot">{activeBot.name}</span>
               <button
                 type="button"
@@ -805,9 +838,39 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                       autoFocus
                       onChange={(event) => setBotNameDraft(event.target.value)}
                     />
+                    <label htmlFor="bot-settings-avatar">Avatar</label>
+                    <div className="avatar-picker">
+                      {botAvatarStyle && botAvatarSeed && <BotAvatar bot={{ ...activeBot, avatarStyle: botAvatarStyle, avatarSeed: botAvatarSeed }} />}
+                      <select
+                        id="bot-settings-avatar"
+                        value={botAvatarStyle}
+                        onChange={(event) => {
+                          const style = event.target.value as AvatarStyle | "";
+                          setBotAvatarStyle(style);
+                          setBotAvatarSeed(style ? crypto.randomUUID() : "");
+                        }}
+                      >
+                        <option value="">No avatar</option>
+                        <option value="gaze">Gaze</option>
+                        <option value="moods">Moods</option>
+                        <option value="sprouts">Sprouts</option>
+                        <option value="critters">Critters</option>
+                      </select>
+                      {botAvatarStyle && <button type="button" className="avatar-roll" aria-label="Roll a new avatar" title="Roll a new avatar" onClick={() => setBotAvatarSeed(crypto.randomUUID())}><Dices size={16} /></button>}
+                    </div>
                     <div className="modal-actions">
                       <button type="button" onClick={() => setBotSettingsOpen(false)} disabled={savingBotSettings}>Cancel</button>
-                      <button type="submit" className="primary" disabled={savingBotSettings || !botNameDraft.trim() || botNameDraft.trim() === activeBot.name}>{savingBotSettings ? "Saving…" : "Save"}</button>
+                      <button
+                        type="submit"
+                        className="primary"
+                        disabled={
+                          savingBotSettings ||
+                          !botNameDraft.trim() ||
+                          (botNameDraft.trim() === activeBot.name &&
+                            botAvatarStyle === (activeBot.avatarStyle ?? "") &&
+                            (!botAvatarStyle || botAvatarSeed === (activeBot.avatarSeed ?? "")))
+                        }
+                      >{savingBotSettings ? "Saving…" : "Save"}</button>
                     </div>
                   </form>
                 </div>
@@ -931,6 +994,26 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               placeholder="research-helper"
               onChange={(event) => setNewBotSlug(event.target.value)}
             />
+            <label htmlFor="new-bot-avatar">Avatar <small>optional</small></label>
+            <div className="avatar-picker">
+              {newBotAvatarStyle && newBotAvatarSeed && <img className="bot-avatar bot-avatar-medium" src={`https://api.dicebear.com/11.x/${encodeURIComponent(newBotAvatarStyle)}/svg?seed=${encodeURIComponent(newBotAvatarSeed)}`} alt="" />}
+              <select
+                id="new-bot-avatar"
+                value={newBotAvatarStyle}
+                onChange={(event) => {
+                  const style = event.target.value as AvatarStyle | "";
+                  setNewBotAvatarStyle(style);
+                  setNewBotAvatarSeed(style ? crypto.randomUUID() : "");
+                }}
+              >
+                <option value="">No avatar</option>
+                <option value="gaze">Gaze</option>
+                <option value="moods">Moods</option>
+                <option value="sprouts">Sprouts</option>
+                <option value="critters">Critters</option>
+              </select>
+              {newBotAvatarStyle && <button type="button" className="avatar-roll" aria-label="Roll a new avatar" title="Roll a new avatar" onClick={() => setNewBotAvatarSeed(crypto.randomUUID())}><Dices size={16} /></button>}
+            </div>
             <div className="modal-actions">
               <button type="button" onClick={() => setNewBotOpen(false)} disabled={creating}>Cancel</button>
               <button type="submit" className="primary" disabled={creating || !newBotName.trim()}>{creating ? "Creating…" : "Create bot"}</button>

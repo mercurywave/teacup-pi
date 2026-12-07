@@ -228,6 +228,8 @@ export function createApp(harness: Harness, staticDir: string, options: {
     try {
       const name: unknown = req.body?.name;
       const slug: unknown = req.body?.slug;
+      const avatarStyle: unknown = req.body?.avatarStyle;
+      const avatarSeed: unknown = req.body?.avatarSeed;
       if (typeof name !== "string") {
         res.status(400).json({ error: "A bot name is required" });
         return;
@@ -236,7 +238,21 @@ export function createApp(harness: Harness, staticDir: string, options: {
         res.status(400).json({ error: "Bot slug must be text when provided" });
         return;
       }
-      const bot = options.bots.create({ name, slug: slug as string | undefined });
+      if (avatarStyle !== undefined && avatarStyle !== null &&
+          (typeof avatarStyle !== "string" || !["gaze", "moods", "sprouts", "critters"].includes(avatarStyle))) {
+        res.status(400).json({ error: "Avatar style must be gaze, moods, sprouts, or critters" });
+        return;
+      }
+      if (avatarSeed !== undefined && avatarSeed !== null && typeof avatarSeed !== "string") {
+        res.status(400).json({ error: "Avatar seed must be text" });
+        return;
+      }
+      const bot = options.bots.create({
+        name,
+        slug: slug as string | undefined,
+        avatarStyle: avatarStyle as Bot["avatarStyle"],
+        avatarSeed: avatarSeed as string | null | undefined,
+      });
       res.status(201).json(bot);
       await broadcastBots();
     } catch (error) {
@@ -255,6 +271,8 @@ export function createApp(harness: Harness, staticDir: string, options: {
       if (!bot) { res.status(404).json({ error: "Bot not found" }); return; }
       const name: unknown = req.body?.name;
       const slug: unknown = req.body?.slug;
+      const avatarStyle: unknown = req.body?.avatarStyle;
+      const avatarSeed: unknown = req.body?.avatarSeed;
       if (name !== undefined && typeof name !== "string") {
         res.status(400).json({ error: "Bot name must be text" });
         return;
@@ -263,12 +281,26 @@ export function createApp(harness: Harness, staticDir: string, options: {
         res.status(400).json({ error: "Bot slug must be text when provided" });
         return;
       }
+      if (avatarStyle !== undefined && avatarStyle !== null &&
+          (typeof avatarStyle !== "string" || !["gaze", "moods", "sprouts", "critters"].includes(avatarStyle))) {
+        res.status(400).json({ error: "Avatar style must be gaze, moods, sprouts, or critters" });
+        return;
+      }
+      if (avatarSeed !== undefined && avatarSeed !== null && typeof avatarSeed !== "string") {
+        res.status(400).json({ error: "Avatar seed must be text" });
+        return;
+      }
       // A bot's directory is derived from its slug, so re-slugging would orphan everything it owns.
       if (slug !== undefined && slug !== bot.slug) {
         res.status(400).json({ error: "A bot's slug cannot be changed after it is created" });
         return;
       }
-      const updated = options.bots.update(bot.id, { name: name as string | undefined, slug: slug as string | undefined });
+      const updated = options.bots.update(bot.id, {
+        name: name as string | undefined,
+        slug: slug as string | undefined,
+        avatarStyle: avatarStyle as Bot["avatarStyle"],
+        avatarSeed: avatarSeed as string | null | undefined,
+      });
       res.json(updated);
       await broadcastBots();
     } catch (error) {

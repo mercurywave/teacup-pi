@@ -1,6 +1,7 @@
 import path from "node:path";
 import { existsSync, mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
 import type { Harness } from "@earendil-works/pi-durable";
 import type { ChatMetadataStore } from "./chat-metadata.js";
 import type { RoutineManager } from "./routines.js";
@@ -17,6 +18,8 @@ export interface Bot {
   slug: string;
   name: string;
   createdAt: string;
+  avatarStyle?: "gaze" | "moods" | "sprouts" | "critters" | null;
+  avatarSeed?: string | null;
 }
 
 export interface BotSummary extends Bot {
@@ -48,13 +51,23 @@ interface BotRow {
   slug: string;
   name: string;
   created_at: string;
+  avatar_style: string | null;
+  avatar_seed: string | null;
 }
 
 function rowBot(row: BotRow): Bot {
-  return { id: row.id, slug: row.slug, name: row.name, createdAt: row.created_at };
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    createdAt: row.created_at,
+    avatarStyle: (row.avatar_style as Bot["avatarStyle"]) ?? null,
+    avatarSeed: row.avatar_seed ?? null,
+  };
 }
 
-const SELECT = "SELECT id, slug, name, created_at FROM bots";
+const SELECT = "SELECT id, slug, name, created_at, avatar_style, avatar_seed FROM bots";
+const AVATAR_STYLES = ["gaze", "moods", "sprouts", "critters"] as const;
 
 /**
  * Owns the set of bots and the per-bot identity used across the server: the bot's directory, soul
@@ -79,6 +92,13 @@ export class BotStore {
         created_at TEXT NOT NULL
       )
     `);
+    const columns = this.db.prepare("PRAGMA table_info(bots)").all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "avatar_style")) {
+      this.db.exec("ALTER TABLE bots ADD COLUMN avatar_style TEXT");
+    }
+    if (!columns.some((column) => column.name === "avatar_seed")) {
+      this.db.exec("ALTER TABLE bots ADD COLUMN avatar_seed TEXT");
+    }
   }
 
   /** Creates the default bot on first run and returns it. Safe to call on every start. */
@@ -117,12 +137,13 @@ export class BotStore {
     return this.getBySlug(idOrSlug);
   }
 
-  create(input: { name: string; slug?: string }): Bot {
+  create(input: { name: string; slug?: string; avatarStyle?: Bot["avatarStyle"]; avatarSeed?: string | null }): Bot {
     const name = validateName(input.name);
     const slug = input.slug === undefined ? slugify(name) : validateSlug(input.slug);
     if (this.getBySlug(slug)) throw new Error(`Bot slug ${slug} is already in use`);
-    this.db.prepare("INSERT INTO bots (slug, name, created_at) VALUES (?, ?, ?)")
-      .run(slug, name, new Date().toISOString());
+    const avatar = validateAvatar(input.avatarStyle, input.avatarSeed);
+    this.db.prepare("INSERT INTO bots (slug, name, created_at, avatar_style, avatar_seed) VALUES (?, ?, ?, ?, ?)")
+      .run(slug, name, new Date().toISOString(), avatar.style, avatar.seed);
     return this.getBySlug(slug)!;
   }
 
@@ -130,13 +151,16 @@ export class BotStore {
    * Renames a bot. The slug is deliberately immutable: a bot's directory is derived from it
    * (`paths`), so changing it would silently orphan the soul, workspace, home, and skills.
    */
-  update(id: number, patch: { name?: string; slug?: string }): Bot {
+  update(id: number, patch: { name?: string; slug?: string; avatarStyle?: Bot["avatarStyle"]; avatarSeed?: string | null }): Bot {
     const current = this.get(id);
     if (!current) throw new Error("Bot not found");
     const name = patch.name === undefined ? current.name : validateName(patch.name);
     const slug = patch.slug === undefined ? current.slug : validateSlug(patch.slug);
     if (slug !== current.slug) throw new Error("A bot's slug cannot be changed after it is created");
-    this.db.prepare("UPDATE bots SET name = ? WHERE id = ?").run(name, id);
+    const avatar = patch.avatarStyle === undefined
+      ? { style: current.avatarStyle ?? null, seed: current.avatarSeed ?? null }
+      : validateAvatar(patch.avatarStyle, patch.avatarSeed);
+    this.db.prepare("UPDATE bots SET name = ?, avatar_style = ?, avatar_seed = ? WHERE id = ?").run(name, avatar.style, avatar.seed, id);
     return this.get(id)!;
   }
 
@@ -193,6 +217,20 @@ export function botDirectory(dataDir: string, slug: string): string {
 /** Whether a bot's directory is on disk. Used to verify deletion cleaned it up. */
 export function botDirectoryExists(directory: string): boolean {
   return existsSync(directory);
+}
+
+function validateAvatar(
+  style: "gaze" | "moods" | "sprouts" | "critters" | null | undefined,
+  seed: string | null | undefined,
+): { style: "gaze" | "moods" | "sprouts" | "critters" | null; seed: string | null } {
+  if (style === undefined || style === null) return { style: null, seed: null };
+  if (!(AVATAR_STYLES as readonly string[]).includes(style)) {
+    throw new Error("Avatar style must be gaze, moods, sprouts, or critters");
+  }
+  if (seed !== undefined && seed !== null && (typeof seed !== "string" || !seed.trim() || seed.length > 200)) {
+    throw new Error("Avatar seed must be text between 1 and 200 characters");
+  }
+  return { style, seed: typeof seed === "string" && seed.trim() ? seed.trim() : randomUUID() };
 }
 
 function validateName(name: string): string {

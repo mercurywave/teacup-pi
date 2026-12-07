@@ -15,6 +15,8 @@ export interface Bot {
   slug: string;
   name: string;
   createdAt: string;
+  avatarStyle?: "gaze" | "moods" | "sprouts" | "critters" | null;
+  avatarSeed?: string | null;
 }
 
 export interface BotSummary extends Bot {

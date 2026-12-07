@@ -268,6 +268,60 @@ button:disabled {
     border-color: #496555
 }
 
+.avatar-picker {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px
+}
+
+.avatar-picker select {
+    flex: 1;
+    min-width: 0;
+    height: 38px;
+    padding: 0 10px;
+    border: 1px solid #e4e3db;
+    border-radius: 7px;
+    background: #fff;
+    color: #302f2a;
+    font-size: 14px
+}
+
+.avatar-roll {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    border: 1px solid #e4e3db;
+    border-radius: 7px;
+    background: #fff;
+    color: #74776d
+}
+
+.avatar-roll:hover {
+    background: #eceee8;
+    color: #3f5b48
+}
+
+.bot-avatar {
+    display: block;
+    border-radius: 7px;
+    object-fit: cover;
+    flex-shrink: 0
+}
+
+.bot-avatar-small {
+    width: 24px;
+    height: 24px
+}
+
+.bot-avatar-medium {
+    width: 32px;
+    height: 32px
+}
+
 .modal-actions {
     display: flex;
     justify-content: flex-end;
@@ -334,6 +388,13 @@ button:disabled {
 }
 
 :root[data-theme="dark"] .modal input {
+    background: #262a25;
+    border-color: #343933;
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .avatar-picker select,
+:root[data-theme="dark"] .avatar-roll {
     background: #262a25;
     border-color: #343933;
     color: #dddeda

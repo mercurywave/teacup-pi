@@ -10,7 +10,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { createApp } from "../server/app.js";
 import { Auth } from "../server/auth.js";
-import { BotStore, DEFAULT_BOT_NAME, DEFAULT_BOT_SLUG, botDirectoryExists } from "../server/bots.js";
+import { BotStore, DEFAULT_BOT_NAME, DEFAULT_BOT_SLUG, botDirectoryExists, type Bot } from "../server/bots.js";
 import { RoutineManager } from "../server/routines.js";
 import { readConfig } from "../server/config.js";
 import { openDefaultHarness } from "./helpers.js";
@@ -536,10 +536,16 @@ test("creates the default bot, keeps per-bot state apart, and reports the bot se
     method: "PUT", headers, body: JSON.stringify({ content: "Default soul" }),
   })).status, 200);
 
-  const second = await fetch(`${base}/api/bots`, { method: "POST", headers, body: JSON.stringify({ name: "Helper" }) });
+  const second = await fetch(`${base}/api/bots`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name: "Helper", avatarStyle: "gaze", avatarSeed: "teacup" }),
+  });
   assert.equal(second.status, 201);
-  const helper = await second.json() as { id: number; slug: string };
+  const helper = await second.json() as Bot;
   assert.equal(helper.slug, "helper");
+  assert.equal(helper.avatarStyle, "gaze");
+  assert.equal(helper.avatarSeed, "teacup");
   assert.equal((await fetch(`${base}/api/bots`, {
     method: "POST", headers, body: JSON.stringify({ name: "Duplicate", slug: "helper" }),
   })).status, 400);
@@ -580,9 +586,12 @@ test("creates the default bot, keeps per-bot state apart, and reports the bot se
 
   // Renaming works, but the slug is fixed: re-slugging would orphan the bot's directory.
   const renamed = await fetch(`${base}/api/bots/${helper.id}`, {
-    method: "PUT", headers, body: JSON.stringify({ name: "Assistant" }),
+    method: "PUT", headers, body: JSON.stringify({ name: "Assistant", avatarStyle: "moods", avatarSeed: "new-look" }),
   });
-  assert.equal((await renamed.json() as { name: string }).name, "Assistant");
+  const renamedBot = await renamed.json() as { name: string; avatarStyle: string; avatarSeed: string };
+  assert.equal(renamedBot.name, "Assistant");
+  assert.equal(renamedBot.avatarStyle, "moods");
+  assert.equal(renamedBot.avatarSeed, "new-look");
   const reSlug = await fetch(`${base}/api/bots/${helper.id}`, {
     method: "PUT", headers, body: JSON.stringify({ slug: "assistant" }),
   });
