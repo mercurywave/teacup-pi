@@ -16,6 +16,7 @@ import {
   PanelsTopLeft,
   Pencil,
   Plus,
+  Settings,
   RotateCcw,
   Send,
   Sparkles,
@@ -225,8 +226,9 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [newBotName, setNewBotName] = useState("");
   const [newBotSlug, setNewBotSlug] = useState("");
   const [botMenuOpen, setBotMenuOpen] = useState(false);
-  const [renamingBot, setRenamingBot] = useState(false);
-  const [renameBotDraft, setRenameBotDraft] = useState("");
+  const [botSettingsOpen, setBotSettingsOpen] = useState(false);
+  const [botNameDraft, setBotNameDraft] = useState("");
+  const [savingBotSettings, setSavingBotSettings] = useState(false);
   const [deleteBotOpen, setDeleteBotOpen] = useState(false);
   const [deletingBot, setDeletingBot] = useState(false);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -240,7 +242,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const chatsMenuRef = useRef<HTMLDivElement | null>(null);
   const newBotMenuRef = useRef<HTMLDivElement | null>(null);
   const botMenuRef = useRef<HTMLDivElement | null>(null);
-  const renameBotInputRef = useRef<HTMLInputElement | null>(null);
+  const botSettingsRef = useRef<HTMLDivElement | null>(null);
   const restoreComposerFocus = useRef(false);
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
@@ -437,10 +439,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     if (editingTitle) titleInputRef.current?.select();
   }, [editingTitle]);
 
-  useEffect(() => {
-    if (renamingBot) renameBotInputRef.current?.select();
-  }, [renamingBot]);
-
   async function createChat() {
     setCreating(true);
     try {
@@ -547,13 +545,22 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: 0, botId: id }));
   }
 
-  /** Renames the current bot through the backend; the `bots` broadcast updates the sidebar. */
-  async function saveBotName(event?: FormEvent) {
-    event?.preventDefault();
-    const name = renameBotDraft.trim();
-    setRenamingBot(false);
+  /** Opens the settings pop-over for the current bot, pre-filled with its name. */
+  function openBotSettings() {
     const current = bots.find((bot) => bot.id === botIdRef.current);
-    if (!name || !current || name === current.name) return;
+    if (!current) return;
+    setBotMenuOpen(false);
+    setBotNameDraft(current.name);
+    setBotSettingsOpen(true);
+  }
+
+  /** Saves the bot settings through the backend; the `bots` broadcast updates the sidebar. */
+  async function saveBotSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const current = bots.find((bot) => bot.id === botIdRef.current);
+    const name = botNameDraft.trim();
+    if (!current || !name || name === current.name || savingBotSettings) return;
+    setSavingBotSettings(true);
     setError("");
     try {
       await request(`/api/bots/${current.id}`, {
@@ -561,9 +568,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
       });
+      setBotSettingsOpen(false);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not rename bot");
-    }
+      setError(failure instanceof Error ? failure.message : "Could not save bot settings");
+    } finally { setSavingBotSettings(false); }
   }
 
   /**
@@ -622,15 +630,18 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     };
   }, [newBotOpen]);
 
-  // The bot menu and the delete confirmation close on outside clicks and Escape, like the others.
+  // The bot menu and its pop-overs close on outside clicks and Escape, like the others.
   useEffect(() => {
-    if (!botMenuOpen && !deleteBotOpen) return;
+    if (!botMenuOpen && !botSettingsOpen && !deleteBotOpen) return;
     const close = (event: MouseEvent) => {
-      if (!botMenuRef.current?.contains(event.target as Node)) { setBotMenuOpen(false); setDeleteBotOpen(false); }
+      const target = event.target as Node;
+      if (!botMenuRef.current?.contains(target)) setBotMenuOpen(false);
+      if (deleteBotOpen && !botMenuRef.current?.contains(target)) setDeleteBotOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (deleteBotOpen) setDeleteBotOpen(false);
+      else if (botSettingsOpen) setBotSettingsOpen(false);
       else setBotMenuOpen(false);
     };
     document.addEventListener("mousedown", close);
@@ -639,7 +650,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", onKey);
     };
-  }, [botMenuOpen, deleteBotOpen]);
+  }, [botMenuOpen, botSettingsOpen, deleteBotOpen]);
 
   // The chat dropdown closes when you click outside it, exactly like a native menu.
   useEffect(() => {
@@ -759,19 +770,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           </div>
           <div className="chat-header-right">
             {activeBot && <span className="chat-header-bot-wrap">
-              {renamingBot ? <input
-                ref={renameBotInputRef}
-                className="chat-title-input"
-                aria-label="Bot name"
-                value={renameBotDraft}
-                maxLength={100}
-                onChange={(event) => setRenameBotDraft(event.target.value)}
-                onBlur={() => void saveBotName()}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") event.currentTarget.blur();
-                  if (event.key === "Escape") setRenamingBot(false);
-                }}
-              /> : <span className="chat-header-bot">{activeBot.name}</span>}
+              <span className="chat-header-bot">{activeBot.name}</span>
               <button
                 type="button"
                 className="header-icon"
@@ -782,15 +781,36 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 onClick={() => setBotMenuOpen((open) => !open)}
               ><MoreHorizontal size={16} /></button>
               {botMenuOpen && <div className="bot-menu" role="menu" ref={botMenuRef}>
-                <button role="menuitem" className="chats-menu-item" onClick={() => {
-                  setBotMenuOpen(false);
-                  setRenameBotDraft(activeBot.name);
-                  setRenamingBot(true);
-                }}><Pencil size={14} /><span>Rename bot</span></button>
+                <button role="menuitem" className="chats-menu-item" onClick={openBotSettings}><Settings size={14} /><span>Settings</span></button>
                 {activeBot.slug !== "bot" && <button role="menuitem" className="chats-menu-item danger" onClick={() => {
                   setBotMenuOpen(false);
                   setDeleteBotOpen(true);
                 }}><Trash2 size={14} /><span>Delete bot</span></button>}
+              </div>}
+              {botSettingsOpen && <div className="modal-backdrop">
+                <div className="modal" role="dialog" aria-modal="true" aria-labelledby="bot-settings-title" ref={botSettingsRef}>
+                  <form onSubmit={(event) => void saveBotSettings(event)}>
+                    <div className="modal-heading">
+                      <div>
+                        <strong id="bot-settings-title">{activeBot.name} settings</strong>
+                        <p>Manage this bot's name and other options.</p>
+                      </div>
+                      <button type="button" className="modal-close" aria-label="Close" onClick={() => setBotSettingsOpen(false)} disabled={savingBotSettings}><X size={16} /></button>
+                    </div>
+                    <label htmlFor="bot-settings-name">Name</label>
+                    <input
+                      id="bot-settings-name"
+                      value={botNameDraft}
+                      maxLength={100}
+                      autoFocus
+                      onChange={(event) => setBotNameDraft(event.target.value)}
+                    />
+                    <div className="modal-actions">
+                      <button type="button" onClick={() => setBotSettingsOpen(false)} disabled={savingBotSettings}>Cancel</button>
+                      <button type="submit" className="primary" disabled={savingBotSettings || !botNameDraft.trim() || botNameDraft.trim() === activeBot.name}>{savingBotSettings ? "Saving…" : "Save"}</button>
+                    </div>
+                  </form>
+                </div>
               </div>}
               {deleteBotOpen && <div className="modal-backdrop">
                 <div className="modal" role="dialog" aria-modal="true" aria-labelledby="delete-bot-title" ref={botMenuRef}>
