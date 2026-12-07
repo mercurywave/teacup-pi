@@ -3,9 +3,12 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
+  ArrowLeft,
   ArrowRight,
   BookHeart,
+  Bot as BotIcon,
   CalendarClock,
+  ChevronDown,
   LoaderCircle,
   MessageCircle,
   Moon,
@@ -22,7 +25,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type ChatSummary, type HistoryPage, type ImageAttachment, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type HistoryPage, type ImageAttachment, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 
 interface Snapshot {
   id: number;
@@ -192,8 +195,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   setBotId: React.Dispatch<React.SetStateAction<number | null>>;
   onUnauthorized: () => void;
 }) {
+  const [bots, setBots] = useState<BotSummary[]>([]);
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
+  const [chatsOpen, setChatsOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
@@ -209,7 +214,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [pluginError, setPluginError] = useState("");
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(null);
   const [pluginReload, setPluginReload] = useState(0);
-  const [soulOpened, setSoulOpened] = useState(false);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [routinesError, setRoutinesError] = useState("");
   const [startupFailure, setStartupFailure] = useState<string | null>(null);
@@ -224,6 +228,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const chatsMenuRef = useRef<HTMLDivElement | null>(null);
   const restoreComposerFocus = useRef(false);
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
@@ -324,10 +329,11 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
    * Adopts the bot the server reports as active when this front end has no selection yet, and keeps
    * the stored copy in step with the selection so a reload lands on the same bot.
    */
-  const adoptBot = useCallback((bots: BotList) => {
+  const adoptBot = useCallback((list: BotList) => {
+    setBots(list.bots);
     const current = botIdRef.current;
-    if (current !== null && bots.bots.some((bot) => bot.id === current)) return;
-    const next = current === null ? bots.activeBotId : bots.bots[0]?.id ?? null;
+    if (current !== null && list.bots.some((bot) => bot.id === current)) return;
+    const next = current === null ? list.activeBotId : list.bots[0]?.id ?? null;
     botIdRef.current = next;
     storeBotId(next);
     setBotId(next);
@@ -353,7 +359,12 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           else if (value.type === "sessions") {
             if (botIdRef.current !== null && value.botId !== botIdRef.current) return;
             setChats(value.ids);
-            if (selectedRef.current === null && value.ids.length) select(value.ids[0].id);
+            // A bot generally has one active chat, so opening the bot loads its most recent chat.
+            // A selection that belongs to the bot stays put; anything else falls back to the newest.
+            if (selectedRef.current === null || !value.ids.some((chat) => chat.id === selectedRef.current)) {
+              if (value.ids.length) select(value.ids[0].id);
+              else { selectedRef.current = null; setSelected(null); setSnapshot(null); }
+            }
           } else if (value.type === "view" && value.id === selectedRef.current && (botIdRef.current === null || value.botId === botIdRef.current)) {
             setSnapshot((previous) => ({
               id: value.id,
@@ -487,15 +498,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     try { await post(`/api/sessions/${selected}/stop`, botId === null ? {} : { bot: botId }); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "Could not stop the run"); }
   }
-  async function logout() {
-    try {
-      await post("/api/auth/logout");
-      onUnauthorized();
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not sign out");
-    }
-  }
-
   async function saveTitle() {
     if (selected === null) return;
     const title = titleDraft.trim();
@@ -512,6 +514,38 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     }
   }
 
+  /** Switching the sidebar to another bot: the sessions event that follows loads its chat. */
+  function chooseBot(id: number) {
+    if (id === botId) return;
+    selectedRef.current = null;
+    botIdRef.current = id;
+    storeBotId(id);
+    setBotId(id);
+    setSelected(null);
+    setSnapshot(null);
+    setChats([]);
+    setChatsOpen(false);
+    setEditingTitle(false);
+    setPage("chat");
+    const socket = socketRef.current;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: 0, botId: id }));
+  }
+
+  // The chat dropdown closes when you click outside it, exactly like a native menu.
+  useEffect(() => {
+    if (!chatsOpen) return;
+    const close = (event: MouseEvent) => {
+      if (!chatsMenuRef.current?.contains(event.target as Node)) setChatsOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setChatsOpen(false); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [chatsOpen]);
+
   const live = record(snapshot?.live);
   const generation = record(live.generation);
   const partial = record(generation.message);
@@ -524,6 +558,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const plugin = plugins.find((item) => item.id === selectedPlugin);
   const selectedChat = chats.find((chat) => chat.id === selected);
   const selectedTitle = selectedChat ? chatLabel(selectedChat) : selected === null ? "Welcome to Teacup" : `Chat ${selected}`;
+  const activeBot = bots.find((bot) => bot.id === botId);
   return (
     <div className="layout">
       {startupFailure && <div className="startup-failure-banner" role="alert">
@@ -535,11 +570,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       </div>}
       <aside className="sidebar">
         <div className="brand"><img className="brand-icon" src="/teacup.svg" alt="" /><strong>teacup</strong></div>
-        <button className="new-chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /><span>New chat</span></button>
-        <div className="sidebar-label">YOUR CHATS</div>
-        <nav aria-label="Chats">
-          {chats.map((chat) => <button key={chat.id} className={`chat-link ${page === "chat" && selected === chat.id ? "active" : ""}`} onClick={() => { select(chat.id); setPage("chat"); }}>{chat.isRoutine ? <CalendarClock size={15} /> : <MessageCircle size={15} />}<span>{chatLabel(chat)}</span></button>)}
-          {!chats.length && <p className="empty-sidebar">Your conversations will appear here.</p>}
+        <div className="sidebar-label">YOUR BOTS</div>
+        <nav aria-label="Bots">
+          {bots.map((bot) => <button key={bot.id} className={`chat-link ${botId === bot.id ? "active" : ""}`} onClick={() => chooseBot(bot.id)}><BotIcon size={15} /><span>{bot.name}</span></button>)}
+          {!bots.length && <p className="empty-sidebar">Your bots will appear here.</p>}
         </nav>
         <div className="sidebar-label">APPS</div>
         <div className="plugin-list">
@@ -547,8 +581,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           {!plugins.length && !pluginError && <p className="empty-sidebar">No apps registered.</p>}
           {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
         </div>
-        <button className={`chat-link ${page === "soul" ? "active" : ""}`} onClick={() => { setSoulOpened(true); setPage("soul"); }}><BookHeart size={15} /><span>Agent soul</span></button>
-        <button className={`chat-link ${page === "routines" ? "active" : ""}`} onClick={() => setPage("routines")}><CalendarClock size={15} /><span>Routines</span></button>
         <button
           type="button"
           className="theme-toggle"
@@ -559,30 +591,70 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         >
           {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
         </button>
-        <button className="sign-out" onClick={() => void logout()}>Sign out</button>
       </aside>
       <main className="main" hidden={page !== "chat"}>
         <header className="chat-header">
-          {editingTitle && selected !== null ? <input
-            ref={titleInputRef}
-            className="chat-title-input"
-            aria-label="Chat title"
-            value={titleDraft}
-            maxLength={200}
-            onChange={(event) => setTitleDraft(event.target.value)}
-            onBlur={() => void saveTitle()}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-              if (event.key === "Escape") setEditingTitle(false);
-            }}
-          /> : <strong>{selectedTitle}</strong>}
-          {selected !== null && !editingTitle && <button
-            type="button"
-            className="chat-title-edit"
-            aria-label="Edit chat title"
-            title="Edit chat title"
-            onClick={() => { setTitleDraft(selectedTitle); setEditingTitle(true); }}
-          ><Pencil size={14} /></button>}
+          <div className="chat-header-left">
+            <span className="chat-title-row">
+              {editingTitle && selected !== null ? <input
+                ref={titleInputRef}
+                className="chat-title-input"
+                aria-label="Chat title"
+                value={titleDraft}
+                maxLength={200}
+                onChange={(event) => setTitleDraft(event.target.value)}
+                onBlur={() => void saveTitle()}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.currentTarget.blur();
+                  if (event.key === "Escape") setEditingTitle(false);
+                }}
+              /> : <>
+                <button
+                  type="button"
+                  className="chat-title"
+                  aria-haspopup="menu"
+                  aria-expanded={chatsOpen}
+                  onClick={() => setChatsOpen((open) => !open)}
+                >
+                  <strong>{selectedTitle}</strong>
+                  <ChevronDown size={14} />
+                </button>
+                {selected !== null && <button
+                  type="button"
+                  className="chat-title-edit"
+                  aria-label="Edit chat title"
+                  title="Edit chat title"
+                  onClick={() => { setTitleDraft(selectedTitle); setEditingTitle(true); }}
+                ><Pencil size={14} /></button>}
+              </>}
+              {chatsOpen && <div className="chats-menu" role="menu" ref={chatsMenuRef}>
+                {chats.map((chat) => <button key={chat.id} role="menuitem" className={`chats-menu-item ${chat.id === selected ? "active" : ""}`} onClick={() => { select(chat.id); setChatsOpen(false); setPage("chat"); }}>
+                  {chat.isRoutine ? <CalendarClock size={14} /> : <MessageCircle size={14} />}<span>{chatLabel(chat)}</span>
+                </button>)}
+                {!chats.length && <p className="chats-menu-empty">No chats with this bot yet.</p>}
+              </div>}
+            </span>
+            <button type="button" className="chat-new" title="New chat" aria-label="New chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /></button>
+          </div>
+          <div className="chat-header-right">
+            {activeBot && <span className="chat-header-bot">{activeBot.name}</span>}
+            <button
+              type="button"
+              className="header-icon"
+              title="Edit soul"
+              aria-label="Edit soul"
+              aria-pressed={page === "soul"}
+              onClick={() => setPage(page === "soul" ? "chat" : "soul")}
+            ><BookHeart size={16} /></button>
+            <button
+              type="button"
+              className="header-icon"
+              title="Routines"
+              aria-label="Routines"
+              aria-pressed={page === "routines"}
+              onClick={() => setPage(page === "routines" ? "chat" : "routines")}
+            ><CalendarClock size={16} /></button>
+          </div>
         </header>
         {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
         <div className="conversation" ref={scrollRef} onScroll={(event) => {
@@ -610,9 +682,12 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           <div className="composer-actions"><div><button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button><span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span></div><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected}><span>Send</span><Send size={13} /></button>}</div></div>
         </form></div>}
       </main>
-      {soulOpened && <SoulEditor hidden={page !== "soul"} botId={botId} />}
+      <SoulEditor hidden={page !== "soul"} botId={botId} onBack={() => setPage("chat")} />
       {page === "routines" && <main className="main routines-main">
-        <header><strong>Routines</strong><button onClick={() => void loadRoutines()}><RotateCcw size={14} /> Refresh</button></header>
+        <header>
+          <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={() => setPage("chat")}><ArrowLeft size={16} /></button>
+          <strong>Routines</strong>
+        </header>
         <div className="routines-page">
           <h1>Scheduled routines</h1>
           {routinesError && <div className="error" role="alert">{routinesError}</div>}
@@ -644,7 +719,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
 }
 
 /** The soul of one bot. Reloading when the selected bot changes keeps the editor honest. */
-function SoulEditor({ hidden, botId }: { hidden: boolean; botId: number | null }) {
+function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number | null; onBack: () => void }) {
   const [content, setContent] = useState("");
   const [saved, setSaved] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -685,7 +760,10 @@ function SoulEditor({ hidden, botId }: { hidden: boolean; botId: number | null }
   }
 
   return <main className="main soul-main" hidden={hidden}>
-    <header><strong>Agent soul</strong></header>
+    <header>
+      <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={onBack}><ArrowLeft size={16} /></button>
+      <strong>Agent soul</strong>
+    </header>
     <div className="soul-page">
       <h1>Agent soul</h1>
       <p>Define your agent's personality, values, and preferred behavior in Markdown. This is included in the system prompt for all chats on the next model request.</p>
