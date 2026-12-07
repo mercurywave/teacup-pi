@@ -179,72 +179,124 @@ button:disabled {
     color: #3f5b48
 }
 
-.new-bot-popover {
-    position: absolute;
-    top: calc(100% + 8px);
-    left: 0;
-    z-index: 30;
-    width: 236px;
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: #293c2b4d
+}
+
+.modal {
+    width: min(100%, 420px);
     background: #fff;
     border: 1px solid #e4e3db;
-    border-radius: 9px;
-    box-shadow: 0 10px 30px #293c2b1f;
-    padding: 12px
+    border-radius: 13px;
+    box-shadow: 0 18px 50px #293c2b33;
+    padding: 24px
 }
 
-.new-bot-popover strong {
+.modal-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px
+}
+
+.modal-heading strong {
     display: block;
-    font-size: 13px;
-    margin-bottom: 10px
+    font-size: 17px
 }
 
-.new-bot-popover label {
+.modal-heading p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #74776d
+}
+
+.modal-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #74776d;
+    flex-shrink: 0
+}
+
+.modal-close:hover {
+    background: #eceee8;
+    color: #3f5b48
+}
+
+.modal label {
     display: block;
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 1px;
     color: #a6a99f;
-    margin: 0 0 4px
+    margin: 0 0 5px
 }
 
-.new-bot-popover label small {
+.modal label small {
     font-weight: 400;
-    letter-spacing: 0;
-    text-transform: none
+    letter-spacing: 0
 }
 
-.new-bot-popover input {
+.modal input {
     display: block;
     width: 100%;
-    margin-bottom: 10px;
-    padding: 8px 9px;
+    margin-bottom: 14px;
+    padding: 10px 11px;
     border: 1px solid #e4e3db;
     border-radius: 7px;
     background: #fff;
     color: #302f2a;
-    font-size: 13px
+    font-size: 14px
 }
 
-.new-bot-actions {
+.modal input:focus {
+    outline: 2px solid #49655540;
+    border-color: #496555
+}
+
+.modal-actions {
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-    margin-top: 2px
+    margin-top: 6px
 }
 
-.new-bot-actions button {
+.modal-actions button {
     border: 1px solid #e4e3db;
     background: #fff;
     color: #74776d;
     border-radius: 7px;
-    padding: 6px 10px;
-    font-size: 12px;
+    padding: 8px 13px;
+    font-size: 13px;
     font-weight: 600
 }
 
-.new-bot-actions .primary {
+.modal-actions button:hover {
+    background: #eceee8;
+    color: #3f5b48
+}
+
+.modal-actions .primary {
     border: 0;
-    padding: 6px 12px;
+    color: #fff
+}
+
+.modal-actions .primary:hover {
+    background: #496555;
     color: #fff
 }
 
@@ -257,23 +309,55 @@ button:disabled {
     color: #b9cbbd
 }
 
-:root[data-theme="dark"] .new-bot-popover {
+:root[data-theme="dark"] .modal-backdrop {
+    background: #00000066
+}
+
+:root[data-theme="dark"] .modal {
     background: #20231f;
     border-color: #343933;
-    box-shadow: 0 10px 30px #00000055;
+    box-shadow: 0 18px 50px #00000066;
     color: #dddeda
 }
 
-:root[data-theme="dark"] .new-bot-popover input {
+:root[data-theme="dark"] .modal-heading p {
+    color: #aaafa4
+}
+
+:root[data-theme="dark"] .modal-close {
+    color: #aaafa4
+}
+
+:root[data-theme="dark"] .modal-close:hover {
+    background: #30352f;
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .modal input {
     background: #262a25;
     border-color: #343933;
     color: #dddeda
 }
 
-:root[data-theme="dark"] .new-bot-actions button {
+:root[data-theme="dark"] .modal input:focus {
+    outline-color: #49655566;
+    border-color: #5c7a63
+}
+
+:root[data-theme="dark"] .modal-actions button {
     background: #262a25;
     border-color: #343933;
     color: #aaafa4
+}
+
+:root[data-theme="dark"] .modal-actions button:hover {
+    background: #30352f;
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .modal-actions .primary:hover {
+    background: #496555;
+    color: #fff
 }
 
 .sidebar nav {

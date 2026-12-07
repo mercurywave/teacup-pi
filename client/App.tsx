@@ -622,32 +622,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             aria-expanded={newBotOpen}
             onClick={() => setNewBotOpen((open) => !open)}
           ><Plus size={13} /></button>
-          {newBotOpen && <div className="new-bot-popover" role="dialog" aria-label="Create a bot" ref={newBotMenuRef}>
-            <form onSubmit={(event) => void createBot(event)}>
-              <strong>New bot</strong>
-              <label htmlFor="new-bot-name">Name</label>
-              <input
-                id="new-bot-name"
-                value={newBotName}
-                maxLength={100}
-                placeholder="Research helper"
-                autoFocus
-                onChange={(event) => setNewBotName(event.target.value)}
-              />
-              <label htmlFor="new-bot-slug">Slug <small>optional</small></label>
-              <input
-                id="new-bot-slug"
-                value={newBotSlug}
-                maxLength={64}
-                placeholder="research-helper"
-                onChange={(event) => setNewBotSlug(event.target.value)}
-              />
-              <div className="new-bot-actions">
-                <button type="button" onClick={() => setNewBotOpen(false)} disabled={creating}>Cancel</button>
-                <button type="submit" className="primary" disabled={creating || !newBotName.trim()}>{creating ? "Creating…" : "Create bot"}</button>
-              </div>
-            </form>
-          </div>}
         </div>
         <nav aria-label="Bots">
           {bots.map((bot) => <button key={bot.id} className={`chat-link ${botId === bot.id ? "active" : ""}`} onClick={() => chooseBot(bot.id)}><BotIcon size={15} /><span>{bot.name}</span></button>)}
@@ -792,6 +766,40 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           ? <p className="plugin-message">App is {plugin.status}.{plugin.detail ? ` ${plugin.detail}` : ""}</p>
           : <iframe key={`${plugin.id}-${pluginReload}`} title={plugin.name} src={`/apps/${plugin.id}/`} />}
       </main>}
+      {newBotOpen && <div className="modal-backdrop">
+        <div className="modal" role="dialog" aria-modal="true" aria-labelledby="new-bot-title" ref={newBotMenuRef}>
+          <form onSubmit={(event) => void createBot(event)}>
+            <div className="modal-heading">
+              <div>
+                <strong id="new-bot-title">Create a bot</strong>
+                <p>A bot gets its own chats, soul, and workspace.</p>
+              </div>
+              <button type="button" className="modal-close" aria-label="Close" onClick={() => setNewBotOpen(false)}><X size={16} /></button>
+            </div>
+            <label htmlFor="new-bot-name">Name</label>
+            <input
+              id="new-bot-name"
+              value={newBotName}
+              maxLength={100}
+              placeholder="Research helper"
+              autoFocus
+              onChange={(event) => setNewBotName(event.target.value)}
+            />
+            <label htmlFor="new-bot-slug">Slug <small>optional</small></label>
+            <input
+              id="new-bot-slug"
+              value={newBotSlug}
+              maxLength={64}
+              placeholder="research-helper"
+              onChange={(event) => setNewBotSlug(event.target.value)}
+            />
+            <div className="modal-actions">
+              <button type="button" onClick={() => setNewBotOpen(false)} disabled={creating}>Cancel</button>
+              <button type="submit" className="primary" disabled={creating || !newBotName.trim()}>{creating ? "Creating…" : "Create bot"}</button>
+            </div>
+          </form>
+        </div>
+      </div>}
     </div>
   );
 }
