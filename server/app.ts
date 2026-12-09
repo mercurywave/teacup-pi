@@ -13,8 +13,9 @@ import { Auth } from "./auth.js";
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 import type { PluginManager } from "./plugins.js";
 import type { RoutineManager } from "./routines.js";
-import type { BotStore } from "./bots.js";
+import { sharedWorkspace, type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
+import { configure } from "@earendil-works/pi-durable";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Unexpected server error";
@@ -23,6 +24,18 @@ function message(error: unknown): string {
 function parseId(value: string): ConversationId {
   if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Error("Invalid chat ID");
   return Number(value) as ConversationId;
+}
+
+async function botInstructions(bot: Bot, dataDir: string, bots: BotStore): Promise<string> {
+  const paths = bots.paths(bot);
+  const soul = await readSoul(paths.directory);
+  return [
+    `You are ${bot.name}, a personal assistant running in a Docker container.
+Your bot name is "${bot.name}" and your bot slug is "${bot.slug}". Always use both identity fields correctly.
+Your working directory is ${paths.workspace}. Name that exact directory when explaining where you work.
+Shared projects live in ${sharedWorkspace(dataDir)}. Use shared work only when the user asks for it.`,
+    soul ? `# Soul\n${soul}` : "",
+  ].filter(Boolean).join("\n\n").trim();
 }
 
 function validImage(value: unknown): value is ImageAttachment {
@@ -118,6 +131,11 @@ export function createApp(harness: Harness, staticDir: string, options: {
   const findBotConversation = async (id: ConversationId, bot: Bot) => {
     const metadata = chatMetadata.get(id);
     if (!metadata || metadata.botId !== bot.id) return undefined;
+    await harness.commit(async (tx) => configure(tx, id, {
+      cwd: options.bots.paths(bot).workspace,
+      thinkingLevel: "off",
+      instructions: await botInstructions(bot, options.dataDir, options.bots),
+    }), context);
     return (await harness.conversation(id, context)) ?? undefined;
   };
   const requireBotConversation = async (id: ConversationId, bot: Bot) => {
@@ -414,6 +432,11 @@ export function createApp(harness: Harness, staticDir: string, options: {
     if (!bot) return;
     try {
       const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
+      await harness.commit(async (tx) => configure(tx, conversation.id, {
+        cwd: options.bots.paths(bot).workspace,
+        thinkingLevel: "off",
+        instructions: await botInstructions(bot, options.dataDir, options.bots),
+      }), context);
       const createdAt = new Date().toISOString();
       chatMetadata.ensure(conversation.id, bot.id, createdAt);
       res.status(201).json({ id: conversation.id, botId: bot.id });

@@ -4,11 +4,12 @@ import { mkdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Harness } from "@earendil-works/pi-durable";
-import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { configure, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { Cron } from "croner";
-import type { Bot, BotStore } from "./bots.js";
+import { sharedWorkspace, type Bot, type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
+import { readSoul } from "./soul.js";
 
 export interface Routine {
   id: string;
@@ -97,12 +98,14 @@ export class RoutineManager {
   private readonly db: DatabaseSync;
   private readonly chatMetadata: ChatMetadataStore;
   private readonly bots: BotStore;
+  private readonly dataDir: string;
   private harness?: Harness;
   private readonly jobs = new Map<string, Cron>();
   private readonly running = new Set<string>();
   private onRun?: (botId: number) => void;
 
   constructor(dataDir: string, bots: BotStore) {
+    this.dataDir = dataDir;
     this.bots = bots;
     this.db = new DatabaseSync(path.join(dataDir, "config", "routines.sqlite"));
     this.chatMetadata = new ChatMetadataStore(dataDir);
@@ -306,6 +309,18 @@ export class RoutineManager {
     try {
       const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" } }, context);
       chatId = conversation.id;
+      const paths = this.bots.paths(bot);
+      const soul = await readSoul(paths.directory);
+      await this.harness.commit(async (tx) => configure(tx, conversation.id, {
+        cwd: paths.workspace,
+        thinkingLevel: "off",
+        instructions: `You are ${bot.name}, a personal assistant running in a Docker container.
+Your bot name is "${bot.name}" and your bot slug is "${bot.slug}". Always use both identity fields correctly.
+Your working directory is ${paths.workspace}. Name that exact directory when explaining where you work.
+Shared projects live in ${sharedWorkspace(this.dataDir)}. Use shared work only when the user asks for it.
+
+${soul ? `# Soul\n${soul}` : ""}`.trimEnd(),
+      }), context);
       this.chatMetadata.markRoutine(chatId, bot.id, now.toISOString());
       this.onRun?.(bot.id);
       const submission = await conversation.submit({

@@ -35,6 +35,7 @@ export interface HarnessOptions {
  */
 function baseInstructions(bot: Bot, shared: string): string {
   return `You are ${bot.name}, a personal assistant running in a Docker container.
+Your bot name is "${bot.name}" and your bot slug is "${bot.slug}". Always use both identity fields correctly.
 Your working directory is your private workspace. Use it for your own notes, drafts, and temporary experiments; anything outside it may be wiped on restart.
 Shared projects live in ${shared}: checked-out repositories, hosted apps, and startup.js. Name that directory explicitly when you mean shared work, and read from and write there only when the user asks for shared work.
 Never delete or restructure anything in ${shared} unless the user asks you to; other bots and hosted apps depend on it.
@@ -93,10 +94,6 @@ export async function openHarness(
   registry.install(createSubagentExtension(paths.workspace));
   if (options.routines) registry.install(options.routines.extension(bot));
   registry.install(defineExtension({
-    name: "soul",
-    sections: [section("soul", async () => (await readSoul(paths.directory)) || undefined)],
-  }));
-  registry.install(defineExtension({
     name: "skills",
     sections: [section("skills", async () => {
       await Promise.all([readdir(paths.skills), readdir(builtInSkillsDir)]);
@@ -133,9 +130,12 @@ export async function openHarness(
       for (const record of page.items) {
         const conversation = await harness.conversation(record.id, context);
         if (conversation) {
+          const soul = await readSoul(paths.directory);
           await conversation.configure({
             model: model ?? null,
             cwd: paths.workspace,
+            thinkingLevel: "off",
+            instructions: `${baseInstructions(bot, shared)}${soul ? `\n\n# Soul\n${soul}` : ""}`,
           }, context);
         }
       }
