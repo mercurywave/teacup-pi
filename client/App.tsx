@@ -388,7 +388,11 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       socket.onopen = () => {
         if (!active) return;
         setConnected(true);
-        if (selectedRef.current !== null) socket.send(JSON.stringify({ open: selectedRef.current, botId: botIdRef.current ?? undefined }));
+        if (selectedRef.current !== null) {
+          socket.send(JSON.stringify({ open: selectedRef.current, botId: botIdRef.current ?? undefined }));
+        } else {
+          socket.send(JSON.stringify({ open: 0, botId: botIdRef.current ?? undefined }));
+        }
       };
       socket.onmessage = (event) => {
         try {
