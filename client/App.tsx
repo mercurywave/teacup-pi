@@ -471,6 +471,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     setCreating(true);
     try {
       const result = await post<{ id: number }>("/api/sessions", botId === null ? {} : { bot: botId });
+      restoreComposerFocus.current = true;
       select(result.id);
       setPage("chat");
     } catch (failure) {
