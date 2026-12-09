@@ -52,6 +52,13 @@ function BotAvatar({ bot, size = "medium" }: { bot: BotSummary; size?: "small" |
   return <img className={`bot-avatar bot-avatar-${size}`} src={url} alt="" />;
 }
 
+/** Message avatar for the active bot: its configured name and dicebear avatar, with a generic fallback. */
+function AssistantAvatar({ bot }: { bot?: BotSummary }) {
+  const url = bot ? diceBearUrl(bot) : null;
+  if (url) return <img className="bot-avatar bot-avatar-message" src={url} alt="" />;
+  return <Sparkles size={16} />;
+}
+
 function readImage(file: File): Promise<DraftImage> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -919,8 +926,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               {snapshot?.hasMore && <button className="load-more" onClick={() => void loadEarlier()} disabled={loadingHistory}>{loadingHistory ? "Loading…" : "Load earlier messages"}</button>}
               {!snapshot && <p className="muted">{connected ? "Loading chat…" : "Reconnecting…"}</p>}
               {snapshot && !snapshot.entries.length && !busy && <div className="thread-empty"><div className="welcome-icon"><Sparkles size={30} strokeWidth={1.7} /></div><h1>What are we working on?</h1><p>Ask a question or describe a task. Your agent can read, edit, and run commands in the workspace.</p></div>}
-              {snapshot?.entries.map((entry) => <Entry key={entry.id} entry={entry} />)}
-              {typeof partial.content !== "undefined" && text(partial.content) && <Message role="assistant" content={text(partial.content)} />}
+              {snapshot?.entries.map((entry) => <Entry key={entry.id} entry={entry} bot={activeBot} />)}
+              {typeof partial.content !== "undefined" && text(partial.content) && <Message role="assistant" content={text(partial.content)} bot={activeBot} />}
               {tools.map((tool, i) => <div className="tool-live" key={String(tool.callId ?? i)}><LoaderCircle className="spinner" size={14} /> <span>{String(tool.name ?? "Tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
               {nestedTools.map((tool, i) => <div className="tool-live nested-tool" key={String(tool.callId ?? i)}>{tool.status === "done" ? <Sparkles size={14} /> : <LoaderCircle className={tool.status === "running" ? "spinner" : ""} size={14} />} <span>Nested: {String(tool.name ?? "tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
               {busy && !text(partial.content) && !tools.length && <div className="thinking"><LoaderCircle className="spinner" size={14} /> Agent is working</div>}
@@ -1085,18 +1092,18 @@ function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number 
   </main>;
 }
 
-function Entry({ entry }: { entry: EntryRecord }) {
+function Entry({ entry, bot }: { entry: EntryRecord; bot?: BotSummary }) {
   return <>{entry.model?.map((message, index) => {
     if (message.role === "user") return <Message key={index} role="user" content={text(message.content)} images={typeof message.content === "string" ? [] : message.content.filter((part) => part.type === "image")} />;
     if (message.role === "assistant") {
       const calls = message.content.filter((part) => part.type === "toolCall");
       const content = text(message.content) || message.errorMessage || "";
-      return <div key={index}>{content && <Message role="assistant" content={content} />}{calls.map((call) => <details className="tool-result" key={call.id}><summary>Tool call: {call.name}</summary><pre>{JSON.stringify(call.arguments, null, 2)}</pre></details>)}</div>;
+      return <div key={index}>{content && <Message role="assistant" content={content} bot={bot} />}{calls.map((call) => <details className="tool-result" key={call.id}><summary>Tool call: {call.name}</summary><pre>{JSON.stringify(call.arguments, null, 2)}</pre></details>)}</div>;
     }
     if (message.role === "toolResult") return <details className="tool-result" key={index}><summary>{message.isError ? "Failed" : "Completed"}: {message.toolName}</summary><pre>{text(message.content)}</pre></details>;
     return null;
   })}</>;
 }
-export function Message({ role, content, images = [] }: { role: "user" | "assistant"; content: string; images?: ImageAttachment[] }) {
-  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? <UserRound size={15} /> : <Sparkles size={16} />}</div><div className="message-body"><div className="message-label">{role === "user" ? "You" : "Teacup"}</div><div className="message-content">{role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown> : content}</div>{images.length > 0 && <div className="message-images">{images.map((image, index) => <img key={index} src={`data:${image.mimeType};base64,${image.data}`} alt={`Attached image ${index + 1}`} />)}</div>}</div></article>;
+export function Message({ role, content, images = [], bot }: { role: "user" | "assistant"; content: string; images?: ImageAttachment[]; bot?: BotSummary }) {
+  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? <UserRound size={15} /> : <AssistantAvatar bot={bot} />}</div><div className="message-body"><div className="message-label">{role === "user" ? "You" : bot?.name ?? "Teacup"}</div><div className="message-content">{role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown> : content}</div>{images.length > 0 && <div className="message-images">{images.map((image, index) => <img key={index} src={`data:${image.mimeType};base64,${image.data}`} alt={`Attached image ${index + 1}`} />)}</div>}</div></article>;
 }

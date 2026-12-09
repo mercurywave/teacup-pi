@@ -322,6 +322,12 @@ button:disabled {
     height: 32px
 }
 
+.bot-avatar-message {
+    width: 31px;
+    height: 31px;
+    border-radius: 9px
+}
+
 .modal-actions {
     display: flex;
     justify-content: flex-end;
