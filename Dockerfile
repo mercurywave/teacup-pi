@@ -6,7 +6,17 @@ COPY . .
 RUN npm run check && npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends git ripgrep ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    ca-certificates \
+    curl \
+    git \
+    jq \
+    openssh-client \
+    procps \
+    ripgrep \
+    sqlite3 \
+    unzip \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data && chown node:node /data
 WORKDIR /app

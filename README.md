@@ -88,8 +88,9 @@ Clone or copy shared projects into the shared workspace. For example, use the ag
 repository into `/data/workspace/repos/`, or use `docker compose cp` to copy a project there.
 Copied files must be writable by the `node` user; adjust their ownership if necessary. Every chat of
 every bot can read and write the shared workspace, so simultaneous edits can conflict. The image
-includes Git, Bash, and ripgrep, but language runtimes and other development tools may need to be
-added to the image.
+includes Bash, curl, Git, jq, ripgrep, SQLite, unzip, and OpenSSH for a small baseline CLI
+toolkit, but language runtimes and larger development toolchains may need to be added to the image
+or installed reproducibly with `startup.js`.
 
 If present, `/data/workspace/startup.js` runs with Node.js as the container user on every server start, with the shared workspace as its working directory. You can ask the agent to create it to restore tools or dependencies that do not survive container recreation. The server remains available while it runs; other work can overlap with it. A nonzero exit, signal, or execution error is logged and starts a new chat asking the agent to investigate, fix the problem, and explain it. The recent standard output and error are included in that chat and sent to the model provider; avoid printing secrets. If the model or recovery itself fails, check the chat and server logs. The script has the server's environment and permissions, so only use trusted startup code.
 
