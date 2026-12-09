@@ -1083,7 +1083,7 @@ header strong {
 .tool-result,
 .tool-live,
 .thinking {
-    margin: 12px 0 18px 45px;
+    margin: 12px 0 18px 5px;
     color: #80877a;
     font-size: 12px
 }
@@ -1091,6 +1091,31 @@ header strong {
 .tool-result summary {
     cursor: pointer;
     font-weight: 600
+}
+
+.agent-turn {
+    margin-bottom: 18px
+}
+
+.turn-history {
+    margin: 2px 0 10px 15px;
+    color: #80877a;
+    font-size: 12px
+}
+
+.turn-step {
+    margin: 6px 0 0 4px
+}
+
+.turn-history-toggle {
+    margin-left: 8px;
+    background: none;
+    border: 0;
+    padding: 0;
+    color: #80877a;
+    font-size: 12px;
+    text-decoration: underline;
+    cursor: pointer
 }
 
 .tool-result pre,

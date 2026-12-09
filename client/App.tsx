@@ -926,7 +926,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               {snapshot?.hasMore && <button className="load-more" onClick={() => void loadEarlier()} disabled={loadingHistory}>{loadingHistory ? "Loading…" : "Load earlier messages"}</button>}
               {!snapshot && <p className="muted">{connected ? "Loading chat…" : "Reconnecting…"}</p>}
               {snapshot && !snapshot.entries.length && !busy && <div className="thread-empty"><div className="welcome-icon"><Sparkles size={30} strokeWidth={1.7} /></div><h1>What are we working on?</h1><p>Ask a question or describe a task. Your agent can read, edit, and run commands in the workspace.</p></div>}
-              {snapshot?.entries.map((entry) => <Entry key={entry.id} entry={entry} bot={activeBot} />)}
+              <Thread entries={snapshot?.entries ?? []} busy={busy} partial={text(partial.content)} bot={activeBot} />
               {typeof partial.content !== "undefined" && text(partial.content) && <Message role="assistant" content={text(partial.content)} bot={activeBot} />}
               {tools.map((tool, i) => <div className="tool-live" key={String(tool.callId ?? i)}><LoaderCircle className="spinner" size={14} /> <span>{String(tool.name ?? "Tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
               {nestedTools.map((tool, i) => <div className="tool-live nested-tool" key={String(tool.callId ?? i)}>{tool.status === "done" ? <Sparkles size={14} /> : <LoaderCircle className={tool.status === "running" ? "spinner" : ""} size={14} />} <span>Nested: {String(tool.name ?? "tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
@@ -1092,6 +1092,58 @@ function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number 
   </main>;
 }
 
+/**
+ * The chat transcript. By default it stays quiet: each agent turn shows only its newest assistant
+ * text, with a small "N steps" link next to the bot name that expands the turn's full history —
+ * every intermediate text and tool call — for debugging. The link only appears when there is more
+ * to the turn than what is shown.
+ */
+function Thread({ entries, busy, partial, bot }: { entries: EntryRecord[]; busy: boolean; partial: string; bot?: BotSummary }) {
+  const blocks: Array<
+    | { type: "entry"; key: string; node: React.ReactNode }
+    | { type: "turn"; key: string; texts: string[]; calls: TurnBlock["calls"]; results: TurnBlock["results"] }
+  > = [];
+  let turn: Extract<typeof blocks[number], { type: "turn" }> | null = null;
+  const closeTurn = () => { if (turn) { blocks.push(turn); turn = null; } };
+  for (const entry of entries) {
+    const messages = entry.model ?? [];
+    const userMessages = messages.filter((message) => message.role === "user");
+    const assistantMessages = messages.filter((message) => message.role === "assistant");
+    const toolResults = messages.filter((message) => message.role === "toolResult");
+    // Each tool call is paired with its result; a call without one is still a step worth showing.
+    const calls = assistantMessages.flatMap((message) => message.content.filter((part) => part.type === "toolCall"))
+      .map((part) => ({ id: String(part.id ?? ""), name: String(part.name ?? "tool") }));
+    if (userMessages.length) {
+      // A user message closes the current agent turn and starts a fresh one.
+      closeTurn();
+      blocks.push({ type: "entry", key: `entry-${entry.id}`, node: <Entry entry={entry} bot={bot} /> });
+      turn = { type: "turn", key: `turn-${entry.id}`, texts: [], calls: [], results: [] };
+    } else if (assistantMessages.length || toolResults.length) {
+      turn ??= { type: "turn", key: `turn-${entry.id}`, texts: [], calls: [], results: [] };
+      for (const message of assistantMessages) {
+        const content = text(message.content) || message.errorMessage || "";
+        if (content) turn.texts.push(content);
+      }
+      turn.calls.push(...calls);
+      for (const message of toolResults) {
+        turn.results.push({ callId: typeof message.toolCallId === "string" ? message.toolCallId : "", error: Boolean(message.isError), name: String(message.toolName ?? "tool"), output: text(message.content) });
+      }
+    } else {
+      // System, reset, compaction, and other bookkeeping entries stay visible as recorded.
+      closeTurn();
+      blocks.push({ type: "entry", key: `entry-${entry.id}`, node: <Entry entry={entry} bot={bot} /> });
+    }
+  }
+  closeTurn();
+
+  return <>
+    {blocks.map((block) => block.type === "entry" ? <React.Fragment key={block.key}>{block.node}</React.Fragment> : <TurnView key={block.key} block={block} bot={bot} />)}
+    {busy && <div className="agent-turn active">
+      {partial && <Message role="assistant" content={partial} bot={bot} />}
+    </div>}
+  </>;
+}
+
 function Entry({ entry, bot }: { entry: EntryRecord; bot?: BotSummary }) {
   return <>{entry.model?.map((message, index) => {
     if (message.role === "user") return <Message key={index} role="user" content={text(message.content)} images={typeof message.content === "string" ? [] : message.content.filter((part) => part.type === "image")} />;
@@ -1104,6 +1156,52 @@ function Entry({ entry, bot }: { entry: EntryRecord; bot?: BotSummary }) {
     return null;
   })}</>;
 }
-export function Message({ role, content, images = [], bot }: { role: "user" | "assistant"; content: string; images?: ImageAttachment[]; bot?: BotSummary }) {
-  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? <UserRound size={15} /> : <AssistantAvatar bot={bot} />}</div><div className="message-body"><div className="message-label">{role === "user" ? "You" : bot?.name ?? "Teacup"}</div><div className="message-content">{role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown> : content}</div>{images.length > 0 && <div className="message-images">{images.map((image, index) => <img key={index} src={`data:${image.mimeType};base64,${image.data}`} alt={`Attached image ${index + 1}`} />)}</div>}</div></article>;
+
+/** The transcript shape of one agent turn, as grouped by Thread. */
+type TurnBlock = {
+  type: "turn";
+  key: string;
+  /** Every assistant text of the turn, in order; the newest is shown by default. */
+  texts: string[];
+  /** The tool calls the turn made, in order. */
+  calls: Array<{ id: string; name: string }>;
+  /** The tool results, in order, paired to calls by call id where possible. */
+  results: Array<{ callId: string; error: boolean; name: string; output: string }>;
+};
+
+function TurnView({ block, bot }: { block: TurnBlock; bot?: BotSummary }) {
+  const [expanded, setExpanded] = useState(false);
+  const hiddenTexts = expanded ? block.texts.slice(0, -1) : [];
+  const latest = block.texts[block.texts.length - 1];
+  // One step per tool result, plus any call that never got one, so a call and its result are never shown twice.
+  const steps: Array<{ key: string; error: boolean; name: string; output?: string }> = block.results.map((result, index) => ({
+    key: `result-${index}`,
+    error: result.error,
+    name: result.name,
+    output: result.output || undefined,
+  }));
+  const paired = new Set(block.results.map((result) => result.callId));
+  block.calls.filter((call) => !paired.has(call.id)).forEach((call, index) => steps.push({ key: `call-${index}`, error: false, name: call.name }));
+  const hidden = steps.length > 0 || hiddenTexts.length > 0;
+  const history = expanded && steps.length > 0 ? <div className="turn-history">
+    {steps.map((step) => step.output !== undefined
+      ? <details className="tool-result" key={step.key}><summary>{step.error ? "Failed" : "Completed"}: {step.name}</summary><pre>{step.output}</pre></details>
+      : <div className="turn-step" key={step.key}>Tool call: {step.name}</div>)}
+  </div> : null;
+  const toggle = hidden ? (
+    <button type="button" className="turn-history-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+      {expanded ? "Hide history" : steps.length === 1 ? "1 step" : `${steps.length} steps`}
+    </button>
+  ) : undefined;
+  // The history lives inside the message, right below the bot name, so it reads as part of the turn.
+  // A turn with nothing to show at all renders no message, not an empty bubble.
+  if (!hidden && latest === undefined) return null;
+  return <div className="agent-turn">
+    {hiddenTexts.map((content, index) => <Message key={index} role="assistant" content={content} bot={bot} />)}
+    <Message role="assistant" content={latest ?? ""} bot={bot} action={toggle}>{history}</Message>
+  </div>;
+}
+
+export function Message({ role, content, images = [], bot, action, children }: { role: "user" | "assistant"; content: string; images?: ImageAttachment[]; bot?: BotSummary; action?: React.ReactNode; children?: React.ReactNode }) {
+  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? <UserRound size={15} /> : <AssistantAvatar bot={bot} />}</div><div className="message-body"><div className="message-label">{role === "user" ? "You" : bot?.name ?? "Teacup"}{action}</div>{children}{content && <div className="message-content">{role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown> : content}</div>}{images.length > 0 && <div className="message-images">{images.map((image, index) => <img key={index} src={`data:${image.mimeType};base64,${image.data}`} alt={`Attached image ${index + 1}`} />)}</div>}</div></article>;
 }
