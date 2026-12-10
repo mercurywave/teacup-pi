@@ -270,6 +270,64 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const restoreComposerFocus = useRef(false);
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
+  const touchScrollY = useRef<number | null>(null);
+
+  /**
+   * Redirects wheel/touch scroll gestures that land outside a scrollable panel
+   * (header, composer chrome, gutters) to the main chat scroller, so trackpad
+   * scrolls never bubble up to the page and shift the whole layout.
+   */
+  useEffect(() => {
+    if (page !== "chat") return;
+    const layout = document.querySelector<HTMLElement>(".layout");
+    if (!layout) return;
+    const sidebar = layout.querySelector(".sidebar");
+    const isScrollable = (element: HTMLElement) => {
+      const style = getComputedStyle(element);
+      return /(auto|scroll|overlay)/.test(`${style.overflowY} ${style.overflowX}`);
+    };
+    const onWheel = (event: WheelEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (sidebar?.contains(target)) return; // the sidebar keeps its own scrolling
+      let node = target instanceof Element ? target : target.parentElement;
+      while (node && node !== document.body) {
+        if (node instanceof HTMLElement && isScrollable(node) && node.scrollHeight > node.clientHeight) return; // handled by a real scroller
+        node = node.parentElement;
+      }
+      const conversation = scrollRef.current;
+      if (!conversation || conversation.scrollHeight <= conversation.clientHeight) return;
+      event.preventDefault();
+      conversation.scrollTop += event.deltaY;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || sidebar?.contains(target)) return;
+      let node = target instanceof Element ? target : target.parentElement;
+      while (node && node !== document.body) {
+        if (node instanceof HTMLElement && isScrollable(node) && node.scrollHeight > node.clientHeight) return;
+        node = node.parentElement;
+      }
+      const conversation = scrollRef.current;
+      if (!conversation || conversation.scrollHeight <= conversation.clientHeight) return;
+      const touch = event.touches[0];
+      if (!touch) return;
+      const previous = touchScrollY.current ?? touch.clientY;
+      touchScrollY.current = touch.clientY;
+      conversation.scrollTop += previous - touch.clientY;
+    };
+    const onTouchEnd = () => { touchScrollY.current = null; };
+    layout.addEventListener("wheel", onWheel, { passive: false });
+    layout.addEventListener("touchmove", onTouchMove, { passive: false });
+    layout.addEventListener("touchend", onTouchEnd);
+    layout.addEventListener("touchcancel", onTouchEnd);
+    return () => {
+      layout.removeEventListener("wheel", onWheel);
+      layout.removeEventListener("touchmove", onTouchMove);
+      layout.removeEventListener("touchend", onTouchEnd);
+      layout.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, [page]);
 
   useEffect(() => {
     let active = true;
