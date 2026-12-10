@@ -218,6 +218,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   onUnauthorized: () => void;
 }) {
   const [bots, setBots] = useState<BotSummary[]>([]);
+  const [busyBots, setBusyBots] = useState<Set<number>>(new Set());
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [chatsOpen, setChatsOpen] = useState(false);
@@ -466,6 +467,15 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               else { selectedRef.current = null; setSelected(null); setSnapshot(null); }
             }
           } else if (value.type === "view" && value.id === selectedRef.current && (botIdRef.current === null || value.botId === botIdRef.current)) {
+            // A view without a live run means this bot's chat is idle again; drop its sidebar dot.
+            if (value.view.docs["pi.live"]?.run === undefined) {
+              setBusyBots((current) => {
+                if (botIdRef.current === null || !current.has(botIdRef.current)) return current;
+                const next = new Set(current);
+                next.delete(botIdRef.current);
+                return next;
+              });
+            }
             setSnapshot((previous) => ({
               id: value.id,
               entries: mergeEntries(previous?.id === value.id ? previous.entries : [], value.view.entries),
@@ -778,6 +788,17 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const inbox = record(snapshot?.inbox);
   const queued = Array.isArray(inbox.items) ? inbox.items.map(record).filter((item) => item.mode !== "write") : [];
   const busy = live.run !== undefined;
+  // A bot counts as having an active chat while its live run is in flight; the set is kept
+  // across bot switches so the sidebar dot survives navigating away from a busy bot.
+  useEffect(() => {
+    if (!busy || botId === null) return;
+    setBusyBots((current) => {
+      if (current.has(botId)) return current;
+      const next = new Set(current);
+      next.add(botId);
+      return next;
+    });
+  }, [busy, botId]);
   const plugin = plugins.find((item) => item.id === selectedPlugin);
   const selectedChat = chats.find((chat) => chat.id === selected);
   const selectedTitle = selectedChat ? chatLabel(selectedChat) : selected === null ? "Welcome to Teacup" : `Chat ${selected}`;
@@ -806,7 +827,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           ><Plus size={13} /></button>
         </div>
         <nav aria-label="Bots">
-          {bots.map((bot) => <button key={bot.id} className={`chat-link ${botId === bot.id ? "active" : ""}`} onClick={() => chooseBot(bot.id)}>{bot.avatarStyle && bot.avatarSeed ? <BotAvatar bot={bot} size="small" /> : <BotIcon size={15} />}<span>{bot.name}</span></button>)}
+          {bots.map((bot) => <button key={bot.id} className={`chat-link ${botId === bot.id ? "active" : ""}`} onClick={() => chooseBot(bot.id)}>{bot.avatarStyle && bot.avatarSeed ? <BotAvatar bot={bot} size="small" /> : <BotIcon size={15} />}<span>{bot.name}</span>{busyBots.has(bot.id) && <span className="bot-busy-dot" title={`${bot.name} is chatting`} aria-label={`${bot.name} has an active chat`} />}</button>)}
           {!bots.length && <p className="empty-sidebar">Your bots will appear here.</p>}
         </nav>
         <div className="sidebar-label">APPS</div>
