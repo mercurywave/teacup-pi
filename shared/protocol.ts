@@ -57,6 +57,32 @@ export interface PluginStatus {
   detail?: string;
 }
 
+/** One entry in a workspace listing. `path` is relative to the workspace the listing describes. */
+export interface FileEntry {
+  name: string;
+  path: string;
+  type: "directory" | "file";
+  size: number;
+  modifiedAt: string;
+}
+
+export interface FileTree {
+  /** The workspace this tree describes, as the server sees it. */
+  directory: string;
+  entries: FileEntry[];
+  /** True when the walk stopped early because a listing limit was reached. */
+  truncated: boolean;
+}
+
+export interface FileContent {
+  path: string;
+  content: string;
+  size: number;
+  modifiedAt: string;
+  /** True when the file is larger than the preview limit and only its prefix was read. */
+  truncated: boolean;
+}
+
 export interface Routine {
   id: string;
   botId: number;

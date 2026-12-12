@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import ReactMarkdown from "react-markdown";
+import { ChevronRight, File as FileIcon } from "lucide-react";
 import remarkGfm from "remark-gfm";
 import {
   ArrowLeft,
@@ -10,6 +11,9 @@ import {
   CalendarClock,
   ChevronDown,
   Dices,
+  FileText,
+  Folder,
+  FolderOpen,
   LoaderCircle,
   MessageCircle,
   Moon,
@@ -28,7 +32,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type HistoryPage, type ImageAttachment, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 
 interface Snapshot {
   id: number;
@@ -142,6 +146,39 @@ const post = <T,>(url: string, body?: unknown) => request<T>(url, {
   body: JSON.stringify(body ?? {}),
 });
 
+/**
+ * Which workspace the file browser shows. An agent's own working directory, or the shared workspace
+ * that outlives any single bot. Held in view state so the two entry points can share one page.
+ */
+type FileScope = "agent" | "shared";
+
+/**
+ * A workspace listing rebuilt into a tree. The server returns a flat list with each entry's
+ * relative path; nesting it here keeps the walk out of the render.
+ */
+interface FileTreeNode extends FileEntry {
+  children: FileTreeNode[];
+}
+
+function buildFileTree(entries: FileEntry[]): FileTreeNode[] {
+  const nodes = new Map<string, FileTreeNode>();
+  for (const entry of entries) nodes.set(entry.path, { ...entry, children: [] });
+  const roots: FileTreeNode[] = [];
+  for (const entry of entries) {
+    const separator = entry.path.lastIndexOf("/");
+    const parent = separator === -1 ? undefined : nodes.get(entry.path.slice(0, separator));
+    if (parent) parent.children.push(nodes.get(entry.path)!);
+    else roots.push(nodes.get(entry.path)!);
+  }
+  return roots;
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
 type ThemeMode = "light" | "dark";
 
 function getInitialTheme(): ThemeMode {
@@ -233,13 +270,25 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [creating, setCreating] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [page, setPage] = useState<"chat" | "soul" | "plugin" | "routines">("chat");
+  const [page, setPage] = useState<"chat" | "soul" | "files" | "plugin" | "routines">("chat");
   const [plugins, setPlugins] = useState<PluginStatus[]>([]);
   const [pluginError, setPluginError] = useState("");
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(null);
   const [pluginReload, setPluginReload] = useState(0);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [routinesError, setRoutinesError] = useState("");
+  const [fileScope, setFileScope] = useState<FileScope>("agent");
+  const [fileTree, setFileTree] = useState<FileTree | null>(null);
+  const [fileTreeError, setFileTreeError] = useState("");
+  const [fileTreeLoading, setFileTreeLoading] = useState(false);
+  const [expandedDirectories, setExpandedDirectories] = useState<Set<string>>(new Set([""]));
+  const [openFile, setOpenFile] = useState<string | null>(null);
+  const [fileContent, setFileContent] = useState<FileContent | null>(null);
+  const [fileContentError, setFileContentError] = useState("");
+  const [fileContentLoading, setFileContentLoading] = useState(false);
+  const [fileRequestPath, setFileRequestPath] = useState<string | null>(null);
+  // The path whose preview is in flight, so a response that lands after navigating away is dropped.
+  const fileRequestRef = useRef<string | null>(null);
   const [startupFailure, setStartupFailure] = useState<string | null>(null);
   const [retryingStartup, setRetryingStartup] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -367,6 +416,52 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   useEffect(() => {
     if (page === "routines") void loadRoutines();
   }, [page, botId, loadRoutines]);
+
+  /**
+   * Loads the workspace the browser is pointed at. The walk is one request, so the tree is already
+   * complete when it lands and expansion is purely local state.
+   */
+  const loadFiles = useCallback(async () => {
+    setFileTreeLoading(true);
+    setFileTreeError("");
+    try {
+      const query = fileScope === "shared" ? "?scope=shared" : botIdRef.current === null ? "" : `?bot=${botIdRef.current}`;
+      setFileTree(await request<FileTree>(`/api/files${query}`));
+    } catch (failure) {
+      setFileTreeError(failure instanceof Error ? failure.message : "Could not load workspace files");
+    } finally { setFileTreeLoading(false); }
+  }, [fileScope]);
+
+  useEffect(() => {
+    if (page !== "files") return;
+    setOpenFile(null);
+    setFileContent(null);
+    setFileContentError("");
+    void loadFiles();
+  }, [page, botId, fileScope, loadFiles]);
+
+  /** Previews one file. A path the server refuses — outside the workspace, a directory — is an error. */
+  const openFileAt = useCallback(async (path: string) => {
+    setOpenFile(path);
+    setFileRequestPath(path);
+    fileRequestRef.current = path;
+    setFileContent(null);
+    setFileContentError("");
+    setFileContentLoading(true);
+    try {
+      const query = fileScope === "shared" ? "scope=shared" : botIdRef.current === null ? "" : `bot=${botIdRef.current}`;
+      const result = await request<FileContent>(`/api/files/content?path=${encodeURIComponent(path)}&${query}`);
+      // A slower response for a file the user has already navigated away from is dropped.
+      if (fileRequestRef.current === path) setFileContent(result);
+    } catch (failure) {
+      if (fileRequestRef.current === path) setFileContentError(failure instanceof Error ? failure.message : "Could not read that file");
+    } finally {
+      if (fileRequestRef.current === path) {
+        fileRequestRef.current = null;
+        setFileContentLoading(false);
+      }
+    }
+  }, [fileScope]);
 
   useEffect(() => {
     let active = true;
@@ -625,6 +720,15 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     }
   }
 
+  /** Closes the open file preview, returning the browser to its tree with the same expansion. */
+  function closeFile() {
+    fileRequestRef.current = null;
+    setOpenFile(null);
+    setFileRequestPath(null);
+    setFileContent(null);
+    setFileContentError("");
+  }
+
   /** Switching the sidebar to another bot: the sessions event that follows loads its chat. */
   function chooseBot(id: number) {
     if (id === botId) return;
@@ -836,16 +940,30 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           {!plugins.length && !pluginError && <p className="empty-sidebar">No apps registered.</p>}
           {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
         </div>
-        <button
-          type="button"
-          className="theme-toggle"
-          onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
-          aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          aria-pressed={theme === "dark"}
-        >
-          {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
-        </button>
+        {/* The theme toggle and the shared workspace belong to the application rather than to any
+            one bot, so both sit together at the foot of the sidebar. */}
+        <div className="sidebar-footer">
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            aria-pressed={theme === "dark"}
+          >
+            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+          <button
+            type="button"
+            className="theme-toggle"
+            title="Shared workspace files"
+            aria-label="Shared workspace files"
+            aria-pressed={page === "files" && fileScope === "shared"}
+            onClick={() => { setFileScope("shared"); setPage("files"); }}
+          >
+            <FolderOpen size={15} />
+          </button>
+        </div>
       </aside>
       <main className="main" hidden={page !== "chat"}>
         <header className="chat-header">
@@ -993,6 +1111,14 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             <button
               type="button"
               className="header-icon"
+              title="Workspace files"
+              aria-label="Workspace files"
+              aria-pressed={page === "files" && fileScope === "agent"}
+              onClick={() => { setFileScope("agent"); setPage(page === "files" && fileScope === "agent" ? "chat" : "files"); }}
+            ><FolderOpen size={16} /></button>
+            <button
+              type="button"
+              className="header-icon"
               title="Routines"
               aria-label="Routines"
               aria-pressed={page === "routines"}
@@ -1051,6 +1177,28 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           </div>}
         </div>
       </main>}
+      {page === "files" && <FilesBrowser
+        scope={fileScope}
+        botName={activeBot?.name}
+        tree={fileTree}
+        loading={fileTreeLoading}
+        error={fileTreeError}
+        expanded={expandedDirectories}
+        onToggleDirectory={(path) => setExpandedDirectories((current) => {
+          const next = new Set(current);
+          if (next.has(path)) next.delete(path);
+          else next.add(path);
+          return next;
+        })}
+        onOpenFile={(path) => void openFileAt(path)}
+        onBackToTree={() => closeFile()}
+        onRetry={() => void loadFiles()}
+        file={openFile === null ? null : fileContent}
+        filePath={fileRequestPath}
+        fileLoading={fileContentLoading}
+        fileError={fileContentError}
+        onBack={() => { closeFile(); setPage("chat"); }}
+      />}
       {page === "plugin" && <main className="main plugin-main">
         <header><strong>{plugin?.name ?? "App"}</strong>{plugin?.status === "running" && <button onClick={() => setPluginReload((value) => value + 1)}>Reload</button>}</header>
         {!plugin ? <p className="plugin-message">This app is no longer registered.</p> : plugin.status !== "running"
@@ -1173,6 +1321,97 @@ function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number 
         </form>}
     </div>
   </main>;
+}
+
+/**
+ * The workspace file browser. Read-only: it lists what an agent — or the shared workspace — has in
+ * its working directory and renders a selected file as plain text. Nothing here can change a file.
+ *
+ * The server returns the whole walk as one flat list, so the tree is nested once on the way in and
+ * expansion is local state. Selecting a file swaps the listing for a preview in place, keeping the
+ * tree mounted behind the back button so the user does not lose their place.
+ */
+function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, file, filePath, fileLoading, fileError, onBack }: {
+  scope: FileScope;
+  botName?: string;
+  tree: FileTree | null;
+  loading: boolean;
+  error: string;
+  expanded: Set<string>;
+  onToggleDirectory: (path: string) => void;
+  onOpenFile: (path: string) => void;
+  onBackToTree: () => void;
+  onRetry: () => void;
+  file: FileContent | null;
+  /** The path being previewed, known before its content lands and used for the header. */
+  filePath: string | null;
+  fileLoading: boolean;
+  fileError: string;
+  onBack: () => void;
+}) {
+  const title = scope === "shared" ? "Shared workspace" : `${botName ?? "Agent"} workspace`;
+  const nodes = tree ? buildFileTree(tree.entries) : [];
+  const renderNodes = (entries: FileTreeNode[], depth: number): React.ReactNode => entries.map((node) => {
+    const isDirectory = node.type === "directory";
+    const isOpen = expanded.has(node.path);
+    return <li key={node.path} className="file-node">
+      <div className="file-row" style={{ paddingLeft: 10 + depth * 16 }}>
+        {isDirectory ?
+          <button type="button" className="file-directory" aria-expanded={isOpen} onClick={() => onToggleDirectory(node.path)}>
+            {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            {isOpen ? <FolderOpen size={14} /> : <Folder size={14} />}
+            <span>{node.name}</span>
+          </button> :
+          <button type="button" className="file-link" onClick={() => onOpenFile(node.path)}>
+            <FileIcon size={14} />
+            <span>{node.name}</span>
+            <small>{formatSize(node.size)}</small>
+          </button>}
+      </div>
+      {isDirectory && isOpen && (node.children.length
+        ? <ul className="file-children">{renderNodes(node.children, depth + 1)}</ul>
+        : <div className="file-empty-directory" style={{ paddingLeft: 26 + depth * 16 }}>Empty</div>)}
+    </li>;
+  });
+
+  return <main className="main files-main">
+    <header>
+      <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={onBack}><ArrowLeft size={16} /></button>
+      <strong>{filePath !== null || fileLoading || fileError ? filePath ?? "File" : title}</strong>
+    </header>
+    <div className="files-page">
+      {/* The header already names the workspace and the file being previewed, so the page leads with
+          the listing itself rather than repeating either above it. */}
+      {file !== null || fileLoading || fileError ? <FilePreview file={file} loading={fileLoading} error={fileError} onBack={onBackToTree} /> : <>
+        {error && <div className="error" role="alert">{error}</div>}
+        {loading ? <p className="muted">Loading files…</p> : !tree ? <button className="primary" onClick={onRetry}>Retry</button> :
+          tree.entries.length ? <>
+            <div className="file-tree-meta">
+              <span>{tree.directory}</span>
+              <button type="button" onClick={onRetry} disabled={loading}>Refresh</button>
+            </div>
+            <ul className="file-tree">{renderNodes(nodes, 0)}</ul>
+            {tree.truncated && <p className="muted">This listing stopped early; the workspace is larger than the browser will walk.</p>}
+          </> : <p className="muted">This workspace is empty.</p>}
+      </>}
+    </div>
+  </main>;
+}
+
+/** A file rendered as text. Nothing is editable here; a clipped file says so rather than looking whole. */
+function FilePreview({ file, loading, error, onBack }: { file: FileContent | null; loading: boolean; error: string; onBack: () => void }) {
+  return <>
+    <div className="file-preview-heading">
+      <button type="button" className="file-back" onClick={onBack}><ArrowLeft size={14} /><span>Back to files</span></button>
+      {file && <span className="file-preview-meta">
+        <code>{file.path}</code>
+        <small>{formatSize(file.size)} · modified {new Date(file.modifiedAt).toLocaleString()}</small>
+      </span>}
+    </div>
+    {error && <div className="error" role="alert">{error}</div>}
+    {loading ? <p className="muted">Loading file…</p> : file && <pre className="file-preview">{file.content}</pre>}
+    {file?.truncated && <p className="muted">Only the first {formatSize(file.size)} of this file is shown.</p>}
+  </>;
 }
 
 /**

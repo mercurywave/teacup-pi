@@ -1300,6 +1300,169 @@ header strong {
     color: #3f5b48
 }
 
+/* The sidebar is a column flex, so the two icon buttons at its foot would stack. This row holds them
+   side by side, and `margin-top: auto` is what keeps them at the bottom of the sidebar rather than
+   directly under the app list. */
+.sidebar-footer {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: auto;
+    padding: 8px 3px 3px
+}
+
+.files-page {
+    width: 100%;
+    max-width: 850px;
+    margin: 0 auto;
+    padding: 35px 30px;
+    overflow: auto
+}
+
+/* The empty and truncated notes are the only prose on the page, and they sit where a heading used
+   to be, so they take a little room to breathe. */
+.files-page p {
+    color: #74776d;
+    font-size: 14px;
+    line-height: 1.6
+}
+
+.files-page .error {
+    margin: 15px 0
+}
+
+.file-tree-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0 0 12px;
+    font-size: 12px;
+    color: #74776d
+}
+
+.file-tree-meta code {
+    overflow-wrap: anywhere
+}
+
+.file-tree-meta button,
+.file-back {
+    border: 1px solid #e4e3db;
+    background: white;
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+    color: #3f5b48;
+    cursor: pointer
+}
+
+.file-tree-meta button:disabled {
+    opacity: .5;
+    cursor: default
+}
+
+.file-tree,
+.file-children {
+    list-style: none;
+    margin: 0;
+    padding: 0
+}
+
+.file-row {
+    display: flex;
+    align-items: center
+}
+
+.file-directory,
+.file-link {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    border: 0;
+    background: none;
+    padding: 6px 8px;
+    border-radius: 7px;
+    text-align: left;
+    font-size: 13px;
+    color: #302f2a;
+    cursor: pointer
+}
+
+.file-directory svg,
+.file-link svg {
+    color: #74776d;
+    flex-shrink: 0
+}
+
+.file-directory:hover,
+.file-link:hover {
+    background: #eef0e9
+}
+
+.file-link span {
+    overflow-wrap: anywhere
+}
+
+.file-link small,
+.file-empty-directory {
+    margin-left: auto;
+    color: #9a9d93;
+    font-size: 11px;
+    white-space: nowrap
+}
+
+.file-empty-directory {
+    padding: 4px 8px 8px;
+    font-size: 12px
+}
+
+.file-preview-heading {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 0 0 16px
+}
+
+.file-back {
+    display: flex;
+    align-items: center;
+    gap: 6px
+}
+
+.file-preview-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0
+}
+
+.file-preview-meta code {
+    font-size: 12px;
+    overflow-wrap: anywhere
+}
+
+.file-preview-meta small {
+    color: #9a9d93;
+    font-size: 11px
+}
+
+.file-preview {
+    margin: 0;
+    padding: 16px;
+    border: 1px solid #e4e3db;
+    border-radius: 9px;
+    background: #f3f4ef;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 70vh;
+    overflow: auto
+}
+
 :root[data-theme="dark"] {
     color: #dddeda;
     background: #171916
@@ -1552,6 +1715,42 @@ header strong {
 :root[data-theme="dark"] .routine-error {
     background: #40271f;
     color: #edb5a2
+}
+
+:root[data-theme="dark"] .files-page p,
+:root[data-theme="dark"] .file-tree-meta,
+:root[data-theme="dark"] .file-preview-meta small {
+    color: #aaaFA4
+}
+
+:root[data-theme="dark"] .file-tree-meta button,
+:root[data-theme="dark"] .file-back {
+    background: #20231f;
+    border-color: #343933;
+    color: #b9cbbd
+}
+
+:root[data-theme="dark"] .file-directory,
+:root[data-theme="dark"] .file-link {
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .file-directory svg,
+:root[data-theme="dark"] .file-link svg,
+:root[data-theme="dark"] .file-link small,
+:root[data-theme="dark"] .file-empty-directory {
+    color: #959c91
+}
+
+:root[data-theme="dark"] .file-directory:hover,
+:root[data-theme="dark"] .file-link:hover {
+    background: #262b24
+}
+
+:root[data-theme="dark"] .file-preview {
+    background: #222620;
+    border-color: #343933;
+    color: #dddeda
 }
 
 @media(max-width:650px) {

@@ -259,6 +259,83 @@ test("persists the soul and applies changes to system prompts in existing chats"
   assert.match(system(4), /Persist after restart/);
 });
 
+test("browses workspace files read-only and refuses to leave the workspace", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-files-"));
+  const config = readConfig({ DATA_DIR: dataDir });
+  const { harness, bots } = await openDefaultHarness(config);
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  const other = bots.create({ name: "Second" });
+  t.after(async () => {
+    if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
+    bots.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  // Browsing needs a paired browser.
+  assert.equal((await fetch(`${base}/api/files`)).status, 401);
+  const cookie = await pair(base, dataDir);
+  const headers = { Cookie: cookie, Origin: base };
+  const agent = bots.ensureDefault();
+  const workspace = bots.paths(agent).workspace;
+  // A freshly opened workspace is empty rather than an error.
+  assert.deepEqual(await (await fetch(`${base}/api/files`, { headers })).json(), { directory: workspace, entries: [], truncated: false });
+
+  await mkdir(path.join(workspace, "notes", "deep"), { recursive: true });
+  await writeFile(path.join(workspace, "notes", "plan.md"), "# Plan\nShip it.\n", "utf8");
+  await writeFile(path.join(workspace, "notes", "deep", "nested.txt"), "nested", "utf8");
+  await writeFile(path.join(workspace, "binary.bin"), Buffer.from([0, 1, 2]), "utf8");
+  await mkdir(path.join(workspace, "node_modules"), { recursive: true });
+  await writeFile(path.join(workspace, "node_modules", "ignored.txt"), "noise", "utf8");
+
+  const tree = await (await fetch(`${base}/api/files`, { headers })).json() as {
+    directory: string; entries: Array<{ name: string; path: string; type: string; size: number }>; truncated: boolean;
+  };
+  assert.equal(tree.directory, workspace);
+  assert.equal(tree.truncated, false);
+  // Dependency trees are dropped. Entries arrive in walk order — each directory's own contents
+  // grouped together, directories before files within it — and the client nests that into a tree.
+  assert.deepEqual(tree.entries.map((entry) => entry.path), ["notes", "binary.bin", "notes/deep", "notes/plan.md", "notes/deep/nested.txt"]);
+  assert.deepEqual(tree.entries.map((entry) => entry.type), ["directory", "file", "directory", "file", "file"]);
+
+  const read = (query: string) => fetch(`${base}/api/files/content?${query}`, { headers });
+  const preview = await (await read(`path=${encodeURIComponent("notes/plan.md")}`)).json() as Record<string, unknown>;
+  assert.equal(preview.path, "notes/plan.md");
+  // The trailing newline keeps the file's bytes the same on every platform, whatever Git does to the
+  // line endings of this source file.
+  assert.equal(preview.content, "# Plan\nShip it.\n");
+  assert.equal(preview.size, 16);
+  assert.equal(preview.truncated, false);
+  assert.match(String(preview.modifiedAt), /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/);
+  // Nothing escapes the workspace, however it is spelled.
+  for (const target of ["../SOUL.md", "notes/../../SOUL.md", "/etc/passwd", "C:\\Windows\\win.ini"]) {
+    assert.equal((await read(`path=${target}`)).status, 400, target);
+  }
+  assert.equal((await read("")).status, 400);
+  assert.equal((await read(`path=${encodeURIComponent("notes")}`)).status, 400);
+  assert.equal((await read(`path=${encodeURIComponent("binary.bin")}`)).status, 400);
+  assert.equal((await read(`path=${encodeURIComponent("missing.txt")}`)).status, 404);
+
+  // The shared workspace is a separate root, so a bot's files are never listed under it.
+  await mkdir(path.join(dataDir, "workspace", "repos"), { recursive: true });
+  await writeFile(path.join(dataDir, "workspace", "startup.js"), "// startup", "utf8");
+  const shared = await (await fetch(`${base}/api/files?scope=shared`, { headers })).json() as { directory: string; entries: Array<{ path: string }> };
+  assert.equal(shared.directory, path.join(dataDir, "workspace"));
+  assert.deepEqual(shared.entries.map((entry) => entry.path), ["repos", "startup.js"]);
+  // The shared workspace is its own root: the same relative path means a different file than it did
+  // a moment ago under the bot's workspace.
+  assert.equal((await (await read(`path=${encodeURIComponent("startup.js")}&scope=shared`)).json() as { content: string }).content, "// startup");
+  assert.equal((await read(`path=${encodeURIComponent("notes/plan.md")}&scope=shared`)).status, 404);
+  assert.equal((await fetch(`${base}/api/files?scope=nonsense`, { headers })).status, 400);
+
+  // Each bot's workspace is its own; the second bot's is empty until it works.
+  assert.deepEqual(await (await fetch(`${base}/api/files?bot=${other.id}`, { headers })).json(), { directory: bots.paths(other).workspace, entries: [], truncated: false });
+  assert.equal((await fetch(`${base}/api/files?bot=nope`, { headers })).status, 404);
+});
+
 test("sends image attachments to the model and persists them in chat history", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-images-"));
   const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];

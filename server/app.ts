@@ -10,6 +10,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, Cursor, EntryId, Harness } from "@earendil-works/pi-durable";
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type Bot, type BotList, type ChatSummary, type ImageAttachment, type ServerEvent } from "../shared/protocol.js";
 import { Auth } from "./auth.js";
+import { FileError, listWorkspace, readWorkspaceFile, unsafeRelativePath } from "./files.js";
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 import type { PluginManager } from "./plugins.js";
 import type { RoutineManager } from "./routines.js";
@@ -360,6 +361,22 @@ export function createApp(harness: Harness, staticDir: string, options: {
   };
   /** A bot named in a path. An unusable id is a missing bot, not a server error. */
   const resolvePathBot = (value: string | undefined): Bot | undefined => options.bots.resolve(value);
+  /**
+   * The workspace a file request describes. `scope=shared` names the application's shared
+   * workspace; anything else falls back to the bot in play, so the browser has one endpoint for
+   * both. The result is a directory the caller may read, never a path it supplied.
+   */
+  const filesRoot = (req: express.Request, res: express.Response): string | undefined => {
+    const scope = req.query.scope;
+    if (scope === "shared") return sharedWorkspace(options.dataDir);
+    if (scope !== undefined && scope !== "agent") {
+      res.status(400).json({ error: "Files must be listed from an agent or shared workspace" });
+      return undefined;
+    }
+    const bot = botOf(req, res);
+    if (!bot) return undefined;
+    return options.bots.paths(bot).workspace;
+  };
   app.get("/api/soul", async (req, res, next) => {
     const bot = botOf(req, res);
     if (!bot) return;
@@ -401,6 +418,33 @@ export function createApp(harness: Harness, staticDir: string, options: {
     }
     void broadcastBots();
     res.json({ ok: true });
+  });
+  // The file browser is read-only: it lists a workspace and previews one of its files. Nothing here
+  // writes, so browsing can never change what an agent finds in its own directory.
+  app.get("/api/files", async (req, res, next) => {
+    const root = filesRoot(req, res);
+    if (!root) return;
+    try {
+      res.json(await listWorkspace(root));
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.get("/api/files/content", async (req, res, next) => {
+    const root = filesRoot(req, res);
+    if (!root) return;
+    const requested = req.query.path;
+    if (unsafeRelativePath(requested)) {
+      res.status(400).json({ error: "A file path inside the workspace is required" });
+      return;
+    }
+    try {
+      res.json(await readWorkspaceFile(root, requested as string));
+    } catch (error) {
+      // A file removed between the listing and the click is a missing file, not a fault.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") { res.status(404).json({ error: "That file no longer exists" }); return; }
+      next(error);
+    }
   });
   app.post("/api/auth/logout", (req, res) => {
     const session = options.auth.session(req);
@@ -526,6 +570,13 @@ export function createApp(harness: Harness, staticDir: string, options: {
     if (error instanceof Error && (error.message === "Chat not found" || error.message === "Bot not found")) {
       if (res.headersSent) { next(error); return; }
       res.status(404).json({ error: error.message });
+      return;
+    }
+    // A file the browser asked for that cannot be shown — outside the workspace, a directory, or
+    // binary — carries its own status and a message meant for the user.
+    if (error instanceof FileError) {
+      if (res.headersSent) { next(error); return; }
+      res.status(error.status).json({ error: error.message });
       return;
     }
     console.error(`Request failed (${req.method} ${req.originalUrl}):`, error);

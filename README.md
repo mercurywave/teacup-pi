@@ -50,8 +50,7 @@ completely — its row, its chat metadata and routines (stopping their schedules
 under `/data/bots/`. The shared workspace and the harness database are never touched, and bot ids
 are never reused.
 
-`/api/soul`, `/api/sessions`, and `/api/routines` are bot-scoped as well. The interface keeps its
-selected bot in the browser only; there is no interface for creating or switching bots yet.
+`/api/soul`, `/api/sessions`, `/api/routines`, and `/api/files` are bot-scoped as well. The interface keeps its selected bot in the browser only; there is no interface for creating or switching bots yet.
 
 ## Data and workspace
 
@@ -95,6 +94,14 @@ or installed reproducibly with `startup.js`.
 If present, `/data/workspace/startup.js` runs with Node.js as the container user on every server start, with the shared workspace as its working directory. You can ask the agent to create it to restore tools or dependencies that do not survive container recreation. The server remains available while it runs; other work can overlap with it. A nonzero exit, signal, or execution error is logged and starts a new chat asking the agent to investigate, fix the problem, and explain it. The recent standard output and error are included in that chat and sent to the model provider; avoid printing secrets. If the model or recovery itself fails, check the chat and server logs. The script has the server's environment and permissions, so only use trusted startup code.
 
 Use **Agent soul** in the sidebar to edit the bot's `SOUL.md` (`/data/bots/bot/SOUL.md`). It starts empty and is included alongside the baseline instructions in the system prompt for every chat, including existing chats. Saved changes (or edits made directly to the file) apply on the next model request, including subsequent requests in an active run; an already in-flight request is not changed. Clearing the file removes the soul section. The file is shared by all chats and browsers, so concurrent saves can overwrite each other. Soul contents are sent to the configured model provider and may remain in chat history.
+
+### Workspace files
+
+The folder button between **Agent soul** and **Routines** in the chat header opens the current bot's working directory — `/data/bots/<slug>/workspace` — as an expandable tree.
+
+Clicking a file opens a read-only preview rendered as plain text. The folder button beside the light/dark toggle in the sidebar opens the shared workspace (`/data/workspace`) instead, which every bot can reach.
+
+Browsing is review only: the page cannot create, edit, rename, or delete anything, and a request can only ever name a path inside the workspace it was pointed at. Dot files are listed, while `node_modules`, `.git`, `.svn`, and `.hg` are skipped so a dependency tree cannot hide the rest of a workspace. A listing stops at 2000 entries and 12 levels deep, and a preview stops at 512 KiB; both say so rather than looking complete. Binary files, directories, and anything outside the workspace are refused with a reason.
 
 ### Scheduled routines
 
