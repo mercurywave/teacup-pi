@@ -1,12 +1,14 @@
-import { open, readdir, stat } from "node:fs/promises";
+import { open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
- * Read-only access to a workspace directory for the file browser.
+ * Workspace access for the file browser: bounded, rooted listing and preview, plus upload of files
+ * dropped from the desktop.
  *
  * Everything here is bounded and rooted: a listing stops at `MAX_TREE_ENTRIES` entries and
- * `MAX_TREE_DEPTH` levels, and a file is only ever read from inside the root it was asked for.
- * Nothing in this module writes, so the browser can never change what an agent finds.
+ * `MAX_TREE_DEPTH` levels, and a file is only ever read or written from inside the root it was
+ * asked for. Writes are uploads only — nothing here edits or deletes, so browsing can never change
+ * what an agent finds beyond adding what the user chose to drop in.
  */
 
 /** The most entries a listing returns before it is reported as truncated. */
@@ -17,6 +19,8 @@ export const MAX_TREE_DEPTH = 12;
 export const MAX_FILE_BYTES = 512 * 1024;
 /** The longest relative path accepted, so a pathological query cannot stall a walk. */
 export const MAX_PATH_LENGTH = 1024;
+/** The most a single upload writes. A larger drop is refused, not clipped. */
+export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 
 export interface FileEntry {
   /** The name alone, so a row can be rendered without splitting a path. */
@@ -145,6 +149,69 @@ export async function listWorkspace(root: string): Promise<FileTree> {
     }
   }
   return { directory, entries, truncated };
+}
+
+/**
+ * The last name of a dropped file. A browser may include a directory prefix in `webkitRelativePath`,
+ * so only the final segment is ever used; anything the platform forbids in a name is replaced with
+ * an underscore, and a name that is only separators becomes "upload".
+ */
+export function safeUploadName(value: unknown): string {
+  const raw = typeof value === "string" && value.length ? value : "";
+  const name = raw.split(/[/\\]/).pop()!.replace(/[\u0000-\u001f<>:"|?*]/g, "_").replace(/^[.\s]+|[.\s]+$/g, "").trim();
+  return name.length ? name.slice(0, 255) : "upload";
+}
+
+/**
+ * The upload destination for one dropped file: a fresh name inside the root, never a path the
+ * caller supplied. A name that is already taken gains ` (2)`, ` (3)`, and so on, so a drop never
+ * overwrites what an agent — or an earlier drop — already placed there. Only the file's own name
+ * is used, so a folder dropped from the desktop lands its contents directly in the workspace.
+ */
+export async function uniqueUploadPath(root: string, name: string): Promise<string> {
+  const base = path.resolve(root);
+  const safe = safeUploadName(name);
+  const { ext, name: stem } = path.parse(safe);
+  if (!stem) return resolveInside(base, safe);
+  // The first duplicate is ` (2)`; each later one takes the next free number, so a drop never
+  // collides with a name an earlier drop or an agent already used.
+  for (let attempt = 2; ; attempt++) {
+    const candidate = attempt === 2 ? safe : `${stem} (${attempt})${ext}`;
+    try {
+      await stat(resolveInside(base, candidate));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return resolveInside(base, candidate);
+      throw error;
+    }
+  }
+}
+
+/**
+ * Writes one upload into a root. The bytes arrive already parsed into a buffer — a dropped file
+ * that exceeds `MAX_UPLOAD_BYTES` is refused rather than clipped — and the write is atomic: a
+ * failed or aborted upload leaves no partial file behind.
+ */
+export async function saveUpload(root: string, name: string, data: Buffer): Promise<FileEntry> {
+  if (data.length > MAX_UPLOAD_BYTES) {
+    throw new FileError(`Uploads are limited to ${MAX_UPLOAD_BYTES / (1024 * 1024)} MiB each`);
+  }
+  const target = await uniqueUploadPath(root, name);
+  const temporary = `${target}.${process.pid}.${Date.now()}.upload`;
+  try {
+    await writeFile(temporary, data);
+    await rename(temporary, target);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+  const stats = await stat(target);
+  return {
+    name: path.basename(target),
+    path: path.relative(path.resolve(root), target).split(path.sep).join("/"),
+    type: "file",
+    size: stats.size,
+    modifiedAt: stats.mtime.toISOString(),
+  };
 }
 
 /**

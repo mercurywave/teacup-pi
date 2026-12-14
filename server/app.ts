@@ -10,7 +10,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, Cursor, EntryId, Harness } from "@earendil-works/pi-durable";
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type Bot, type BotList, type ChatSummary, type ImageAttachment, type ServerEvent } from "../shared/protocol.js";
 import { Auth } from "./auth.js";
-import { FileError, listWorkspace, readWorkspaceFile, unsafeRelativePath } from "./files.js";
+import { FileError, listWorkspace, readWorkspaceFile, saveUpload, unsafeRelativePath, type FileEntry } from "./files.js";
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 import type { PluginManager } from "./plugins.js";
 import type { RoutineManager } from "./routines.js";
@@ -419,8 +419,9 @@ export function createApp(harness: Harness, staticDir: string, options: {
     void broadcastBots();
     res.json({ ok: true });
   });
-  // The file browser is read-only: it lists a workspace and previews one of its files. Nothing here
-  // writes, so browsing can never change what an agent finds in its own directory.
+  // The file browser lists a workspace, previews one of its files, and accepts files dropped from
+  // the desktop. Uploads only add: they stream to a unique name inside the workspace and never
+  // overwrite or remove what an agent has placed there.
   app.get("/api/files", async (req, res, next) => {
     const root = filesRoot(req, res);
     if (!root) return;
@@ -445,6 +446,90 @@ export function createApp(harness: Harness, staticDir: string, options: {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") { res.status(404).json({ error: "That file no longer exists" }); return; }
       next(error);
     }
+  });
+  /**
+   * Uploads files dropped onto the workspace page. The body is multipart; each part is one dropped
+   * file, whose name — the file's own, even when a folder was dropped — arrives in its headers.
+   * Each part is saved under a fresh name in the workspace, so a drop adds without replacing.
+   */
+  app.post("/api/files/upload", (req, res) => {
+    const root = filesRoot(req, res);
+    if (!root) return;
+    // The boundary is a parameter of the content type, quoted or bare. The lookbehind keeps the
+    // separator out of the value, so a body's leading `--` can never be mistaken for one.
+    const boundary = /(?:^|(?<=;))\s*boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(req.headers["content-type"] ?? "");
+    if (!boundary) {
+      res.status(400).json({ error: "Uploads must be multipart form data" });
+      return;
+    }
+    // A boundary arrives quoted or bare; whichever group matched, the other is absent.
+    const delimiter = Buffer.from(`--${(boundary[1] ?? boundary[2] ?? "").trim()}`);
+    const headerEnd = Buffer.from("\r\n\r\n");
+    const parts: Array<{ name: string; data: Buffer }> = [];
+    let buffer = Buffer.alloc(0);
+    let opened = false;
+    let closed = false;
+    let broken = false;
+    const fail = (error: Error) => {
+      broken = true;
+      req.destroy(error);
+    };
+    req.on("error", (error) => fail(error instanceof Error ? error : new Error("Upload interrupted")));
+    /**
+     * One part: its header block names the dropped file, and its body runs to the delimiter that
+     * follows. A part without a filename is a plain field and is skipped.
+     */
+    const parsePart = (block: Buffer) => {
+      const split = block.indexOf(headerEnd);
+      if (split === -1) return;
+      const filename = /content-disposition:[^\r\n]*filename="([^"]*)"/i.exec(block.subarray(0, split).toString("utf8"))?.[1];
+      if (filename === undefined) return;
+      parts.push({ name: filename, data: block.subarray(split + headerEnd.length) });
+    };
+    req.on("data", (chunk: Buffer) => {
+      if (broken || closed) return;
+      buffer = Buffer.concat([buffer, chunk]);
+      if (!opened) {
+        // The body opens with the boundary itself; anything before it is preamble.
+        const at = buffer.indexOf(delimiter);
+        if (at === -1) { buffer = Buffer.alloc(0); return; }
+        buffer = buffer.subarray(at + delimiter.length);
+        opened = true;
+      }
+      for (;;) {
+        // Each part ends at the next delimiter, preceded by a CRLF that belongs to it.
+        const at = buffer.indexOf(delimiter);
+        if (at === -1) break;
+        const next = buffer.subarray(at + delimiter.length, at + delimiter.length + 2);
+        if (next.length < 2) return;
+        if (next.equals(Buffer.from("--"))) {
+          // The closing boundary ends the last part, whose body runs to the CRLF before it.
+          parsePart(buffer.subarray(0, Math.max(0, at - 2)));
+          closed = true;
+          buffer = Buffer.alloc(0);
+          return;
+        }
+        // A part runs from just past its delimiter to the CRLF before the next one.
+        parsePart(buffer.subarray(0, Math.max(0, at - 2)));
+        buffer = buffer.subarray(at + delimiter.length);
+      }
+    });
+    req.on("end", () => {
+      if (broken) return;
+      // A body that opened with its boundary but never reached the closing one was interrupted
+      // mid-upload; nothing is saved. A body that never opened at all — the empty case — carries no
+      // parts and is accepted having saved nothing.
+      if (!closed && opened) { res.status(400).json({ error: "That upload was cut off before it finished" }); return; }
+      void (async () => {
+        try {
+          const entries: FileEntry[] = [];
+          for (const part of parts) entries.push(await saveUpload(root, part.name, part.data));
+          res.json({ ok: true, entries });
+        } catch (error) {
+          res.status(error instanceof FileError ? error.status : 400).json({ error: message(error) });
+        }
+      })();
+    });
   });
   app.post("/api/auth/logout", (req, res) => {
     const session = options.auth.session(req);

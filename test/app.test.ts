@@ -336,6 +336,91 @@ test("browses workspace files read-only and refuses to leave the workspace", asy
   assert.equal((await fetch(`${base}/api/files?bot=nope`, { headers })).status, 404);
 });
 
+test("uploads dropped files into the workspace without replacing what is there", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-upload-"));
+  const config = readConfig({ DATA_DIR: dataDir });
+  const { harness, bots } = await openDefaultHarness(config);
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
+    bots.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  assert.equal((await fetch(`${base}/api/files/upload`, { method: "POST", headers: { Origin: base } })).status, 401);
+  const cookie = await pair(base, dataDir);
+  const headers = { Cookie: cookie, Origin: base };
+  const workspace = bots.paths(bots.ensureDefault()).workspace;
+
+  // A multipart body built by hand, so the parser is exercised the way a browser sends one: the
+  // boundary, a part per dropped file, and a closing boundary. The CRLF before each delimiter
+  // belongs to the delimiter, not the file, so each file's own trailing newline is written before
+  // it. One name carries a folder prefix the way a folder drop does, and one carries characters a
+  // filesystem would refuse.
+  const body = [
+    "--teacup-boundary\r\n",
+    'Content-Disposition: form-data; name="files"; filename="notes.txt"\r\n',
+    "Content-Type: text/plain\r\n\r\n",
+    "first drop\n",
+    "\r\n--teacup-boundary\r\n",
+    'Content-Disposition: form-data; name="files"; filename="project/readme.md"\r\n',
+    "Content-Type: text/markdown\r\n\r\n",
+    "# From a folder\n",
+    "\r\n--teacup-boundary\r\n",
+    'Content-Disposition: form-data; name="files"; filename="../escape.txt"\r\n',
+    "Content-Type: text/plain\r\n\r\n",
+    "stays inside\n",
+    "\r\n--teacup-boundary--\r\n",
+  ].join("");
+  const upload = (payload: string, type = "multipart/form-data; boundary=teacup-boundary") =>
+    fetch(`${base}/api/files/upload`, { method: "POST", headers: { ...headers, "Content-Type": type }, body: payload });
+
+  const result = await upload(body);
+  assert.equal(result.status, 200, await result.clone().text());
+  const { entries } = await result.json() as { entries: Array<{ name: string; path: string }> };
+  // Each dropped file's own name is used — a folder prefix never becomes a path — and every file
+  // lands directly in the workspace.
+  assert.deepEqual(entries.map((entry) => entry.path), ["notes.txt", "readme.md", "escape.txt"]);
+  assert.equal(await readFile(path.join(workspace, "notes.txt"), "utf8"), "first drop\n");
+  assert.equal(await readFile(path.join(workspace, "readme.md"), "utf8"), "# From a folder\n");
+  assert.equal(await readFile(path.join(workspace, "escape.txt"), "utf8"), "stays inside\n");
+  // The upload appears in the listing like any other file.
+  const tree = await (await fetch(`${base}/api/files`, { headers })).json() as { entries: Array<{ path: string }> };
+  assert.deepEqual(tree.entries.map((entry) => entry.path).sort(), ["escape.txt", "notes.txt", "readme.md"]);
+
+  // A second drop of the same name adds a sibling rather than replacing the first. Suffixes count
+  // every copy of the name, so they continue from whatever is already in the workspace.
+  const second = await upload(body);
+  assert.equal(second.status, 200, await second.clone().text());
+  const secondEntries = (await second.json() as { entries: Array<{ path: string }> }).entries;
+  assert.deepEqual(secondEntries.map((entry) => entry.path), ["notes (3).txt", "readme (3).md", "escape (3).txt"]);
+  assert.equal(await readFile(path.join(workspace, "notes (3).txt"), "utf8"), "first drop\n");
+  assert.equal(await readFile(path.join(workspace, "notes.txt"), "utf8"), "first drop\n");
+
+  // Without a boundary — or without any parts — the request is refused, and a body cut off before
+  // its closing boundary leaves nothing behind.
+  assert.equal((await upload(body, "text/plain")).status, 400);
+  // An empty body carries no parts at all; the upload is accepted having saved nothing.
+  assert.deepEqual(await (await upload("")).json(), { ok: true, entries: [] });
+  const truncated = await upload("--teacup-boundary\r\nContent-Disposition: form-data; name=\"files\"; filename=\"partial.txt\"\r\n\r\nnot finished\r\n--teacup-boun");
+  assert.equal(truncated.status, 400);
+  assert.equal(await readFile(path.join(workspace, "partial.txt"), "utf8").then(() => "present", () => "absent"), "absent");
+
+  // Uploads respect the scope: a drop on the shared workspace lands there, not in the agent's.
+  const sharedResult = await fetch(`${base}/api/files/upload?scope=shared`, { method: "POST", headers: { ...headers, "Content-Type": "multipart/form-data; boundary=teacup-boundary" }, body });
+  assert.equal(sharedResult.status, 200);
+  assert.equal(await readFile(path.join(dataDir, "workspace", "notes.txt"), "utf8"), "first drop\n");
+  // The agent's workspace gained the second drop's files but nothing from the shared one.
+  const after = await (await fetch(`${base}/api/files`, { headers })).json() as { entries: Array<{ path: string }> };
+  // Sorting is by code point, and a space sorts before every letter, so each " (n)" sibling comes
+  // before its un-suffixed original.
+  assert.deepEqual(after.entries.map((entry) => entry.path).sort(), ["escape (3).txt", "escape.txt", "notes (3).txt", "notes.txt", "readme (3).md", "readme.md"]);
+});
+
 test("sends image attachments to the model and persists them in chat history", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-images-"));
   const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];

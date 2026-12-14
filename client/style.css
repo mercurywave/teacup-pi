@@ -1417,6 +1417,31 @@ header strong {
     font-size: 12px
 }
 
+/* The workspace page is a drop target: dragging files over it tints the page and shows an overlay
+   naming what a drop will do. The overlay never takes pointer events, so the drop always reaches
+   the page underneath. */
+.files-main.files-drop-active .files-page {
+    outline: 2px dashed #7ba588;
+    outline-offset: -8px;
+    border-radius: 10px;
+    background: rgba(123, 165, 136, .07)
+}
+
+.file-drop-overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: rgba(246, 245, 241, .75);
+    color: #3f5b48;
+    font-size: 14px;
+    pointer-events: none;
+    z-index: 20
+}
+
 .file-preview-heading {
     display: flex;
     align-items: center;
@@ -1751,6 +1776,16 @@ header strong {
     background: #222620;
     border-color: #343933;
     color: #dddeda
+}
+
+:root[data-theme="dark"] .files-main.files-drop-active .files-page {
+    outline-color: #5d7a66;
+    background: rgba(93, 122, 102, .1)
+}
+
+:root[data-theme="dark"] .file-drop-overlay {
+    background: rgba(23, 25, 22, .75);
+    color: #b9cbbd
 }
 
 @media(max-width:650px) {

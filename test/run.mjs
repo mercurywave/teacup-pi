@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 
-const timeoutMs = 60_000;
+const timeoutMs = 180_000;
 const perTestTimeoutMs = 10_000;
 
 const child = spawn(

@@ -179,6 +179,23 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
+/**
+ * Uploads dropped files and folders into one workspace. Each entry's own name is sent — the folder
+ * a drop came from is not — so a folder's contents land directly in the workspace, matching what
+ * the server does. The request streams every file in one multipart body; the server saves each
+ * under a fresh name, so nothing already there is replaced.
+ */
+async function uploadToWorkspace(query: string, files: File[]): Promise<void> {
+  const body = new FormData();
+  for (const file of files) body.append("files", file, file.name);
+  const response = await fetch(`/api/files/upload?${query}`, { method: "POST", body });
+  const payload: unknown = await response.json();
+  if (!response.ok) {
+    const error = record(payload).error;
+    throw new Error(typeof error === "string" ? error : `Upload failed (${response.status})`);
+  }
+}
+
 type ThemeMode = "light" | "dark";
 
 function getInitialTheme(): ThemeMode {
@@ -281,6 +298,9 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [fileTree, setFileTree] = useState<FileTree | null>(null);
   const [fileTreeError, setFileTreeError] = useState("");
   const [fileTreeLoading, setFileTreeLoading] = useState(false);
+  // Upload state for the workspace page: how many dropped files are in flight, and the last failure.
+  const [uploadCount, setUploadCount] = useState(0);
+  const [uploadError, setUploadError] = useState("");
   const [expandedDirectories, setExpandedDirectories] = useState<Set<string>>(new Set([""]));
   const [openFile, setOpenFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<FileContent | null>(null);
@@ -439,6 +459,24 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     setFileContentError("");
     void loadFiles();
   }, [page, botId, fileScope, loadFiles]);
+
+  /**
+   * Handles a drop on the workspace page: every file the browser exposes — including the contents
+   * of dropped folders — is uploaded into the workspace the page is showing, then the listing is
+   * refreshed so the new files appear.
+   */
+  const uploadFiles = useCallback(async (dropped: File[]) => {
+    if (!dropped.length) return;
+    setUploadError("");
+    setUploadCount(dropped.length);
+    try {
+      const query = fileScope === "shared" ? "scope=shared" : botIdRef.current === null ? "" : `bot=${botIdRef.current}`;
+      await uploadToWorkspace(query, dropped);
+      await loadFiles();
+    } catch (failure) {
+      setUploadError(failure instanceof Error ? failure.message : "Could not upload those files");
+    } finally { setUploadCount(0); }
+  }, [fileScope, loadFiles]);
 
   /** Previews one file. A path the server refuses — outside the workspace, a directory — is an error. */
   const openFileAt = useCallback(async (path: string) => {
@@ -1193,6 +1231,9 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         onOpenFile={(path) => void openFileAt(path)}
         onBackToTree={() => closeFile()}
         onRetry={() => void loadFiles()}
+        onDropFiles={(files) => void uploadFiles(files)}
+        uploading={uploadCount > 0}
+        uploadError={uploadError}
         file={openFile === null ? null : fileContent}
         filePath={fileRequestPath}
         fileLoading={fileContentLoading}
@@ -1331,7 +1372,7 @@ function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number 
  * expansion is local state. Selecting a file swaps the listing for a preview in place, keeping the
  * tree mounted behind the back button so the user does not lose their place.
  */
-function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, file, filePath, fileLoading, fileError, onBack }: {
+function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, onDropFiles, uploading, uploadError, file, filePath, fileLoading, fileError, onBack }: {
   scope: FileScope;
   botName?: string;
   tree: FileTree | null;
@@ -1342,6 +1383,10 @@ function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggle
   onOpenFile: (path: string) => void;
   onBackToTree: () => void;
   onRetry: () => void;
+  /** Uploads the dropped files into the workspace this page shows. */
+  onDropFiles: (files: File[]) => void;
+  uploading: boolean;
+  uploadError: string;
   file: FileContent | null;
   /** The path being previewed, known before its content lands and used for the header. */
   filePath: string | null;
@@ -1351,6 +1396,30 @@ function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggle
 }) {
   const title = scope === "shared" ? "Shared workspace" : `${botName ?? "Agent"} workspace`;
   const nodes = tree ? buildFileTree(tree.entries) : [];
+  // Drop handling lives on the page rather than the rows, so a drop anywhere — including on a file
+  // or the empty note — uploads into this workspace. The counter keeps the highlight correct when
+  // several drag events leave and re-enter the window.
+  const [dragDepth, setDragDepth] = useState(0);
+  const dragActive = dragDepth > 0;
+  const carryingFiles = (event: React.DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  const dropZoneProps = {
+    onDragEnter: (event: React.DragEvent) => {
+      if (!carryingFiles(event)) return;
+      event.preventDefault();
+      setDragDepth((depth) => depth + 1);
+    },
+    onDragOver: (event: React.DragEvent) => {
+      if (!carryingFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    },
+    onDragLeave: () => setDragDepth((depth) => Math.max(0, depth - 1)),
+    onDrop: (event: React.DragEvent) => {
+      event.preventDefault();
+      setDragDepth(0);
+      onDropFiles(Array.from(event.dataTransfer?.files ?? []));
+    },
+  };
   const renderNodes = (entries: FileTreeNode[], depth: number): React.ReactNode => entries.map((node) => {
     const isDirectory = node.type === "directory";
     const isOpen = expanded.has(node.path);
@@ -1374,7 +1443,7 @@ function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggle
     </li>;
   });
 
-  return <main className="main files-main">
+  return <main className={`main files-main${dragActive ? " files-drop-active" : ""}`} {...dropZoneProps}>
     <header>
       <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={onBack}><ArrowLeft size={16} /></button>
       <strong>{filePath !== null || fileLoading || fileError ? filePath ?? "File" : title}</strong>
@@ -1384,6 +1453,8 @@ function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggle
           the listing itself rather than repeating either above it. */}
       {file !== null || fileLoading || fileError ? <FilePreview file={file} loading={fileLoading} error={fileError} onBack={onBackToTree} /> : <>
         {error && <div className="error" role="alert">{error}</div>}
+        {uploadError && <div className="error" role="alert">{uploadError}</div>}
+        {uploading && <p className="muted" role="status">Uploading…</p>}
         {loading ? <p className="muted">Loading files…</p> : !tree ? <button className="primary" onClick={onRetry}>Retry</button> :
           tree.entries.length ? <>
             <div className="file-tree-meta">
@@ -1392,8 +1463,9 @@ function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggle
             </div>
             <ul className="file-tree">{renderNodes(nodes, 0)}</ul>
             {tree.truncated && <p className="muted">This listing stopped early; the workspace is larger than the browser will walk.</p>}
-          </> : <p className="muted">This workspace is empty.</p>}
+          </> : <p className="muted">This workspace is empty. Drop files or folders here to upload them.</p>}
       </>}
+      {dragActive && <div className="file-drop-overlay"><FolderOpen size={22} /><span>Drop to upload into this workspace</span></div>}
     </div>
   </main>;
 }
