@@ -1379,6 +1379,7 @@ header strong {
     align-items: center;
     gap: 7px;
     width: 100%;
+    min-width: 0;
     border: 0;
     background: none;
     padding: 6px 8px;
@@ -1415,6 +1416,79 @@ header strong {
 .file-empty-directory {
     padding: 4px 8px 8px;
     font-size: 12px
+}
+
+/* The copy-path control. It sits at the end of a row, clear of the row's own button so a click
+   copies instead of opening, and it stays quiet until hovered or focused so the listing reads as a
+   listing rather than a wall of buttons. The label only appears then, to save the room. */
+.file-copy {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    margin-left: 6px;
+    border: 1px solid transparent;
+    background: none;
+    border-radius: 6px;
+    padding: 3px 6px;
+    color: #9a9d93;
+    cursor: pointer
+}
+
+.file-copy span {
+    display: none;
+    font-size: 11px;
+    white-space: nowrap
+}
+
+.file-copy:hover,
+.file-copy:focus-visible {
+    border-color: #e4e3db;
+    background: white;
+    color: #3f5b48
+}
+
+.file-copy:hover span,
+.file-copy:focus-visible span {
+    display: inline
+}
+
+/* Hovering anywhere on the row brings the control up, so finding it does not mean hunting for the
+   icon on its own. */
+.file-row:hover .file-copy:not(.file-copy-copied):not(.file-copy-failed) {
+    color: #74776d
+}
+
+:root[data-theme="dark"] .file-row:hover .file-copy:not(.file-copy-copied):not(.file-copy-failed) {
+    color: #b9cbbd
+}
+
+.file-copy-copied {
+    color: #3f5b48
+}
+
+.file-copy-copied span,
+.file-copy-failed span {
+    display: inline
+}
+
+.file-copy-failed {
+    color: #8c4a34
+}
+
+/* The workspace root above the listing, with its own copy control beside the path. */
+.file-tree-directory {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0
+}
+
+.file-preview-path {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0
 }
 
 /* The workspace page is a drop target: dragging files over it tints the page and shows an overlay
@@ -1776,6 +1850,25 @@ header strong {
     background: #222620;
     border-color: #343933;
     color: #dddeda
+}
+
+:root[data-theme="dark"] .file-copy {
+    color: #959c91
+}
+
+:root[data-theme="dark"] .file-copy:hover,
+:root[data-theme="dark"] .file-copy:focus-visible {
+    background: #262b24;
+    border-color: #343933;
+    color: #b9cbbd
+}
+
+:root[data-theme="dark"] .file-copy-copied {
+    color: #b9cbbd
+}
+
+:root[data-theme="dark"] .file-copy-failed {
+    color: #edb5a2
 }
 
 :root[data-theme="dark"] .files-main.files-drop-active .files-page {

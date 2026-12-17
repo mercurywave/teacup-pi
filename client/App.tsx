@@ -9,6 +9,7 @@ import {
   BookHeart,
   Bot as BotIcon,
   CalendarClock,
+  Check,
   ChevronDown,
   Dices,
   FileText,
@@ -22,6 +23,7 @@ import {
   Pencil,
   Plus,
   Settings,
+  Copy,
   RotateCcw,
   Send,
   Sparkles,
@@ -171,6 +173,76 @@ function buildFileTree(entries: FileEntry[]): FileTreeNode[] {
     else roots.push(nodes.get(entry.path)!);
   }
   return roots;
+}
+
+/**
+ * Copies text to the clipboard, returning whether it landed there. The async clipboard API needs a
+ * secure context, which a local or LAN address over plain HTTP is not, so the deprecated selection
+ * fallback runs first when the modern one is missing or refuses — otherwise the button would do
+ * nothing at all on the setups Teacup is usually opened from.
+ */
+async function copyText(value: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fall through to the selection approach.
+  }
+  const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const field = document.createElement("textarea");
+  field.value = value;
+  field.setAttribute("readonly", "");
+  // Off-screen rather than hidden, so the selection still takes in browsers that refuse to copy
+  // from a `display: none` element.
+  field.style.cssText = "position:fixed;top:0;left:-9999px;opacity:0";
+  document.body.append(field);
+  field.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  field.remove();
+  previous?.focus();
+  return copied;
+}
+
+/**
+ * A small icon button that copies a path and confirms it in place. The label is the confirmation:
+ * it flips to "Copied" for a moment, or to "Failed" when the browser refused, so the button never
+ * has to be trusted blindly. The timer is cleared on unmount so a fast navigation cannot set state
+ * on a row that is gone.
+ */
+function CopyPathButton({ path, label = "Copy path" }: { path: string; label?: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const copy = async () => {
+    if (await copyText(path)) setState("copied");
+    else setState("failed");
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 1600);
+  };
+  return <button type="button" className={`file-copy${state === "idle" ? "" : ` file-copy-${state}`}`}
+    title={state === "copied" ? "Copied" : state === "failed" ? "Could not copy" : label}
+    aria-label={state === "copied" ? "Path copied" : label}
+    onClick={(event) => { event.stopPropagation(); void copy(); }}>
+    {state === "copied" ? <Check size={13} /> : state === "failed" ? <X size={13} /> : <Copy size={13} />}
+    <span>{state === "copied" ? "Copied" : state === "failed" ? "Failed" : label}</span>
+  </button>;
+}
+
+/**
+ * Joins a workspace root and one of the relative paths the server lists. The separator is taken from
+ * the root the server sent, so a Windows root does not end up with a POSIX join in the middle.
+ */
+function joinWorkspacePath(directory: string, relative: string): string {
+  if (!relative) return directory;
+  const separator = directory.includes("\\") && !directory.includes("/") ? "\\" : "/";
+  return `${directory.replace(/[\\/]+$/, "")}${separator}${relative}`;
 }
 
 function formatSize(bytes: number): string {
@@ -1236,6 +1308,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         uploadError={uploadError}
         file={openFile === null ? null : fileContent}
         filePath={fileRequestPath}
+        workspacePath={fileTree?.directory ?? null}
         fileLoading={fileContentLoading}
         fileError={fileContentError}
         onBack={() => { closeFile(); setPage("chat"); }}
@@ -1372,7 +1445,7 @@ function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number 
  * expansion is local state. Selecting a file swaps the listing for a preview in place, keeping the
  * tree mounted behind the back button so the user does not lose their place.
  */
-function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, onDropFiles, uploading, uploadError, file, filePath, fileLoading, fileError, onBack }: {
+function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, onDropFiles, uploading, uploadError, file, filePath, workspacePath, fileLoading, fileError, onBack }: {
   scope: FileScope;
   botName?: string;
   tree: FileTree | null;
@@ -1390,12 +1463,18 @@ function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggle
   file: FileContent | null;
   /** The path being previewed, known before its content lands and used for the header. */
   filePath: string | null;
+  /** The workspace root, so a copied path is the absolute one an agent would use. */
+  workspacePath: string | null;
   fileLoading: boolean;
   fileError: string;
   onBack: () => void;
 }) {
   const title = scope === "shared" ? "Shared workspace" : `${botName ?? "Agent"} workspace`;
   const nodes = tree ? buildFileTree(tree.entries) : [];
+  // The root the listing came from is the only trustworthy absolute base; before the listing lands
+  // there is nothing to copy against, so the buttons stay out of the rows.
+  const root = tree?.directory ?? (file?.path ? workspacePath : null);
+  const absolutePath = (relative: string) => root === null ? relative : joinWorkspacePath(root, relative);
   // Drop handling lives on the page rather than the rows, so a drop anywhere — including on a file
   // or the empty note — uploads into this workspace. The counter keeps the highlight correct when
   // several drag events leave and re-enter the window.
@@ -1436,6 +1515,9 @@ function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggle
             <span>{node.name}</span>
             <small>{formatSize(node.size)}</small>
           </button>}
+        {/* The path copied is the absolute one the agent sees, not the relative path this tree is
+            built from — the listing already says which workspace it is in. */}
+        {root !== null && <CopyPathButton path={absolutePath(node.path)} label="Copy path" />}
       </div>
       {isDirectory && isOpen && (node.children.length
         ? <ul className="file-children">{renderNodes(node.children, depth + 1)}</ul>
@@ -1451,14 +1533,14 @@ function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggle
     <div className="files-page">
       {/* The header already names the workspace and the file being previewed, so the page leads with
           the listing itself rather than repeating either above it. */}
-      {file !== null || fileLoading || fileError ? <FilePreview file={file} loading={fileLoading} error={fileError} onBack={onBackToTree} /> : <>
+      {file !== null || fileLoading || fileError ? <FilePreview file={file} path={filePath} workspacePath={root} loading={fileLoading} error={fileError} onBack={onBackToTree} /> : <>
         {error && <div className="error" role="alert">{error}</div>}
         {uploadError && <div className="error" role="alert">{uploadError}</div>}
         {uploading && <p className="muted" role="status">Uploading…</p>}
         {loading ? <p className="muted">Loading files…</p> : !tree ? <button className="primary" onClick={onRetry}>Retry</button> :
           tree.entries.length ? <>
             <div className="file-tree-meta">
-              <span>{tree.directory}</span>
+              <span className="file-tree-directory"><code>{tree.directory}</code><CopyPathButton path={tree.directory} label="Copy workspace path" /></span>
               <button type="button" onClick={onRetry} disabled={loading}>Refresh</button>
             </div>
             <ul className="file-tree">{renderNodes(nodes, 0)}</ul>
@@ -1471,13 +1553,17 @@ function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggle
 }
 
 /** A file rendered as text. Nothing is editable here; a clipped file says so rather than looking whole. */
-function FilePreview({ file, loading, error, onBack }: { file: FileContent | null; loading: boolean; error: string; onBack: () => void }) {
+function FilePreview({ file, path, workspacePath, loading, error, onBack }: { file: FileContent | null; path: string | null; workspacePath: string | null; loading: boolean; error: string; onBack: () => void }) {
+  // While a file is loading the header already shows the path it is fetching, so the copy button is
+  // offered then too rather than appearing only once the content lands.
+  const previewed = file?.path ?? path;
+  const absolute = previewed === null || workspacePath === null ? null : joinWorkspacePath(workspacePath, previewed);
   return <>
     <div className="file-preview-heading">
       <button type="button" className="file-back" onClick={onBack}><ArrowLeft size={14} /><span>Back to files</span></button>
-      {file && <span className="file-preview-meta">
-        <code>{file.path}</code>
-        <small>{formatSize(file.size)} · modified {new Date(file.modifiedAt).toLocaleString()}</small>
+      {previewed !== null && <span className="file-preview-meta">
+        <span className="file-preview-path"><code>{previewed}</code>{absolute !== null && <CopyPathButton path={absolute} label="Copy file path" />}</span>
+        {file && <small>{formatSize(file.size)} · modified {new Date(file.modifiedAt).toLocaleString()}</small>}
       </span>}
     </div>
     {error && <div className="error" role="alert">{error}</div>}
