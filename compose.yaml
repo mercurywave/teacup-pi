@@ -1,5 +1,6 @@
 services:
   teacup:
+    image: ${TEACUP_IMAGE:-ghcr.io/mercurywave/teacup-pi:latest}
     build: .
     init: true
     restart: unless-stopped

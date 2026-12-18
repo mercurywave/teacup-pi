@@ -1,4 +1,5 @@
 FROM node:24-bookworm-slim AS build
+ARG VERSION=dev
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -6,6 +7,14 @@ COPY . .
 RUN npm run check && npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
+ARG VERSION=dev
+ARG VCS_REF
+LABEL org.opencontainers.image.title="Teacup"
+LABEL org.opencontainers.image.description="A standalone, single-user development agent"
+LABEL org.opencontainers.image.source="https://github.com/mercurywave/teacup-pi"
+LABEL org.opencontainers.image.url="https://github.com/mercurywave/teacup-pi"
+LABEL org.opencontainers.image.version="${VERSION}"
+LABEL org.opencontainers.image.revision="${VCS_REF}"
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
     ca-certificates \

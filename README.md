@@ -182,3 +182,52 @@ Attach up to four JPEG, PNG, GIF or WebP images (5 MiB combined) to a message, i
 ## Development
 
 Node.js 22.19 or newer is required. Run `npm ci`, set the same environment variables as above (using a model URL reachable from the host), and run `npm run dev`. In another terminal, run `npm run dev:client` and open the Vite URL. `DATA_DIR` defaults to `./data`; `HOST` defaults to `127.0.0.1`. Run `npm run check`, `npm test`, and `npm run build` for validation.
+
+## GitHub Container Registry
+
+The repository includes a [.github/workflows/publish-ghcr.yml](.github/workflows/publish-ghcr.yml)
+workflow that publishes `ghcr.io/mercurywave/teacup-pi` as `linux/amd64` and `linux/arm64` images.
+
+### Automatic publishing
+
+1. Push the repository to GitHub or create a release-style tag such as `v1.0.0`.
+2. Open **Actions** and run or wait for **Publish container image**.
+3. The workflow publishes `latest` for `main`, tag names for Git tags, and SHA tags.
+
+For the first package publication, open the package in GitHub, choose **Package settings**,
+and set visibility to public if appropriate. Grant repository access or organization access from
+the same page for private packages.
+
+### Manual publishing
+
+Authenticate Docker with a GitHub PAT that has `write:packages`:
+
+```powershell
+$env:CR_PAT = Read-Host "GitHub PAT"
+$env:CR_PAT | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password-stdin
+
+$gitRef = git rev-parse HEAD
+docker buildx build `
+  --platform linux/amd64,linux/arm64 `
+  --tag ghcr.io/YOUR_GITHUB_USERNAME/teacup-pi:latest `
+  --build-arg "VERSION=dev" `
+  --build-arg "VCS_REF=$gitRef" `
+  --push .
+```
+
+For this repository, replace `YOUR_GITHUB_USERNAME` with `mercurywave`. Use a fine-grained PAT
+with package write access, or set the PAT permissions for classic authorization.
+
+### Running a published image
+
+The Compose file defaults to `ghcr.io/mercurywave/teacup-pi:latest` and can also build the local
+source. To run a package from another owner or tag:
+
+```powershell
+$env:TEACUP_IMAGE = "ghcr.io/YOUR_GITHUB_USERNAME/teacup-pi:latest"
+docker compose pull
+docker compose up -d
+```
+
+For a private package, authenticate Docker first with `docker login ghcr.io`. Private packages are
+not stored in image tags or application data unless explicitly copied there.
