@@ -16,6 +16,7 @@ import type { PluginManager } from "./plugins.js";
 import type { RoutineManager } from "./routines.js";
 import { sharedWorkspace, type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
+import { GitCredentialStore, gitTarget, type GitTarget } from "./git-credentials.js";
 import { configure } from "@earendil-works/pi-durable";
 
 function message(error: unknown): string {
@@ -195,6 +196,10 @@ export function createApp(harness: Harness, staticDir: string, options: {
     });
   });
   app.use("/api/sessions/:id/messages", express.json({ limit: "8mb" }));
+  app.use("/api/git-credentials", express.json({ limit: "128kb" }), (error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const tooLarge = typeof error === "object" && error !== null && "type" in error && error.type === "entity.too.large";
+    res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? "Request is too large" : "Invalid request body" });
+  });
   app.use(express.json({ limit: "1mb" }));
   app.get("/api/health", (_req, res) => res.json({ ok: true, llmConfigured: options.llmConfigured ?? true }));
   app.post("/api/auth/pair", (req, res) => {
@@ -218,6 +223,73 @@ export function createApp(harness: Harness, staticDir: string, options: {
     next();
   });
   app.get("/api/auth/session", (_req, res) => res.json({ ok: true }));
+  const credentialScope = (value: unknown, res: express.Response): number | undefined => {
+    if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value))) {
+      res.status(400).json({ error: "Select a valid credential scope" });
+      return undefined;
+    }
+    const id = Number(value);
+    if (id !== 0 && !options.bots.resolve(id)) {
+      res.status(404).json({ error: "Bot not found" });
+      return undefined;
+    }
+    return id;
+  };
+  const credentialTarget = (value: unknown, res: express.Response): GitTarget | undefined => {
+    if (typeof value !== "string" || value.length > 8192) {
+      res.status(400).json({ error: "Enter a valid HTTP(S) URL" });
+      return undefined;
+    }
+    try {
+      return gitTarget(value);
+    } catch {
+      res.status(400).json({ error: "Enter an HTTP(S) URL without credentials, query, or fragment" });
+      return undefined;
+    }
+  };
+  app.use("/api/git-credentials", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+  app.get("/api/git-credentials", (req, res, next) => {
+    const scope = credentialScope(req.query.scope, res);
+    if (scope === undefined) return;
+    try {
+      const store = new GitCredentialStore(options.dataDir);
+      try { res.json({ credentials: store.list(scope) }); } finally { store.close(); }
+    } catch (error) { next(error); }
+  });
+  app.put("/api/git-credentials", (req, res, next) => {
+    const scope = credentialScope(req.body?.scope, res);
+    if (scope === undefined) return;
+    const target = credentialTarget(req.body?.url, res);
+    if (!target) return;
+    const username: unknown = req.body?.username;
+    const password: unknown = req.body?.password;
+    if (typeof username !== "string" || !username || username.length > 8192 || /[\r\n\0]/.test(username)
+      || typeof password !== "string" || !password || password.length > 65536 || /[\r\n\0]/.test(password)) {
+      res.status(400).json({ error: "Username and password or token are required and cannot contain newlines" });
+      return;
+    }
+    try {
+      const store = new GitCredentialStore(options.dataDir);
+      try { store.set(scope, { ...target, username, password }); } finally { store.close(); }
+      res.json({ ok: true });
+    } catch (error) { next(error); }
+  });
+  app.delete("/api/git-credentials", (req, res, next) => {
+    const scope = credentialScope(req.body?.scope, res);
+    if (scope === undefined) return;
+    const target = credentialTarget(req.body?.url, res);
+    if (!target) return;
+    try {
+      const store = new GitCredentialStore(options.dataDir);
+      let removed: boolean;
+      try { removed = store.remove(scope, target); } finally { store.close(); }
+      if (!removed) { res.status(404).json({ error: "Credential not found" }); return; }
+      res.json({ ok: true });
+    } catch (error) { next(error); }
+  });
   app.get("/api/plugins", (_req, res) => res.json({
     plugins: options.plugins?.list() ?? [],
     error: options.plugins?.registryError,

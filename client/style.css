@@ -541,6 +541,87 @@ button:disabled {
     font-weight: 400
 }
 
+.credentials-page {
+    width: 100%;
+    max-width: 850px;
+    margin: 0 auto;
+    padding: 35px 30px;
+    overflow: auto
+}
+
+.credentials-page h1 {
+    font-family: "DM Serif Display", serif;
+    font-weight: 400
+}
+
+.credentials-page h2 {
+    margin: 30px 0 12px;
+    font-size: 16px
+}
+
+.credentials-page p {
+    color: #74776d;
+    font-size: 14px;
+    line-height: 1.6
+}
+
+.credentials-page label {
+    display: block;
+    margin: 16px 0 7px;
+    font-size: 13px;
+    font-weight: 700
+}
+
+.credentials-page input,
+.credentials-page select {
+    width: 100%;
+    border: 1px solid #e4e3db;
+    border-radius: 7px;
+    padding: 10px;
+    background: white;
+    color: #302f2a
+}
+
+.credentials-page .error {
+    margin: 15px 0
+}
+
+.credential-form .primary {
+    margin-top: 18px
+}
+
+.credential-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px
+}
+
+.credential-row strong {
+    overflow-wrap: anywhere
+}
+
+.credential-row small {
+    display: block;
+    margin-top: 5px;
+    color: #74776d
+}
+
+.credential-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0
+}
+
+.credential-actions button:not(.routine-delete) {
+    border: 1px solid #e4e3db;
+    border-radius: 7px;
+    background: white;
+    padding: 7px 9px
+}
+
 .routine-list {
     display: grid;
     gap: 12px
@@ -626,37 +707,18 @@ button:disabled {
     display: none
 }
 
-.soul-page {
-    width: 100%;
-    max-width: 850px;
-    margin: 0 auto;
-    padding: 35px 30px;
-    overflow: auto
-}
-
-.soul-page h1 {
-    font-family: "DM Serif Display", serif;
-    font-weight: 400
-}
-
-.soul-page p {
-    color: #74776d;
-    font-size: 14px;
-    line-height: 1.6
-}
-
-.soul-page .error {
+.soul-editor .error {
     margin: 15px 0
 }
 
-.soul-page label {
+.soul-editor label {
     display: block;
     font-size: 13px;
     font-weight: 700;
     margin: 24px 0 10px
 }
 
-.soul-page textarea {
+.soul-editor textarea {
     width: 100%;
     min-height: 320px;
     resize: vertical;
@@ -1581,7 +1643,7 @@ header strong {
 
 :root[data-theme="dark"] .pair-card,
 :root[data-theme="dark"] .composer,
-:root[data-theme="dark"] .soul-page textarea,
+:root[data-theme="dark"] .soul-editor textarea,
 :root[data-theme="dark"] .pair-card input {
     background: #20231f;
     border-color: #343933;
@@ -1690,7 +1752,7 @@ header strong {
 
 :root[data-theme="dark"] .chat-link,
 :root[data-theme="dark"] .pair-card p,
-:root[data-theme="dark"] .soul-page p,
+:root[data-theme="dark"] .soul-editor p,
 :root[data-theme="dark"] .muted,
 :root[data-theme="dark"] .composer-actions span,
 :root[data-theme="dark"] .composer-actions button,
@@ -1733,7 +1795,7 @@ header strong {
 }
 
 :root[data-theme="dark"] .composer textarea,
-:root[data-theme="dark"] .soul-page textarea,
+:root[data-theme="dark"] .soul-editor textarea,
 :root[data-theme="dark"] .pair-card input {
     color: #dddeda;
     background: #20231f
@@ -1793,6 +1855,19 @@ header strong {
 :root[data-theme="dark"] .routine-card {
     background: #20231f;
     border-color: #343933
+}
+
+:root[data-theme="dark"] .credentials-page p,
+:root[data-theme="dark"] .credential-row small {
+    color: #aaafa4
+}
+
+:root[data-theme="dark"] .credentials-page input,
+:root[data-theme="dark"] .credentials-page select,
+:root[data-theme="dark"] .credential-actions button:not(.routine-delete) {
+    background: #20231f;
+    border-color: #343933;
+    color: #dddeda
 }
 
 :root[data-theme="dark"] .routine-heading small,

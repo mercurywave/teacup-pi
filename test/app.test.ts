@@ -15,6 +15,7 @@ import { RoutineManager } from "../server/routines.js";
 import { readConfig } from "../server/config.js";
 import { openDefaultHarness } from "./helpers.js";
 import { ChatMetadataStore } from "../server/chat-metadata.js";
+import { GitCredentialStore, gitTarget } from "../server/git-credentials.js";
 import type { ServerEvent } from "../shared/protocol.js";
 
 async function listen(server: Server): Promise<number> {
@@ -106,6 +107,53 @@ test("starts the UI and chat storage without model configuration", async (t) => 
   });
   assert.equal(message.status, 503);
   assert.match((await message.json() as { error: string }).error, /LLM is not configured/);
+});
+
+test("manages global and bot Git credentials through the authenticated settings API", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-git-settings-"));
+  const opened = await openDefaultHarness(readConfig({ DATA_DIR: dataDir }));
+  const { harness, bots } = opened;
+  const other = bots.create({ name: "Other", slug: "other" });
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
+    opened.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  assert.equal((await fetch(`${base}/api/git-credentials?scope=0`)).status, 401);
+  const cookie = await pair(base, dataDir);
+  const headers = { Origin: base, Cookie: cookie, "Content-Type": "application/json" };
+  const call = (method: string, body: unknown) => fetch(`${base}/api/git-credentials`, {
+    method, headers, body: JSON.stringify(body),
+  });
+  const list = (scope: string) => fetch(`${base}/api/git-credentials?scope=${scope}`, { headers });
+  const target = "http://forgejo:3000/team";
+  assert.equal((await call("PUT", { scope: "0", url: target, username: "shared", password: "global-secret" })).status, 200);
+  assert.equal((await call("PUT", { scope: String(other.id), url: target, username: "bot", password: "bot-secret" })).status, 200);
+  const response = await list(String(other.id));
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { credentials: [{ protocol: "http", host: "forgejo:3000", path: "team", username: "bot" }] });
+  assert.doesNotMatch(await (await list("0")).text(), /global-secret|bot-secret/);
+  assert.deepEqual(await (await list(String(opened.bot.id))).json(), { credentials: [] });
+  assert.equal((await call("PUT", { scope: String(other.id), url: target, username: "new", password: "replacement" })).status, 200);
+  const store = new GitCredentialStore(dataDir);
+  assert.equal(store.find(other.id, gitTarget(target))?.password, "replacement");
+  assert.equal(store.find(opened.bot.id, gitTarget(target))?.password, "global-secret");
+  store.close();
+  assert.equal((await call("PUT", { scope: "999999", url: target, username: "x", password: "x" })).status, 404);
+  assert.equal((await call("PUT", { scope: "0", url: "http://user:secret@forgejo", username: "x", password: "x" })).status, 400);
+  assert.equal((await call("PUT", { scope: "0", url: target, username: "x", password: "bad\nvalue" })).status, 400);
+  assert.equal((await call("DELETE", { scope: String(other.id), url: target })).status, 200);
+  assert.equal((await call("DELETE", { scope: String(other.id), url: target })).status, 404);
+  assert.deepEqual(await (await list(String(other.id))).json(), { credentials: [] });
+  assert.equal((await list("invalid")).status, 400);
+  assert.equal((await fetch(`${base}/api/git-credentials`, {
+    method: "PUT", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: "{}",
+  })).status, 403);
 });
 
 test("pairs once, protects HTTP and WebSockets, and persists and revokes sessions", async (t) => {

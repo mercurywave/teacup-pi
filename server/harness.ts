@@ -13,6 +13,8 @@ import type { Config } from "./config.js";
 import { sharedWorkspace, type Bot, type BotPaths, DEFAULT_BOT_NAME, DEFAULT_BOT_SLUG } from "./bots.js";
 import { initializeSoul, readSoul } from "./soul.js";
 import { createSubagentExtension } from "./subagents.js";
+import { ChatMetadataStore } from "./chat-metadata.js";
+import { gitShellEnv } from "./git-credentials.js";
 import type { RoutineManager } from "./routines.js";
 
 export const BUILT_IN_SKILLS_DIR = fileURLToPath(new URL("../skills/", import.meta.url));
@@ -89,9 +91,10 @@ export async function openHarness(
     initializeSoul(paths.directory),
   ]);
   const { models, model } = modelFor(config);
+  const chatMetadata = new ChatMetadataStore(config.dataDir);
   const registry = createRegistry();
   registry.install(CodingTools);
-  registry.install(createSubagentExtension(paths.workspace));
+  registry.install(createSubagentExtension(paths.workspace, (parent, child) => chatMetadata.associateChild(parent, child)));
   if (options.routines) registry.install(options.routines.extension(bot));
   registry.install(defineExtension({
     name: "skills",
@@ -108,18 +111,28 @@ export async function openHarness(
       return formatSkillsForPrompt(result.skills) || undefined;
     }, { tag: false })],
   }));
-  const harness = await Harness.open(await openNodeSqliteStorage(path.join(config.dataDir, "chats", "harness.sqlite")), {
-    models,
-    registry,
-    env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? paths.workspace }),
-    conversationCreated: (tx, conversation) => configure(tx, conversation.id, {
-      model,
-      cwd: paths.workspace,
-      thinkingLevel: "off",
-      instructions: baseInstructions(bot, shared),
-    }),
-    onReport: (report) => console.error("Pi Durable report:", report),
-  }, context);
+  let harness: Harness;
+  try {
+    harness = await Harness.open(await openNodeSqliteStorage(path.join(config.dataDir, "chats", "harness.sqlite")), {
+      models,
+      registry,
+      env: ({ cwd, conversationId }) => new NodeExecutionEnv({
+        cwd: cwd ?? paths.workspace,
+        shellEnv: gitShellEnv(config.dataDir, chatMetadata.botIdForConversation(conversationId)),
+      }),
+      conversationCreated: (tx, conversation) => configure(tx, conversation.id, {
+        model,
+        cwd: paths.workspace,
+        thinkingLevel: "off",
+        instructions: baseInstructions(bot, shared),
+      }),
+      onReport: (report) => console.error("Pi Durable report:", report),
+    }, context);
+  } catch (error) {
+    chatMetadata.close();
+    throw error;
+  }
+  void harness.closed.then(() => chatMetadata.close());
   try {
     // The model is a global configuration, so it is re-applied to every conversation, including
     // ones created before a configuration change. Bot-specific settings (instructions, cwd) are

@@ -23,7 +23,7 @@ test("registers a foreground sub-agent tool", async (t) => {
   assert.ok(agent.tools.some((tool) => tool.name === "subagent"));
   assert.equal(agent.cwd, workspace);
 
-  const extension = createSubagentExtension(workspace);
+  const extension = createSubagentExtension(workspace, () => {});
   assert.equal(extension.name, "teacup-subagents");
   assert.ok(extension.tools?.some((tool) => tool.name === "subagent"));
 });

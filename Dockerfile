@@ -34,6 +34,7 @@ COPY --from=build --chown=node:node /app/package.json /app/package-lock.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 RUN chmod +x /app/dist/server/plugin-cli.js && ln -s /app/dist/server/plugin-cli.js /usr/local/bin/teacup-plugins
+RUN chmod +x /app/dist/server/git-credential-cli.js && ln -s /app/dist/server/git-credential-cli.js /usr/local/bin/teacup-git-credentials
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

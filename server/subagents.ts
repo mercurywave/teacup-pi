@@ -39,7 +39,7 @@ function answerText(entry: EntryRecord | undefined): string {
   return parts.join("\n").trim();
 }
 
-export function createSubagentExtension(workspace: string): Extension {
+export function createSubagentExtension(defaultWorkspace: string, associateChild: (parentId: number, childId: number) => void): Extension {
   const SubagentRoleSchema = oneOf(["general", "explorer", "reviewer", "tester"] as const);
   const Subagent = defineTool({
     name: "subagent",
@@ -58,6 +58,7 @@ export function createSubagentExtension(workspace: string): Extension {
     }),
     execute: async (args, api, context) => {
       const role: SubagentRole = args.role ?? "general";
+      const workspace = (await api.agent(context)).cwd ?? defaultWorkspace;
 
       const child = await api.commit(async (tx) => {
         const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
@@ -82,6 +83,7 @@ export function createSubagentExtension(workspace: string): Extension {
         return created.id;
       }, context);
 
+      associateChild(api.conversationId, child);
       const running: SubagentDetails = { conversationId: String(child), role, status: "running", reason: "", detail: "" };
       await api.details(running, context);
 

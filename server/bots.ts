@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Harness } from "@earendil-works/pi-durable";
 import type { ChatMetadataStore } from "./chat-metadata.js";
 import type { RoutineManager } from "./routines.js";
+import { GitCredentialStore } from "./git-credentials.js";
 
 /** The one bot Teacup ships with. Additional bots are supported by the backend, but not created here. */
 export const DEFAULT_BOT_SLUG = "bot";
@@ -174,6 +175,12 @@ export class BotStore {
     const bot = this.get(id);
     if (!bot) return false;
     if (bot.slug === DEFAULT_BOT_SLUG) throw new Error("The default bot cannot be deleted");
+    const credentials = new GitCredentialStore(this.dataDir);
+    try {
+      credentials.deleteBot(bot.id);
+    } finally {
+      credentials.close();
+    }
     dependencies.chatMetadata.deleteBot(id);
     dependencies.routines?.deleteForBot(id);
     this.db.prepare("DELETE FROM bots WHERE id = ?").run(id);

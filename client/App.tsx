@@ -6,7 +6,6 @@ import remarkGfm from "remark-gfm";
 import {
   ArrowLeft,
   ArrowRight,
-  BookHeart,
   Bot as BotIcon,
   CalendarClock,
   Check,
@@ -359,7 +358,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [creating, setCreating] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [page, setPage] = useState<"chat" | "soul" | "files" | "plugin" | "routines">("chat");
+  const [page, setPage] = useState<"chat" | "files" | "plugin" | "routines" | "global-settings" | "bot-settings">("chat");
   const [plugins, setPlugins] = useState<PluginStatus[]>([]);
   const [pluginError, setPluginError] = useState("");
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(null);
@@ -390,7 +389,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [newBotAvatarStyle, setNewBotAvatarStyle] = useState<AvatarStyle | "">("");
   const [newBotAvatarSeed, setNewBotAvatarSeed] = useState("");
   const [botMenuOpen, setBotMenuOpen] = useState(false);
-  const [botSettingsOpen, setBotSettingsOpen] = useState(false);
   const [botNameDraft, setBotNameDraft] = useState("");
   const [botAvatarStyle, setBotAvatarStyle] = useState<AvatarStyle | "">("");
   const [botAvatarSeed, setBotAvatarSeed] = useState("");
@@ -408,7 +406,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const chatsMenuRef = useRef<HTMLDivElement | null>(null);
   const newBotMenuRef = useRef<HTMLDivElement | null>(null);
   const botMenuRef = useRef<HTMLDivElement | null>(null);
-  const botSettingsRef = useRef<HTMLDivElement | null>(null);
   const restoreComposerFocus = useRef(false);
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
@@ -856,7 +853,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: 0, botId: id }));
   }
 
-  /** Opens the settings pop-over for the current bot, pre-filled with its name. */
+  /** Opens settings for the current bot, pre-filled with its name. */
   function openBotSettings() {
     const current = bots.find((bot) => bot.id === botIdRef.current);
     if (!current) return;
@@ -864,7 +861,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     setBotNameDraft(current.name);
     setBotAvatarStyle(current.avatarStyle ?? "");
     setBotAvatarSeed(current.avatarSeed ?? "");
-    setBotSettingsOpen(true);
+    setError("");
+    setPage("bot-settings");
   }
 
   /** Saves the bot settings through the backend; the `bots` broadcast updates the sidebar. */
@@ -887,7 +885,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           avatarSeed: botAvatarStyle ? botAvatarSeed : null,
         }),
       });
-      setBotSettingsOpen(false);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not save bot settings");
     } finally { setSavingBotSettings(false); }
@@ -958,7 +955,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
 
   // The bot menu and its pop-overs close on outside clicks and Escape, like the others.
   useEffect(() => {
-    if (!botMenuOpen && !botSettingsOpen && !deleteBotOpen) return;
+    if (!botMenuOpen && !deleteBotOpen) return;
     const close = (event: MouseEvent) => {
       const target = event.target as Node;
       if (!botMenuRef.current?.contains(target)) setBotMenuOpen(false);
@@ -967,7 +964,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (deleteBotOpen) setDeleteBotOpen(false);
-      else if (botSettingsOpen) setBotSettingsOpen(false);
       else setBotMenuOpen(false);
     };
     document.addEventListener("mousedown", close);
@@ -976,7 +972,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", onKey);
     };
-  }, [botMenuOpen, botSettingsOpen, deleteBotOpen]);
+  }, [botMenuOpen, deleteBotOpen]);
 
   // The chat dropdown closes when you click outside it, exactly like a native menu.
   useEffect(() => {
@@ -1050,8 +1046,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           {!plugins.length && !pluginError && <p className="empty-sidebar">No apps registered.</p>}
           {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
         </div>
-        {/* The theme toggle and the shared workspace belong to the application rather than to any
-            one bot, so both sit together at the foot of the sidebar. */}
         <div className="sidebar-footer">
           <button
             type="button"
@@ -1072,6 +1066,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             onClick={() => { setFileScope("shared"); setPage("files"); }}
           >
             <FolderOpen size={15} />
+          </button>
+          <button type="button" className="theme-toggle" title="Global settings" aria-label="Global settings"
+            aria-pressed={page === "global-settings"} onClick={() => setPage("global-settings")}>
+            <Settings size={15} />
           </button>
         </div>
       </aside>
@@ -1139,61 +1137,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                   setDeleteBotOpen(true);
                 }}><Trash2 size={14} /><span>Delete bot</span></button>}
               </div>}
-              {botSettingsOpen && <div className="modal-backdrop">
-                <div className="modal" role="dialog" aria-modal="true" aria-labelledby="bot-settings-title" ref={botSettingsRef}>
-                  <form onSubmit={(event) => void saveBotSettings(event)}>
-                    <div className="modal-heading">
-                      <div>
-                        <strong id="bot-settings-title">{activeBot.name} settings</strong>
-                        <p>Manage this bot's name and other options.</p>
-                      </div>
-                      <button type="button" className="modal-close" aria-label="Close" onClick={() => setBotSettingsOpen(false)} disabled={savingBotSettings}><X size={16} /></button>
-                    </div>
-                    <label htmlFor="bot-settings-name">Name</label>
-                    <input
-                      id="bot-settings-name"
-                      value={botNameDraft}
-                      maxLength={100}
-                      autoFocus
-                      onChange={(event) => setBotNameDraft(event.target.value)}
-                    />
-                    <label htmlFor="bot-settings-avatar">Avatar</label>
-                    <div className="avatar-picker">
-                      {botAvatarStyle && botAvatarSeed && <BotAvatar bot={{ ...activeBot, avatarStyle: botAvatarStyle, avatarSeed: botAvatarSeed }} />}
-                      <select
-                        id="bot-settings-avatar"
-                        value={botAvatarStyle}
-                        onChange={(event) => {
-                          const style = event.target.value as AvatarStyle | "";
-                          setBotAvatarStyle(style);
-                          setBotAvatarSeed(style ? crypto.randomUUID() : "");
-                        }}
-                      >
-                        <option value="">No avatar</option>
-                        <option value="gaze">Gaze</option>
-                        <option value="moods">Moods</option>
-                        <option value="sprouts">Sprouts</option>
-                        <option value="critters">Critters</option>
-                      </select>
-                      {botAvatarStyle && <button type="button" className="avatar-roll" aria-label="Roll a new avatar" title="Roll a new avatar" onClick={() => setBotAvatarSeed(crypto.randomUUID())}><Dices size={16} /></button>}
-                    </div>
-                    <div className="modal-actions">
-                      <button type="button" onClick={() => setBotSettingsOpen(false)} disabled={savingBotSettings}>Cancel</button>
-                      <button
-                        type="submit"
-                        className="primary"
-                        disabled={
-                          savingBotSettings ||
-                          !botNameDraft.trim() ||
-                          (botNameDraft.trim() === activeBot.name &&
-                            botAvatarStyle === (activeBot.avatarStyle ?? "") &&
-                            (!botAvatarStyle || botAvatarSeed === (activeBot.avatarSeed ?? "")))
-                        }
-                      >{savingBotSettings ? "Saving…" : "Save"}</button>
-                    </div>
-                  </form>
-                </div>
-              </div>}
               {deleteBotOpen && <div className="modal-backdrop">
                 <div className="modal" role="dialog" aria-modal="true" aria-labelledby="delete-bot-title" ref={botMenuRef}>
                   <div className="modal-heading">
@@ -1210,14 +1153,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 </div>
               </div>}
             </span>}
-            <button
-              type="button"
-              className="header-icon"
-              title="Edit soul"
-              aria-label="Edit soul"
-              aria-pressed={page === "soul"}
-              onClick={() => setPage(page === "soul" ? "chat" : "soul")}
-            ><BookHeart size={16} /></button>
             <button
               type="button"
               className="header-icon"
@@ -1261,7 +1196,54 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           <div className="composer-actions"><div><button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button><span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span></div><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected}><span>Send</span><Send size={13} /></button>}</div></div>
         </form></div>}
       </main>
-      <SoulEditor hidden={page !== "soul"} botId={botId} onBack={() => setPage("chat")} />
+      {activeBot && <main className="main" hidden={page !== "bot-settings"}>
+        <header>
+          <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={() => setPage("chat")}><ArrowLeft size={16} /></button>
+          <strong>{activeBot.name} settings</strong>
+        </header>
+        <div className="credentials-page">
+          <h1>{activeBot.name} settings</h1>
+            <h2>Bot profile</h2>
+            {error && <div className="error" role="alert">{error}</div>}
+            <form className="credential-form" onSubmit={(event) => void saveBotSettings(event)}>
+              <label htmlFor="bot-settings-name">Name</label>
+              <input id="bot-settings-name" value={botNameDraft} maxLength={100} onChange={(event) => setBotNameDraft(event.target.value)} />
+              <label htmlFor="bot-settings-avatar">Avatar</label>
+              <div className="avatar-picker">
+                {botAvatarStyle && botAvatarSeed && <BotAvatar bot={{ ...activeBot, avatarStyle: botAvatarStyle, avatarSeed: botAvatarSeed }} />}
+                <select id="bot-settings-avatar" value={botAvatarStyle} onChange={(event) => {
+                  const style = event.target.value as AvatarStyle | "";
+                  setBotAvatarStyle(style);
+                  setBotAvatarSeed(style ? crypto.randomUUID() : "");
+                }}>
+                  <option value="">No avatar</option>
+                  <option value="gaze">Gaze</option>
+                  <option value="moods">Moods</option>
+                  <option value="sprouts">Sprouts</option>
+                  <option value="critters">Critters</option>
+                </select>
+                {botAvatarStyle && <button type="button" className="avatar-roll" aria-label="Roll a new avatar" title="Roll a new avatar" onClick={() => setBotAvatarSeed(crypto.randomUUID())}><Dices size={16} /></button>}
+              </div>
+              <button type="submit" className="primary" disabled={savingBotSettings || !botNameDraft.trim() ||
+                (botNameDraft.trim() === activeBot.name && botAvatarStyle === (activeBot.avatarStyle ?? "") &&
+                  (!botAvatarStyle || botAvatarSeed === (activeBot.avatarSeed ?? "")))}>
+                {savingBotSettings ? "Saving…" : "Save profile"}
+              </button>
+            </form>
+            <SoulEditor key={activeBot.id} botId={activeBot.id} />
+            {page === "bot-settings" && <GitCredentialSection scope={String(activeBot.id)} botName={activeBot.name} />}
+        </div>
+      </main>}
+      {page === "global-settings" && <main className="main">
+        <header>
+          <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={() => setPage("chat")}><ArrowLeft size={16} /></button>
+          <strong>Global settings</strong>
+        </header>
+        <div className="credentials-page">
+          <h1>Global settings</h1>
+          <GitCredentialSection scope="0" />
+        </div>
+      </main>}
       {page === "routines" && <main className="main routines-main">
         <header>
           <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={() => setPage("chat")}><ArrowLeft size={16} /></button>
@@ -1377,8 +1359,119 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   );
 }
 
+interface GitCredentialMetadata {
+  protocol: "http" | "https";
+  host: string;
+  path: string;
+  username: string;
+}
+
+function credentialUrl(credential: GitCredentialMetadata): string {
+  return `${credential.protocol}://${credential.host}${credential.path ? `/${credential.path}` : ""}`;
+}
+
+function GitCredentialSection({ scope, botName }: { scope: string; botName?: string }) {
+  return <section>
+    <h2>Git credentials</h2>
+    <p>{botName ? `These credentials apply to ${botName} and take precedence over global credentials.` : "These credentials apply to all bots."} Git commands in bot chats use them automatically.</p>
+    <p>Credentials are stored in plaintext. All bots and apps share access to the store. HTTP sends credentials unencrypted; the browser connection also needs HTTPS to protect credentials in transit.</p>
+    <GitCredentialScope key={scope} scope={scope} />
+  </section>;
+}
+
+function GitCredentialScope({ scope }: { scope: string }) {
+  const [credentials, setCredentials] = useState<GitCredentialMetadata[]>([]);
+  const [url, setUrl] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    const result = await request<{ credentials: GitCredentialMetadata[] }>(`/api/git-credentials?scope=${scope}`);
+    setCredentials(result.credentials);
+  }, [scope]);
+  useEffect(() => {
+    let active = true;
+    void request<{ credentials: GitCredentialMetadata[] }>(`/api/git-credentials?scope=${scope}`)
+      .then((result) => { if (active) { setCredentials(result.credentials); setLoaded(true); } })
+      .catch((failure: unknown) => { if (active) setError(failure instanceof Error ? failure.message : "Could not load credentials"); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [scope]);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await request("/api/git-credentials", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope, url, username, password }),
+      });
+      setPassword("");
+      setUrl("");
+      setUsername("");
+      await load();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not save credentials");
+    } finally { setBusy(false); }
+  }
+
+  async function remove(credential: GitCredentialMetadata) {
+    const target = credentialUrl(credential);
+    if (!window.confirm(`Remove the credential for ${target}?`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request("/api/git-credentials", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope, url: target }),
+      });
+      await load();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not remove credential");
+    } finally { setBusy(false); }
+  }
+
+  return <>
+    {error && <div className="error" role="alert">{error}</div>}
+    <h2>Saved credentials</h2>
+    {loading ? <p>Loading credentials…</p> : !loaded ? <button type="button" onClick={() => {
+      setLoading(true);
+      setError("");
+      void load().then(() => setLoaded(true)).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : "Could not load credentials")).finally(() => setLoading(false));
+    }}>Retry</button> : credentials.length === 0 ? <p>No credentials in this scope.</p> :
+      <div className="routine-list">{credentials.map((credential) => {
+        const target = credentialUrl(credential);
+        return <article className="routine-card credential-row" key={target}>
+          <div><strong>{target}</strong><small>Username: {credential.username}</small></div>
+          <div className="credential-actions">
+            <button type="button" disabled={busy} onClick={() => { setUrl(target); setUsername(credential.username); setPassword(""); }}>Replace</button>
+            <button type="button" className="routine-delete" disabled={busy} onClick={() => void remove(credential)}><Trash2 size={14} /> Remove</button>
+          </div>
+        </article>;
+      })}</div>}
+    <h2>Add or replace a credential</h2>
+    <p>Use a host URL or a group/repository path. Saving the same scope and URL replaces its credential.</p>
+    <form className="credential-form" onSubmit={(event) => void save(event)}>
+      <label htmlFor="credential-url">HTTP(S) URL</label>
+      <input id="credential-url" type="url" required maxLength={8192} placeholder="http://forgejo:3000" value={url} onChange={(event) => setUrl(event.target.value)} />
+      <label htmlFor="credential-username">Username</label>
+      <input id="credential-username" required maxLength={8192} autoComplete="off" value={username} onChange={(event) => setUsername(event.target.value)} />
+      <label htmlFor="credential-password">Password or access token</label>
+      <input id="credential-password" type="password" required maxLength={65536} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+      <button className="primary" disabled={busy || !loaded}>{busy ? "Working…" : "Save credential"}</button>
+    </form>
+  </>;
+}
+
 /** The soul of one bot. Reloading when the selected bot changes keeps the editor honest. */
-function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number | null; onBack: () => void }) {
+function SoulEditor({ botId }: { botId: number }) {
   const [content, setContent] = useState("");
   const [saved, setSaved] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -1390,8 +1483,7 @@ function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number 
     setLoading(true);
     setError("");
     try {
-      const query = botId === null ? "" : `?bot=${botId}`;
-      const result = await request<{ content: string }>(`/api/soul${query}`);
+      const result = await request<{ content: string }>(`/api/soul?bot=${botId}`);
       setContent(result.content);
       setSaved(result.content);
       setLoaded(true);
@@ -1410,7 +1502,7 @@ function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number 
       const result = await request<{ content: string }>("/api/soul", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, bot: botId ?? undefined }),
+        body: JSON.stringify({ content, bot: botId }),
       });
       setSaved(result.content);
     } catch (failure) {
@@ -1418,13 +1510,8 @@ function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number 
     } finally { setSaving(false); }
   }
 
-  return <main className="main soul-main" hidden={hidden}>
-    <header>
-      <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={onBack}><ArrowLeft size={16} /></button>
-      <strong>Agent soul</strong>
-    </header>
-    <div className="soul-page">
-      <h1>Agent soul</h1>
+  return <section className="soul-editor">
+      <h2>Agent soul</h2>
       <p>Define your agent's personality, values, and preferred behavior in Markdown. This is included in the system prompt for all chats on the next model request.</p>
       {error && <div className="error" role="alert">{error}</div>}
       {loading ? <p className="muted">Loading soul…</p> : !loaded ? <button className="primary" onClick={() => void load()}>Retry</button> :
@@ -1433,8 +1520,7 @@ function SoulEditor({ hidden, botId, onBack }: { hidden: boolean; botId: number 
           <textarea id="soul-content" value={content} maxLength={100000} onChange={(event) => setContent(event.target.value)} spellCheck />
           <div className="soul-actions"><span>{content === saved ? "Saved" : "Unsaved changes"}</span><button className="primary" disabled={saving || content === saved}>{saving ? "Saving…" : "Save soul"}</button></div>
         </form>}
-    </div>
-  </main>;
+  </section>;
 }
 
 /**

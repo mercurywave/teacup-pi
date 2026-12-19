@@ -70,6 +70,12 @@ export class ChatMetadataStore {
       this.db.exec("ALTER TABLE chat_metadata ADD COLUMN bot_id INTEGER NOT NULL DEFAULT 1");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS chat_metadata_bot ON chat_metadata (bot_id)");
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS child_conversation_bots (
+        conversation_id INTEGER PRIMARY KEY,
+        bot_id INTEGER NOT NULL
+      )
+    `);
   }
 
   /**
@@ -93,6 +99,23 @@ export class ChatMetadataStore {
       "SELECT conversation_id, bot_id, title, created_at, is_routine FROM chat_metadata WHERE conversation_id = ?",
     ).get(conversationId) as ChatRow | undefined;
     return row ? rowMetadata(row) : undefined;
+  }
+
+  botIdForConversation(conversationId: number): number | undefined {
+    const root = this.get(conversationId);
+    if (root) return root.botId;
+    const child = this.db.prepare("SELECT bot_id FROM child_conversation_bots WHERE conversation_id = ?")
+      .get(conversationId) as { bot_id: number } | undefined;
+    return child?.bot_id;
+  }
+
+  associateChild(parentId: number, childId: number): void {
+    const botId = this.botIdForConversation(parentId);
+    if (botId === undefined) throw new Error(`No bot is associated with conversation ${parentId}`);
+    const existing = this.botIdForConversation(childId);
+    if (existing !== undefined && existing !== botId) throw new Error(`Conversation ${childId} belongs to another bot`);
+    this.db.prepare("INSERT OR IGNORE INTO child_conversation_bots (conversation_id, bot_id) VALUES (?, ?)")
+      .run(childId, botId);
   }
 
   /** Chats of one bot, newest first. */
@@ -131,6 +154,7 @@ export class ChatMetadataStore {
    * shared harness database are left in place, unreachable because no bot owns them anymore.
    */
   deleteBot(botId: number): number {
+    this.db.prepare("DELETE FROM child_conversation_bots WHERE bot_id = ?").run(botId);
     return Number(this.db.prepare("DELETE FROM chat_metadata WHERE bot_id = ?").run(botId).changes);
   }
 
