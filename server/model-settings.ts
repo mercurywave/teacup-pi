@@ -8,7 +8,8 @@ import type { Harness } from "@earendil-works/pi-durable";
 import type { ModelSettings } from "../shared/protocol.js";
 import type { Config } from "./config.js";
 
-const empty: ModelSettings = { model: null, contextWindow: null, maxTokens: null };
+const empty: ModelSettings = { model: null, contextWindow: null, maxTokens: null, thinkingLevel: null };
+const thinkingLevels = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const services = new WeakMap<Harness, ModelSettingsService>();
 
 export class ModelSettingsError extends Error {}
@@ -32,8 +33,12 @@ export class ModelSettingsService {
     mkdirSync(path.join(config.dataDir, "config"), { recursive: true });
     this.db = new DatabaseSync(path.join(config.dataDir, "config", "model-settings.sqlite"));
     this.db.exec(`CREATE TABLE IF NOT EXISTS model_settings (
-      scope INTEGER PRIMARY KEY, model TEXT, context_window INTEGER, max_tokens INTEGER
+      scope INTEGER PRIMARY KEY, model TEXT, context_window INTEGER, max_tokens INTEGER, thinking_level TEXT
     )`);
+    const modelSettingsColumns = this.db.prepare("PRAGMA table_info(model_settings)").all() as Array<{ name: string }>;
+    if (!modelSettingsColumns.some((column) => column.name === "thinking_level")) {
+      this.db.exec("ALTER TABLE model_settings ADD COLUMN thinking_level TEXT");
+    }
     this.db.exec("CREATE TABLE IF NOT EXISTS model_discovery (base_url TEXT PRIMARY KEY, model TEXT NOT NULL)");
     this.db.exec(`CREATE TABLE IF NOT EXISTS model_providers (
       provider TEXT PRIMARY KEY, model TEXT NOT NULL, context_window INTEGER NOT NULL, max_tokens INTEGER NOT NULL
@@ -53,18 +58,26 @@ export class ModelSettingsService {
   }
 
   get(scope: number): ModelSettings {
-    const row = this.db.prepare("SELECT model, context_window, max_tokens FROM model_settings WHERE scope = ?")
-      .get(scope) as { model: string | null; context_window: number | null; max_tokens: number | null } | undefined;
-    return row ? { model: row.model, contextWindow: row.context_window, maxTokens: row.max_tokens } : { ...empty };
+    const row = this.db.prepare("SELECT model, context_window, max_tokens, thinking_level FROM model_settings WHERE scope = ?")
+      .get(scope) as { model: string | null; context_window: number | null; max_tokens: number | null; thinking_level: ModelSettings["thinkingLevel"] } | undefined;
+    return row
+      ? { model: row.model, contextWindow: row.context_window, maxTokens: row.max_tokens, thinkingLevel: row.thinking_level }
+      : { ...empty };
   }
 
-  effective(scope: number, replacement?: { scope: number; settings: ModelSettings }): { model: string | null; contextWindow: number; maxTokens: number } {
+  effective(scope: number, replacement?: { scope: number; settings: ModelSettings }): {
+    model: string | null;
+    contextWindow: number;
+    maxTokens: number;
+    thinkingLevel: NonNullable<ModelSettings["thinkingLevel"]>;
+  } {
     const global = replacement?.scope === 0 ? replacement.settings : this.get(0);
     const bot = scope === 0 ? empty : replacement?.scope === scope ? replacement.settings : this.get(scope);
     return {
       model: bot.model ?? global.model ?? (this.config.model || null),
       contextWindow: bot.contextWindow ?? global.contextWindow ?? this.config.contextWindow,
       maxTokens: bot.maxTokens ?? global.maxTokens ?? this.config.maxTokens,
+      thinkingLevel: bot.thinkingLevel ?? global.thinkingLevel ?? "off",
     };
   }
 
@@ -79,10 +92,14 @@ export class ModelSettingsService {
         throw new ModelSettingsError(`${key} must be a positive integer or null`);
       }
     }
+    if (input.thinkingLevel != null && (typeof input.thinkingLevel !== "string" || !thinkingLevels.has(input.thinkingLevel))) {
+      throw new ModelSettingsError("Thinking level must be off, minimal, low, medium, high, xhigh, max, or null");
+    }
     const settings: ModelSettings = {
       model: typeof input.model === "string" ? input.model.trim() : null,
       contextWindow: input.contextWindow as number | null,
       maxTokens: input.maxTokens as number | null,
+      thinkingLevel: (input.thinkingLevel as ModelSettings["thinkingLevel"] | undefined) ?? null,
     };
     for (const id of scope === 0 ? [0, ...botIds] : [scope]) {
       const effective = this.effective(id, { scope, settings });
@@ -90,9 +107,10 @@ export class ModelSettingsService {
         throw new ModelSettingsError(`Max tokens must be smaller than context window${id ? ` for bot ${id}` : ""}`);
       }
     }
-    this.db.prepare(`INSERT INTO model_settings (scope, model, context_window, max_tokens) VALUES (?, ?, ?, ?)
-      ON CONFLICT(scope) DO UPDATE SET model = excluded.model, context_window = excluded.context_window, max_tokens = excluded.max_tokens`)
-      .run(scope, settings.model, settings.contextWindow, settings.maxTokens);
+    this.db.prepare(`INSERT INTO model_settings (scope, model, context_window, max_tokens, thinking_level) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(scope) DO UPDATE SET model = excluded.model, context_window = excluded.context_window,
+        max_tokens = excluded.max_tokens, thinking_level = excluded.thinking_level`)
+      .run(scope, settings.model, settings.contextWindow, settings.maxTokens, settings.thinkingLevel);
     return settings;
   }
 
@@ -153,7 +171,9 @@ export class ModelSettingsService {
       auth: { apiKey: { name: "Configured key", resolve: async () => ({ auth: { apiKey: this.config.apiKey } }) } },
       models: [{
         id: model, name: model, api: "openai-completions", provider, baseUrl: this.config.baseUrl,
-        reasoning: false, input: ["text", "image"],
+        reasoning: true,
+        thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+        input: ["text", "image"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow, maxTokens,
       }],

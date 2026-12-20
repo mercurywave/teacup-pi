@@ -34,6 +34,7 @@ export interface ModelSettings {
   model: string | null;
   contextWindow: number | null;
   maxTokens: number | null;
+  thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | null;
 }
 
 export interface ChatSummary {

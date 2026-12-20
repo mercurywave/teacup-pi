@@ -98,7 +98,7 @@ export async function openHarness(
       conversationCreated: (tx, conversation) => configure(tx, conversation.id, {
         model,
         cwd: paths.workspace,
-        thinkingLevel: "off",
+        thinkingLevel: modelSettings.effective(bot.id).thinkingLevel,
         instructions: baseInstructions(bot, shared),
       }),
       onReport: (report) => console.error("Pi Durable report:", report),
@@ -121,7 +121,7 @@ export async function openHarness(
           await conversation.configure({
             model: modelSettings.reference(chatMetadata.botIdForConversation(record.id) ?? bot.id) ?? null,
             cwd: paths.workspace,
-            thinkingLevel: "off",
+            thinkingLevel: modelSettings.effective(chatMetadata.botIdForConversation(record.id) ?? bot.id).thinkingLevel,
             instructions: `${baseInstructions(bot, shared)}${soul ? `\n\n# Soul\n${soul}` : ""}`,
           }, context);
         }

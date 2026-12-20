@@ -1444,6 +1444,17 @@ function ModelSettingsSection({ scope }: { scope: string }) {
         <input id={`context-${scope}`} type="number" min="1" step="1" placeholder={String(effective?.contextWindow ?? "")} value={settings.contextWindow ?? ""} onChange={(event) => setSettings({ ...settings, contextWindow: event.target.value === "" ? null : Number(event.target.value) })} />
         <label htmlFor={`tokens-${scope}`}>Max output tokens</label>
         <input id={`tokens-${scope}`} type="number" min="1" step="1" placeholder={String(effective?.maxTokens ?? "")} value={settings.maxTokens ?? ""} onChange={(event) => setSettings({ ...settings, maxTokens: event.target.value === "" ? null : Number(event.target.value) })} />
+        <label htmlFor={`thinking-${scope}`}>Thinking level</label>
+        <select id={`thinking-${scope}`} value={settings.thinkingLevel ?? ""} onChange={(event) => setSettings({ ...settings, thinkingLevel: event.target.value as ModelSettings["thinkingLevel"] || null })}>
+          <option value="">{scope === "0" ? "Off (default)" : `Use global setting (${effective?.thinkingLevel ?? "off"})`}</option>
+          <option value="off">Off</option>
+          <option value="minimal">Minimal</option>
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+          <option value="xhigh">Extra high</option>
+          <option value="max">Maximum</option>
+        </select>
         <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save model settings"}</button>
       </form>}
   </section>;

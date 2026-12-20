@@ -61,7 +61,7 @@ test("validates model configuration", () => {
 
 test("discovers models and applies persistent global and bot overrides to existing chats", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-model-settings-"));
-  const requests: Array<{ model: string; max_tokens?: number; max_completion_tokens?: number }> = [];
+  const requests: Array<{ model: string; max_tokens?: number; max_completion_tokens?: number; reasoning_effort?: string }> = [];
   const discoveryPaths: string[] = [];
   let discoveryAvailable = true;
   const modelServer = createServer(async (req, res) => {
@@ -117,9 +117,10 @@ test("discovers models and applies persistent global and bot overrides to existi
   const put = (scope: number, settings: unknown) => fetch(`${base}/api/model-settings`, {
     method: "PUT", headers, body: JSON.stringify({ scope: String(scope), settings }),
   });
-  const blank = { model: null, contextWindow: null, maxTokens: null };
+  const blank = { model: null, contextWindow: null, maxTokens: null, thinkingLevel: null };
   assert.equal((await put(9999, blank)).status, 404);
   assert.equal((await put(0, { ...blank, maxTokens: -1 })).status, 400);
+  assert.equal((await put(0, { ...blank, thinkingLevel: "invalid" })).status, 400);
   const create = async (bot: number) => {
     const response = await fetch(`${base}/api/sessions?bot=${bot}`, { method: "POST", headers });
     assert.equal(response.status, 201);
@@ -138,20 +139,22 @@ test("discovers models and applies persistent global and bot overrides to existi
   };
   await send(opened.bot.id, first, "default");
   assert.equal(requests.at(-1)?.model, "discovered");
-  assert.equal((await put(0, { model: "global", contextWindow: 16000, maxTokens: 1000 })).status, 200);
-  assert.equal((await put(other.id, { model: "bot-model", contextWindow: null, maxTokens: 500 })).status, 200);
-  assert.equal((await put(0, { model: "bad", contextWindow: 400, maxTokens: 100 })).status, 400);
+  assert.equal((await put(0, { model: "global", contextWindow: 16000, maxTokens: 1000, thinkingLevel: "medium" })).status, 200);
+  assert.equal((await put(other.id, { model: "bot-model", contextWindow: null, maxTokens: 500, thinkingLevel: "high" })).status, 200);
+  assert.equal((await put(0, { model: "bad", contextWindow: 400, maxTokens: 100, thinkingLevel: null })).status, 400);
   await send(opened.bot.id, first, "global");
   assert.equal(requests.at(-1)?.model, "global");
   assert.equal(requests.at(-1)?.max_tokens ?? requests.at(-1)?.max_completion_tokens, 1000);
+  assert.equal(requests.at(-1)?.reasoning_effort, "medium");
   discoveryAvailable = false;
   assert.equal((await fetch(`${base}/api/models`, { headers })).status, 502);
   await send(other.id, second, "bot-override");
   assert.equal(requests.at(-1)?.model, "bot-model");
   assert.equal(requests.at(-1)?.max_tokens ?? requests.at(-1)?.max_completion_tokens, 500);
+  assert.equal(requests.at(-1)?.reasoning_effort, "high");
   const persisted = new ModelSettingsService(config);
-  assert.deepEqual(persisted.get(other.id), { model: "bot-model", contextWindow: null, maxTokens: 500 });
-  assert.deepEqual(persisted.effective(other.id), { model: "bot-model", contextWindow: 16000, maxTokens: 500 });
+  assert.deepEqual(persisted.get(other.id), { model: "bot-model", contextWindow: null, maxTokens: 500, thinkingLevel: "high" });
+  assert.deepEqual(persisted.effective(other.id), { model: "bot-model", contextWindow: 16000, maxTokens: 500, thinkingLevel: "high" });
   const ref = persisted.reference(other.id);
   assert.ok(ref);
   assert.equal(persisted.models.getModel(ref.provider, ref.modelId)?.contextWindow, 16000);
@@ -161,6 +164,7 @@ test("discovers models and applies persistent global and bot overrides to existi
   await send(other.id, second, "inherited");
   assert.equal(requests.at(-1)?.model, "global");
   assert.equal(requests.at(-1)?.max_tokens ?? requests.at(-1)?.max_completion_tokens, 1000);
+  assert.equal(requests.at(-1)?.reasoning_effort, "medium");
   const reopened = new ModelSettingsService(config);
   assert.equal(reopened.models.getModel(ref.provider, ref.modelId)?.maxTokens, 500);
   reopened.close();

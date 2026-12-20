@@ -312,11 +312,12 @@ export class RoutineManager {
       chatId = conversation.id;
       const paths = this.bots.paths(bot);
       const soul = await readSoul(paths.directory);
-      const model = await modelSettingsFor(this.harness).resolve(bot.id);
+      const modelSettings = modelSettingsFor(this.harness);
+      const model = await modelSettings.resolve(bot.id);
       await this.harness.commit(async (tx) => configure(tx, conversation.id, {
         model,
         cwd: paths.workspace,
-        thinkingLevel: "off",
+        thinkingLevel: modelSettings.effective(bot.id).thinkingLevel,
         instructions: `You are ${bot.name}, a personal assistant running in a Docker container.
 Your bot name is "${bot.name}" and your bot slug is "${bot.slug}". Always use both identity fields correctly.
 Your working directory is ${paths.workspace}. Name that exact directory when explaining where you work.

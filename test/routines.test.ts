@@ -111,7 +111,7 @@ test("keeps each bot's routines separate", async (t) => {
 
 test("runs a routine with its bot's model settings", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-routine-model-"));
-  const bodies: Array<{ model: string; max_tokens?: number; max_completion_tokens?: number }> = [];
+  const bodies: Array<{ model: string; max_tokens?: number; max_completion_tokens?: number; reasoning_effort?: string }> = [];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -134,7 +134,7 @@ test("runs a routine with its bot's model settings", async (t) => {
   const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LLM_MODEL: "default" });
   const opened = await openDefaultHarness(config, { routines }, { bots });
   routines.attachHarness(opened.harness);
-  modelSettingsFor(opened.harness).set(other.id, { model: "routine-model", contextWindow: 16000, maxTokens: 600 }, [other.id]);
+  modelSettingsFor(opened.harness).set(other.id, { model: "routine-model", contextWindow: 16000, maxTokens: 600, thinkingLevel: "low" }, [other.id]);
   const routine = routines.create({ botId: other.id, name: "Run", prompt: "Hello", schedule: "* * * * * *" });
   routines.start();
   t.after(async () => {
@@ -151,4 +151,5 @@ test("runs a routine with its bot's model settings", async (t) => {
   assert.equal(routines.get(routine.id)?.lastStatus, "done");
   assert.equal(bodies[0]?.model, "routine-model");
   assert.equal(bodies[0]?.max_tokens ?? bodies[0]?.max_completion_tokens, 600);
+  assert.equal(bodies[0]?.reasoning_effort, "low");
 });

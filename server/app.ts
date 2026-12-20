@@ -137,7 +137,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
     if (!metadata || metadata.botId !== bot.id) return undefined;
     await harness.commit(async (tx) => configure(tx, id, {
       cwd: options.bots.paths(bot).workspace,
-      thinkingLevel: "off",
+      thinkingLevel: modelSettings.effective(bot.id).thinkingLevel,
       instructions: await botInstructions(bot, options.dataDir, options.bots),
     }), context);
     return (await harness.conversation(id, context)) ?? undefined;
@@ -659,7 +659,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
       await harness.commit(async (tx) => configure(tx, conversation.id, {
         model: modelSettings.reference(bot.id) ?? null,
         cwd: options.bots.paths(bot).workspace,
-        thinkingLevel: "off",
+        thinkingLevel: modelSettings.effective(bot.id).thinkingLevel,
         instructions: await botInstructions(bot, options.dataDir, options.bots),
       }), context);
       const createdAt = new Date().toISOString();
