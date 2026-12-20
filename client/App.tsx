@@ -1121,7 +1121,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             {activeBot && <span className="chat-header-bot-wrap">
               <BotAvatar bot={activeBot} />
               <span className="chat-header-bot">{activeBot.name}</span>
-              <button
+              {activeBot.slug !== "bot" && <button
                 type="button"
                 className="header-icon"
                 title="Bot options"
@@ -1129,9 +1129,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 aria-haspopup="menu"
                 aria-expanded={botMenuOpen}
                 onClick={() => setBotMenuOpen((open) => !open)}
-              ><MoreHorizontal size={16} /></button>
+              ><MoreHorizontal size={16} /></button>}
               {botMenuOpen && <div className="bot-menu" role="menu" ref={botMenuRef}>
-                <button role="menuitem" className="chats-menu-item" onClick={openBotSettings}><Settings size={14} /><span>Settings</span></button>
                 {activeBot.slug !== "bot" && <button role="menuitem" className="chats-menu-item danger" onClick={() => {
                   setBotMenuOpen(false);
                   setDeleteBotOpen(true);
@@ -1169,6 +1168,14 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               aria-pressed={page === "routines"}
               onClick={() => setPage(page === "routines" ? "chat" : "routines")}
             ><CalendarClock size={16} /></button>
+            <button
+              type="button"
+              className="header-icon"
+              title="Bot settings"
+              aria-label="Bot settings"
+              aria-pressed={page === "bot-settings"}
+              onClick={openBotSettings}
+            ><Settings size={16} /></button>
           </div>
         </header>
         {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
