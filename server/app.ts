@@ -135,9 +135,11 @@ export function createApp(harness: Harness, staticDir: string, options: {
   const findBotConversation = async (id: ConversationId, bot: Bot) => {
     const metadata = chatMetadata.get(id);
     if (!metadata || metadata.botId !== bot.id) return undefined;
+    const settings = modelSettings.effective(bot.id);
     await harness.commit(async (tx) => configure(tx, id, {
       cwd: options.bots.paths(bot).workspace,
-      thinkingLevel: modelSettings.effective(bot.id).thinkingLevel,
+      thinkingLevel: settings.thinkingLevel,
+      compaction: settings.compaction,
       instructions: await botInstructions(bot, options.dataDir, options.bots),
     }), context);
     return (await harness.conversation(id, context)) ?? undefined;
@@ -656,10 +658,12 @@ export function createApp(harness: Harness, staticDir: string, options: {
     if (!bot) return;
     try {
       const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
+      const settings = modelSettings.effective(bot.id);
       await harness.commit(async (tx) => configure(tx, conversation.id, {
         model: modelSettings.reference(bot.id) ?? null,
         cwd: options.bots.paths(bot).workspace,
-        thinkingLevel: modelSettings.effective(bot.id).thinkingLevel,
+        thinkingLevel: settings.thinkingLevel,
+        compaction: settings.compaction,
         instructions: await botInstructions(bot, options.dataDir, options.bots),
       }), context);
       const createdAt = new Date().toISOString();

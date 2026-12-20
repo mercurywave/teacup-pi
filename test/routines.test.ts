@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import { readConfig } from "../server/config.js";
 import { BotStore } from "../server/bots.js";
 import { openDefaultHarness } from "./helpers.js";
@@ -134,7 +135,13 @@ test("runs a routine with its bot's model settings", async (t) => {
   const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LLM_MODEL: "default" });
   const opened = await openDefaultHarness(config, { routines }, { bots });
   routines.attachHarness(opened.harness);
-  modelSettingsFor(opened.harness).set(other.id, { model: "routine-model", contextWindow: 16000, maxTokens: 600, thinkingLevel: "low" }, [other.id]);
+  modelSettingsFor(opened.harness).set(other.id, {
+    model: "routine-model",
+    contextWindow: 16000,
+    maxTokens: 600,
+    thinkingLevel: "low",
+    compactionPreset: "lean",
+  }, [other.id]);
   const routine = routines.create({ botId: other.id, name: "Run", prompt: "Hello", schedule: "* * * * * *" });
   routines.start();
   t.after(async () => {
@@ -152,4 +159,9 @@ test("runs a routine with its bot's model settings", async (t) => {
   assert.equal(bodies[0]?.model, "routine-model");
   assert.equal(bodies[0]?.max_tokens ?? bodies[0]?.max_completion_tokens, 600);
   assert.equal(bodies[0]?.reasoning_effort, "low");
+  const chat = routines.get(routine.id)?.lastChatId;
+  assert.ok(chat);
+  assert.deepEqual((await (await opened.harness.conversation(chat as ConversationId, BACKGROUND_CONTEXT))?.agent(BACKGROUND_CONTEXT))?.compaction, {
+    enabled: true, reserveTokens: 4000, keepRecentTokens: 2400, backgroundTokens: 2400,
+  });
 });

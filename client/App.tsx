@@ -33,7 +33,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 
 interface Snapshot {
   id: number;
@@ -1383,7 +1383,7 @@ function credentialUrl(credential: GitCredentialMetadata): string {
 
 function ModelSettingsSection({ scope }: { scope: string }) {
   const [settings, setSettings] = useState<ModelSettings | null>(null);
-  const [effective, setEffective] = useState<ModelSettings | null>(null);
+  const [effective, setEffective] = useState<EffectiveModelSettings | null>(null);
   const [models, setModels] = useState<string[] | null>(null);
   const [discoveryError, setDiscoveryError] = useState("");
   const [error, setError] = useState("");
@@ -1392,7 +1392,7 @@ function ModelSettingsSection({ scope }: { scope: string }) {
   useEffect(() => {
     let active = true;
     let polling = false;
-    void request<{ settings: ModelSettings; effective: ModelSettings }>(`/api/model-settings?scope=${scope}`)
+    void request<{ settings: ModelSettings; effective: EffectiveModelSettings }>(`/api/model-settings?scope=${scope}`)
       .then((result) => { if (active) { setSettings(result.settings); setEffective(result.effective); } })
       .catch((failure: unknown) => { if (active) setError(failure instanceof Error ? failure.message : "Could not load model settings"); });
     const poll = async () => {
@@ -1416,7 +1416,7 @@ function ModelSettingsSection({ scope }: { scope: string }) {
     setSaving(true);
     setError("");
     try {
-      const result = await request<{ settings: ModelSettings; effective: ModelSettings }>("/api/model-settings", {
+      const result = await request<{ settings: ModelSettings; effective: EffectiveModelSettings }>("/api/model-settings", {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scope, settings }),
       });
@@ -1455,6 +1455,20 @@ function ModelSettingsSection({ scope }: { scope: string }) {
           <option value="xhigh">Extra high</option>
           <option value="max">Maximum</option>
         </select>
+        <label htmlFor={`compaction-${scope}`}>Context compaction</label>
+        <select id={`compaction-${scope}`} value={settings.compactionPreset ?? ""} onChange={(event) => setSettings({ ...settings, compactionPreset: event.target.value as ModelSettings["compactionPreset"] || null })}>
+          <option value="">Use {scope === "0" ? "balanced (default)" : `global setting (${effective?.compactionPreset ?? "balanced"})`}</option>
+          <option value="lean">Lean context</option>
+          <option value="balanced">Balanced</option>
+          <option value="preserve">Preserve detail</option>
+        </select>
+        <p className="muted">
+          Automatic compaction stays enabled. {effective && <>
+            Reserves {effective.compaction.reserveTokens.toLocaleString()} tokens, keeps about{" "}
+            {effective.compaction.keepRecentTokens.toLocaleString()} recent tokens, and starts background compaction{" "}
+            {effective.compaction.backgroundTokens.toLocaleString()} tokens before the blocking threshold.
+          </>}
+        </p>
         <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save model settings"}</button>
       </form>}
   </section>;

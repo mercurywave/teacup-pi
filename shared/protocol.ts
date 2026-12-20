@@ -35,6 +35,21 @@ export interface ModelSettings {
   contextWindow: number | null;
   maxTokens: number | null;
   thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | null;
+  compactionPreset: "lean" | "balanced" | "preserve" | null;
+}
+
+export interface EffectiveModelSettings {
+  model: string | null;
+  contextWindow: number;
+  maxTokens: number;
+  thinkingLevel: NonNullable<ModelSettings["thinkingLevel"]>;
+  compactionPreset: NonNullable<ModelSettings["compactionPreset"]>;
+  compaction: {
+    enabled: true;
+    reserveTokens: number;
+    keepRecentTokens: number;
+    backgroundTokens: number;
+  };
 }
 
 export interface ChatSummary {

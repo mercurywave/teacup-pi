@@ -318,6 +318,7 @@ export class RoutineManager {
         model,
         cwd: paths.workspace,
         thinkingLevel: modelSettings.effective(bot.id).thinkingLevel,
+        compaction: modelSettings.effective(bot.id).compaction,
         instructions: `You are ${bot.name}, a personal assistant running in a Docker container.
 Your bot name is "${bot.name}" and your bot slug is "${bot.slug}". Always use both identity fields correctly.
 Your working directory is ${paths.workspace}. Name that exact directory when explaining where you work.

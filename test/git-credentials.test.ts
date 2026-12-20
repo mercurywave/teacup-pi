@@ -180,7 +180,13 @@ test("harness supplies the owning bot's credential to its shell and subagent", a
 
   const second = await harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
   const settings = modelSettingsFor(harness);
-  settings.set(other.id, { model: "other-model", contextWindow: 16000, maxTokens: 500, thinkingLevel: null }, [opened.bot.id, other.id]);
+  settings.set(other.id, {
+    model: "other-model",
+    contextWindow: 16000,
+    maxTokens: 500,
+    thinkingLevel: null,
+    compactionPreset: null,
+  }, [opened.bot.id, other.id]);
   const modelRef = settings.reference(other.id);
   assert.ok(modelRef);
   await harness.commit((tx) => configure(tx, second.id, { cwd: otherWorkspace, model: modelRef }), BACKGROUND_CONTEXT);

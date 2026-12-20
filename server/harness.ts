@@ -99,6 +99,7 @@ export async function openHarness(
         model,
         cwd: paths.workspace,
         thinkingLevel: modelSettings.effective(bot.id).thinkingLevel,
+        compaction: modelSettings.effective(bot.id).compaction,
         instructions: baseInstructions(bot, shared),
       }),
       onReport: (report) => console.error("Pi Durable report:", report),
@@ -118,10 +119,13 @@ export async function openHarness(
         const conversation = await harness.conversation(record.id, context);
         if (conversation) {
           const soul = await readSoul(paths.directory);
+          const botId = chatMetadata.botIdForConversation(record.id) ?? bot.id;
+          const settings = modelSettings.effective(botId);
           await conversation.configure({
-            model: modelSettings.reference(chatMetadata.botIdForConversation(record.id) ?? bot.id) ?? null,
+            model: modelSettings.reference(botId) ?? null,
             cwd: paths.workspace,
-            thinkingLevel: modelSettings.effective(chatMetadata.botIdForConversation(record.id) ?? bot.id).thinkingLevel,
+            thinkingLevel: settings.thinkingLevel,
+            compaction: settings.compaction,
             instructions: `${baseInstructions(bot, shared)}${soul ? `\n\n# Soul\n${soul}` : ""}`,
           }, context);
         }
