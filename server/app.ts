@@ -18,6 +18,7 @@ import { sharedWorkspace, type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
 import { GitCredentialStore, gitTarget, type GitTarget } from "./git-credentials.js";
 import { configure } from "@earendil-works/pi-durable";
+import { ModelSettingsError, modelSettingsFor } from "./model-settings.js";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Unexpected server error";
@@ -98,6 +99,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
   const proxy = httpProxy.createProxyServer({});
   const allowedHosts = options.allowedHosts ?? [];
   const chatMetadata = new ChatMetadataStore(options.dataDir);
+  const modelSettings = modelSettingsFor(harness);
   const send = (socket: WebSocket, event: ServerEvent) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(event));
   };
@@ -223,6 +225,26 @@ export function createApp(harness: Harness, staticDir: string, options: {
     next();
   });
   app.get("/api/auth/session", (_req, res) => res.json({ ok: true }));
+  app.get("/api/models", async (_req, res) => {
+    try { res.json({ models: await modelSettings.discover() }); }
+    catch (error) { res.status(502).json({ error: message(error) }); }
+  });
+  app.get("/api/model-settings", (req, res) => {
+    const scope = credentialScope(req.query.scope, res);
+    if (scope === undefined) return;
+    res.json({ settings: modelSettings.get(scope), effective: modelSettings.effective(scope) });
+  });
+  app.put("/api/model-settings", (req, res, next) => {
+    const scope = credentialScope(req.body?.scope, res);
+    if (scope === undefined) return;
+    try {
+      const settings = modelSettings.set(scope, req.body?.settings, options.bots.list().map((bot) => bot.id));
+      res.json({ settings, effective: modelSettings.effective(scope) });
+    } catch (error) {
+      if (error instanceof ModelSettingsError) res.status(400).json({ error: error.message });
+      else next(error);
+    }
+  });
   const credentialScope = (value: unknown, res: express.Response): number | undefined => {
     if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value))) {
       res.status(400).json({ error: "Select a valid credential scope" });
@@ -300,7 +322,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
   });
   app.post("/api/startup-failure/retry", async (_req, res) => {
     if (options.llmConfigured === false) {
-      res.status(503).json({ error: "LLM is not configured. Set LLM_BASE_URL and LLM_MODEL to enable retry." });
+      res.status(503).json({ error: "LLM is not configured. Set LLM_BASE_URL to enable retry." });
       return;
     }
     res.json({ accepted: true });
@@ -404,6 +426,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
     if (!bot) { res.status(404).json({ error: "Bot not found" }); return; }
     try {
       options.bots.delete(bot.id, { chatMetadata, routines: options.routines });
+      modelSettings.remove(bot.id);
       // The bot's row is gone, so its directory can no longer be recovered through the API; remove
       // it here. The shared workspace is never touched. Best-effort: a directory that cannot be
       // removed is logged, not a failed delete.
@@ -634,6 +657,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
     try {
       const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
       await harness.commit(async (tx) => configure(tx, conversation.id, {
+        model: modelSettings.reference(bot.id) ?? null,
         cwd: options.bots.paths(bot).workspace,
         thinkingLevel: "off",
         instructions: await botInstructions(bot, options.dataDir, options.bots),
@@ -683,7 +707,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
   });
   app.post("/api/sessions/:id/messages", async (req, res, next) => {
     if (options.llmConfigured === false) {
-      res.status(503).json({ error: "LLM is not configured. Set LLM_BASE_URL and LLM_MODEL to enable messages." });
+      res.status(503).json({ error: "LLM is not configured. Set LLM_BASE_URL to enable messages." });
       return;
     }
     const { content, requestId, images = [] } = req.body ?? {};
@@ -699,6 +723,10 @@ export function createApp(harness: Harness, staticDir: string, options: {
     if (!bot) return;
     try {
       const conversation = await requireBotConversation(parseId(req.params.id), bot);
+      let model;
+      try { model = await modelSettings.resolve(bot.id); }
+      catch (error) { res.status(503).json({ error: message(error) }); return; }
+      await conversation.configure({ model }, context);
       const input = images.length ? [...(content.trim() ? [{ type: "text" as const, text: content }] : []), ...images] : content;
       const submission = await conversation.submit({ type: "input", content: input, requestId, whenBusy: "steer" }, context);
       res.status(202).json({ submissionId: submission.id });

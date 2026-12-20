@@ -22,9 +22,7 @@ function positiveInteger(value: string | undefined, fallback: number, name: stri
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   let baseUrl = env.LLM_BASE_URL?.trim() || "";
   const model = env.LLM_MODEL?.trim() || "";
-  if (Boolean(baseUrl) !== Boolean(model)) {
-    throw new Error("LLM_BASE_URL and LLM_MODEL must be set together");
-  }
+  if (model && !baseUrl) throw new Error("LLM_BASE_URL is required when LLM_MODEL is set");
   if (baseUrl) {
     let url: URL;
     try {

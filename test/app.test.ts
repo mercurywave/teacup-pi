@@ -16,6 +16,7 @@ import { readConfig } from "../server/config.js";
 import { openDefaultHarness } from "./helpers.js";
 import { ChatMetadataStore } from "../server/chat-metadata.js";
 import { GitCredentialStore, gitTarget } from "../server/git-credentials.js";
+import { ModelSettingsService } from "../server/model-settings.js";
 import type { ServerEvent } from "../shared/protocol.js";
 
 async function listen(server: Server): Promise<number> {
@@ -51,10 +52,118 @@ test("validates model configuration", () => {
   const unconfigured = readConfig({});
   assert.equal(unconfigured.baseUrl, "");
   assert.equal(unconfigured.model, "");
-  assert.throws(() => readConfig({ LLM_BASE_URL: "http://localhost/v1" }), /must be set together/);
+  assert.equal(readConfig({ LLM_BASE_URL: "http://localhost/v1" }).model, "");
+  assert.throws(() => readConfig({ LLM_MODEL: "test" }), /LLM_BASE_URL is required/);
   assert.throws(() => readConfig({ LLM_BASE_URL: "file:///tmp", LLM_MODEL: "test" }), /HTTP/);
   assert.throws(() => readConfig({ LLM_BASE_URL: "http://localhost/v1", LLM_MODEL: "test", LLM_MAX_TOKENS: "99999" }), /smaller/);
   assert.equal(readConfig({ LLM_BASE_URL: "http://localhost/v1/", LLM_MODEL: "test" }).baseUrl, "http://localhost/v1");
+});
+
+test("discovers models and applies persistent global and bot overrides to existing chats", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-model-settings-"));
+  const requests: Array<{ model: string; max_tokens?: number; max_completion_tokens?: number }> = [];
+  const discoveryPaths: string[] = [];
+  let discoveryAvailable = true;
+  const modelServer = createServer(async (req, res) => {
+    if (req.method === "GET") {
+      discoveryPaths.push(req.url ?? "");
+      assert.equal(req.headers.authorization, "Bearer test-key");
+      if (req.url === "/models" && discoveryAvailable) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "discovered" }, { id: "other" }] }));
+      } else { res.writeHead(404); res.end(); }
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    requests.push(JSON.parse(Buffer.concat(chunks).toString()));
+    const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const base = { id: "model-settings", object: "chat.completion.chunk", created: 1, model: "mock" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "Done." }, finish_reason: null }] }));
+    res.write(frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
+    res.end("data: [DONE]\n\n");
+  });
+  const modelPort = await listen(modelServer);
+  const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${modelPort}/v1`, LLM_API_KEY: "test-key" });
+  const opened = await openDefaultHarness(config);
+  const { harness, bots } = opened;
+  const other = bots.create({ name: "Other" });
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots, llmConfigured: true });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
+    opened.close();
+    await new Promise<void>((resolve) => modelServer.close(() => resolve()));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  assert.equal((await fetch(`${base}/api/models`)).status, 401);
+  const cookie = await pair(base, dataDir);
+  const headers = { Cookie: cookie, Origin: base, "Content-Type": "application/json" };
+  discoveryAvailable = false;
+  const uncached = new ModelSettingsService(config);
+  await assert.rejects(uncached.resolve(opened.bot.id), /Could not discover models/);
+  uncached.close();
+  discoveryAvailable = true;
+  discoveryPaths.length = 0;
+  assert.deepEqual(await (await fetch(`${base}/api/models`, { headers })).json(), { models: ["discovered", "other"] });
+  assert.deepEqual(discoveryPaths, ["/v1/models", "/models"]);
+  const cached = new ModelSettingsService(config);
+  assert.equal(cached.reference(opened.bot.id)?.modelId, "discovered");
+  cached.close();
+  const put = (scope: number, settings: unknown) => fetch(`${base}/api/model-settings`, {
+    method: "PUT", headers, body: JSON.stringify({ scope: String(scope), settings }),
+  });
+  const blank = { model: null, contextWindow: null, maxTokens: null };
+  assert.equal((await put(9999, blank)).status, 404);
+  assert.equal((await put(0, { ...blank, maxTokens: -1 })).status, 400);
+  const create = async (bot: number) => {
+    const response = await fetch(`${base}/api/sessions?bot=${bot}`, { method: "POST", headers });
+    assert.equal(response.status, 201);
+    return (await response.json() as { id: number }).id;
+  };
+  const first = await create(opened.bot.id);
+  const second = await create(other.id);
+  const send = async (bot: number, id: number, requestId: string) => {
+    const response = await fetch(`${base}/api/sessions/${id}/messages?bot=${bot}`, {
+      method: "POST", headers, body: JSON.stringify({ content: "Hello", requestId }),
+    });
+    assert.equal(response.status, 202, await response.text());
+    const conversation = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
+    assert.ok(conversation);
+    await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  };
+  await send(opened.bot.id, first, "default");
+  assert.equal(requests.at(-1)?.model, "discovered");
+  assert.equal((await put(0, { model: "global", contextWindow: 16000, maxTokens: 1000 })).status, 200);
+  assert.equal((await put(other.id, { model: "bot-model", contextWindow: null, maxTokens: 500 })).status, 200);
+  assert.equal((await put(0, { model: "bad", contextWindow: 400, maxTokens: 100 })).status, 400);
+  await send(opened.bot.id, first, "global");
+  assert.equal(requests.at(-1)?.model, "global");
+  assert.equal(requests.at(-1)?.max_tokens ?? requests.at(-1)?.max_completion_tokens, 1000);
+  discoveryAvailable = false;
+  assert.equal((await fetch(`${base}/api/models`, { headers })).status, 502);
+  await send(other.id, second, "bot-override");
+  assert.equal(requests.at(-1)?.model, "bot-model");
+  assert.equal(requests.at(-1)?.max_tokens ?? requests.at(-1)?.max_completion_tokens, 500);
+  const persisted = new ModelSettingsService(config);
+  assert.deepEqual(persisted.get(other.id), { model: "bot-model", contextWindow: null, maxTokens: 500 });
+  assert.deepEqual(persisted.effective(other.id), { model: "bot-model", contextWindow: 16000, maxTokens: 500 });
+  const ref = persisted.reference(other.id);
+  assert.ok(ref);
+  assert.equal(persisted.models.getModel(ref.provider, ref.modelId)?.contextWindow, 16000);
+  assert.equal(persisted.models.getModel(ref.provider, ref.modelId)?.maxTokens, 500);
+  persisted.close();
+  assert.equal((await put(other.id, blank)).status, 200);
+  await send(other.id, second, "inherited");
+  assert.equal(requests.at(-1)?.model, "global");
+  assert.equal(requests.at(-1)?.max_tokens ?? requests.at(-1)?.max_completion_tokens, 1000);
+  const reopened = new ModelSettingsService(config);
+  assert.equal(reopened.models.getModel(ref.provider, ref.modelId)?.maxTokens, 500);
+  reopened.close();
 });
 
 test("starts the UI and chat storage without model configuration", async (t) => {

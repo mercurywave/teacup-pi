@@ -5,7 +5,7 @@ A standalone, single-user development agent with a React web interface and a Pi 
 ## Start
 
 1. Install Docker with Compose.
-2. Copy `.env.example` to `.env` and set `LLM_BASE_URL`, `LLM_MODEL`, and, if required, `LLM_API_KEY`.
+2. Copy `.env.example` to `.env` and set `LLM_BASE_URL` and, if required, `LLM_API_KEY`. Optionally set `LLM_MODEL`.
 3. Run `docker compose up -d --build` and open <http://localhost:3000>.
 4. Run `docker compose logs teacup` and enter the latest one-time pairing code in the browser.
 
@@ -15,7 +15,9 @@ Each successful pairing invalidates that code and prints a new one for the next 
 
 The endpoint must support the OpenAI-compatible **Chat Completions** streaming and tool-calling APIs. Include the API prefix (often `/v1`) in the URL. The example uses `host.docker.internal` for a model server on the Docker host; that server must listen on an address reachable from the container. `localhost` inside the container refers to the container itself. Tool support and compatible streaming behavior depend on the model server and model. Image attachments also require a vision-capable model and an endpoint that accepts Chat Completions image inputs. This does not support Anthropic-native, OpenAI Responses-only, or OAuth endpoints.
 
-`LLM_CONTEXT_WINDOW` and `LLM_MAX_TOKENS` must match the model's actual limits; the defaults are 32768 and 4096. Model cost is not configured or estimated. Changing the model in `.env` and recreating the container applies it to existing chats as well as new ones. Pi Durable is experimental; its dependencies are pinned and database compatibility should be checked before upgrades.
+Choose a model and override its context window and max output tokens in global settings or per-bot settings. Each field inherits independently: bot settings override global settings, which override the environment. Clearing a field restores inheritance. Changes apply to subsequent messages in existing chats, new chats, and routine runs. The settings page polls the OpenAI-compatible `/models` endpoint (and llama.cpp's `/models` endpoint if needed); if discovery fails, enter the model name manually. If no model is configured, Teacup uses the first model advertised by the server, remembering the last discovered default across restarts. If discovery has never succeeded, configure a model explicitly.
+
+`LLM_CONTEXT_WINDOW` and `LLM_MAX_TOKENS` provide defaults of 32768 and 4096. Set limits to match the selected model; max output tokens must be smaller than the context window. Model cost is not configured or estimated. Environment changes require recreating the container. Pi Durable is experimental; its dependencies are pinned and database compatibility should be checked before upgrades.
 
 ## Network access
 

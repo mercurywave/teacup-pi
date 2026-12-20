@@ -33,7 +33,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 
 interface Snapshot {
   id: number;
@@ -1203,6 +1203,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         </header>
         <div className="credentials-page">
           <h1>{activeBot.name} settings</h1>
+            {page === "bot-settings" && <>
             <h2>Bot profile</h2>
             {error && <div className="error" role="alert">{error}</div>}
             <form className="credential-form" onSubmit={(event) => void saveBotSettings(event)}>
@@ -1230,8 +1231,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 {savingBotSettings ? "Saving…" : "Save profile"}
               </button>
             </form>
-            <SoulEditor key={activeBot.id} botId={activeBot.id} />
-            {page === "bot-settings" && <GitCredentialSection scope={String(activeBot.id)} botName={activeBot.name} />}
+            <SoulEditor key={`soul-${activeBot.id}`} botId={activeBot.id} />
+            <ModelSettingsSection key={`model-${activeBot.id}`} scope={String(activeBot.id)} />
+            <GitCredentialSection scope={String(activeBot.id)} botName={activeBot.name} />
+            </>}
         </div>
       </main>}
       {page === "global-settings" && <main className="main">
@@ -1241,6 +1244,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         </header>
         <div className="credentials-page">
           <h1>Global settings</h1>
+          <ModelSettingsSection scope="0" />
           <GitCredentialSection scope="0" />
         </div>
       </main>}
@@ -1368,6 +1372,74 @@ interface GitCredentialMetadata {
 
 function credentialUrl(credential: GitCredentialMetadata): string {
   return `${credential.protocol}://${credential.host}${credential.path ? `/${credential.path}` : ""}`;
+}
+
+function ModelSettingsSection({ scope }: { scope: string }) {
+  const [settings, setSettings] = useState<ModelSettings | null>(null);
+  const [effective, setEffective] = useState<ModelSettings | null>(null);
+  const [models, setModels] = useState<string[] | null>(null);
+  const [discoveryError, setDiscoveryError] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let polling = false;
+    void request<{ settings: ModelSettings; effective: ModelSettings }>(`/api/model-settings?scope=${scope}`)
+      .then((result) => { if (active) { setSettings(result.settings); setEffective(result.effective); } })
+      .catch((failure: unknown) => { if (active) setError(failure instanceof Error ? failure.message : "Could not load model settings"); });
+    const poll = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const result = await request<{ models: string[] }>("/api/models");
+        if (active) { setModels(result.models); setDiscoveryError(""); }
+      } catch (failure) {
+        if (active) { setModels(null); setDiscoveryError(failure instanceof Error ? failure.message : "Could not discover models"); }
+      } finally { polling = false; }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [scope]);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!settings) return;
+    setSaving(true);
+    setError("");
+    try {
+      const result = await request<{ settings: ModelSettings; effective: ModelSettings }>("/api/model-settings", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope, settings }),
+      });
+      setSettings(result.settings);
+      setEffective(result.effective);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not save model settings");
+    } finally { setSaving(false); }
+  }
+
+  return <section>
+    <h2>Model</h2>
+    <p>Leave fields blank to use {scope === "0" ? "the environment defaults" : "global settings"}.</p>
+    {error && <div className="error" role="alert">{error}</div>}
+    {discoveryError && <p role="status">{discoveryError}</p>}
+    {!settings ? <p>{error ? "Model settings could not be loaded." : "Loading model settings…"}</p> :
+      <form className="credential-form" onSubmit={(event) => void save(event)}>
+        <label htmlFor={`model-${scope}`}>Model</label>
+        {models ? <select id={`model-${scope}`} value={settings.model ?? ""} onChange={(event) => setSettings({ ...settings, model: event.target.value || null })}>
+          <option value="">Use default</option>
+          {settings.model && !models.includes(settings.model) && <option value={settings.model}>{settings.model} (not advertised)</option>}
+          {models.map((model) => <option value={model} key={model}>{model}</option>)}
+        </select> : <input id={`model-${scope}`} value={settings.model ?? ""} maxLength={512} placeholder="Use default" onChange={(event) => setSettings({ ...settings, model: event.target.value || null })} />}
+        <label htmlFor={`context-${scope}`}>Context window (tokens)</label>
+        <input id={`context-${scope}`} type="number" min="1" step="1" placeholder={String(effective?.contextWindow ?? "")} value={settings.contextWindow ?? ""} onChange={(event) => setSettings({ ...settings, contextWindow: event.target.value === "" ? null : Number(event.target.value) })} />
+        <label htmlFor={`tokens-${scope}`}>Max output tokens</label>
+        <input id={`tokens-${scope}`} type="number" min="1" step="1" placeholder={String(effective?.maxTokens ?? "")} value={settings.maxTokens ?? ""} onChange={(event) => setSettings({ ...settings, maxTokens: event.target.value === "" ? null : Number(event.target.value) })} />
+        <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save model settings"}</button>
+      </form>}
+  </section>;
 }
 
 function GitCredentialSection({ scope, botName }: { scope: string; botName?: string }) {

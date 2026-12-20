@@ -30,6 +30,12 @@ export interface BotList {
   activeBotId: number;
 }
 
+export interface ModelSettings {
+  model: string | null;
+  contextWindow: number | null;
+  maxTokens: number | null;
+}
+
 export interface ChatSummary {
   id: number;
   botId: number;

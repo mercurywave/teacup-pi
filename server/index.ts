@@ -27,7 +27,7 @@ await initializeStartupFailure(config.dataDir);
 const getStartupFailure = () => readStartupFailure(config.dataDir);
 
 const { server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailure: broadcastStartupFailureRef, closeChatMetadata } = createApp(harness, path.resolve("dist/client"), {
-  llmConfigured: Boolean(config.baseUrl && config.model),
+  llmConfigured: Boolean(config.baseUrl),
   auth,
   dataDir: config.dataDir,
   bots,

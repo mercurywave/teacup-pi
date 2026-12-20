@@ -2,8 +2,6 @@ import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
-import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { formatSkillsForPrompt, loadSkills } from "@earendil-works/pi-coding-agent";
 import { configure, createRegistry, defineExtension, Harness, section, type Cursor } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -16,6 +14,7 @@ import { createSubagentExtension } from "./subagents.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
 import { gitShellEnv } from "./git-credentials.js";
 import type { RoutineManager } from "./routines.js";
+import { attachModelSettings, ModelSettingsService } from "./model-settings.js";
 
 export const BUILT_IN_SKILLS_DIR = fileURLToPath(new URL("../skills/", import.meta.url));
 
@@ -44,31 +43,6 @@ Never delete or restructure anything in ${shared} unless the user asks you to; o
 The user typically interacts with you via a web UI that you can partially customize when asked.`.trimEnd();
 }
 
-function modelFor(config: Config) {
-  const models = createModels();
-  if (!config.baseUrl || !config.model) return { models, model: undefined };
-  models.setProvider(createProvider({
-    id: "configured",
-    name: "Configured OpenAI-compatible provider",
-    baseUrl: config.baseUrl,
-    auth: { apiKey: { name: "Configured key", resolve: async () => ({ auth: { apiKey: config.apiKey } }) } },
-    models: [{
-      id: config.model,
-      name: config.model,
-      api: "openai-completions",
-      provider: "configured",
-      baseUrl: config.baseUrl,
-      reasoning: false,
-      input: ["text", "image"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: config.contextWindow,
-      maxTokens: config.maxTokens,
-    }],
-    api: openAICompletionsApi(),
-  }));
-  return { models, model: { provider: "configured" as const, modelId: config.model } };
-}
-
 /**
  * Opens the shared harness database. One database holds the transcripts of every bot, while each
  * bot contributes its own soul, private workspace, home, and skills through the per-conversation
@@ -90,7 +64,8 @@ export async function openHarness(
     mkdir(shared, { recursive: true }),
     initializeSoul(paths.directory),
   ]);
-  const { models, model } = modelFor(config);
+  const modelSettings = new ModelSettingsService(config);
+  const model = modelSettings.reference(bot.id);
   const chatMetadata = new ChatMetadataStore(config.dataDir);
   const registry = createRegistry();
   registry.install(CodingTools);
@@ -114,7 +89,7 @@ export async function openHarness(
   let harness: Harness;
   try {
     harness = await Harness.open(await openNodeSqliteStorage(path.join(config.dataDir, "chats", "harness.sqlite")), {
-      models,
+      models: modelSettings.models,
       registry,
       env: ({ cwd, conversationId }) => new NodeExecutionEnv({
         cwd: cwd ?? paths.workspace,
@@ -130,13 +105,12 @@ export async function openHarness(
     }, context);
   } catch (error) {
     chatMetadata.close();
+    modelSettings.close();
     throw error;
   }
-  void harness.closed.then(() => chatMetadata.close());
+  attachModelSettings(harness, modelSettings);
+  void harness.closed.then(() => { chatMetadata.close(); modelSettings.close(); });
   try {
-    // The model is a global configuration, so it is re-applied to every conversation, including
-    // ones created before a configuration change. Bot-specific settings (instructions, cwd) are
-    // set per conversation at creation and are deliberately not re-applied here.
     let cursor: Cursor | undefined;
     do {
       const page = await harness.commit((tx) => tx.scanConversations({}, 100, cursor), context);
@@ -145,7 +119,7 @@ export async function openHarness(
         if (conversation) {
           const soul = await readSoul(paths.directory);
           await conversation.configure({
-            model: model ?? null,
+            model: modelSettings.reference(chatMetadata.botIdForConversation(record.id) ?? bot.id) ?? null,
             cwd: paths.workspace,
             thinkingLevel: "off",
             instructions: `${baseInstructions(bot, shared)}${soul ? `\n\n# Soul\n${soul}` : ""}`,

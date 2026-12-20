@@ -10,6 +10,7 @@ import { Cron } from "croner";
 import { sharedWorkspace, type Bot, type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
 import { readSoul } from "./soul.js";
+import { modelSettingsFor } from "./model-settings.js";
 
 export interface Routine {
   id: string;
@@ -311,7 +312,9 @@ export class RoutineManager {
       chatId = conversation.id;
       const paths = this.bots.paths(bot);
       const soul = await readSoul(paths.directory);
+      const model = await modelSettingsFor(this.harness).resolve(bot.id);
       await this.harness.commit(async (tx) => configure(tx, conversation.id, {
+        model,
         cwd: paths.workspace,
         thinkingLevel: "off",
         instructions: `You are ${bot.name}, a personal assistant running in a Docker container.

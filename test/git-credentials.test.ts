@@ -13,6 +13,7 @@ import { BotStore } from "../server/bots.js";
 import { ChatMetadataStore } from "../server/chat-metadata.js";
 import { readConfig } from "../server/config.js";
 import { GitCredentialStore, gitShellEnv, gitTarget } from "../server/git-credentials.js";
+import { modelSettingsFor } from "../server/model-settings.js";
 import { openDefaultHarness } from "./helpers.js";
 
 const exec = promisify(execFile);
@@ -178,9 +179,16 @@ test("harness supplies the owning bot's credential to its shell and subagent", a
   assert.equal(seen.at(-1), "shared:shared-secret");
 
   const second = await harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
-  await harness.commit((tx) => configure(tx, second.id, { cwd: otherWorkspace }), BACKGROUND_CONTEXT);
+  const settings = modelSettingsFor(harness);
+  settings.set(other.id, { model: "other-model", contextWindow: 16000, maxTokens: 500 }, [opened.bot.id, other.id]);
+  const modelRef = settings.reference(other.id);
+  assert.ok(modelRef);
+  await harness.commit((tx) => configure(tx, second.id, { cwd: otherWorkspace, model: modelRef }), BACKGROUND_CONTEXT);
   metadata.ensure(second.id, other.id);
   await (await second.submit({ type: "input", content: "delegate this", requestId: "child" }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
   assert.equal(seen.at(-1), "other:other-secret");
+  const childBody = modelBodies.find((body) => body.includes("foreground sub-agent"));
+  assert.ok(childBody);
+  assert.equal((JSON.parse(childBody) as { model: string }).model, "other-model");
   assert.doesNotMatch(modelBodies.join("\n"), /shared-secret|other-secret/);
 });

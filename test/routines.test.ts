@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -8,6 +10,7 @@ import { readConfig } from "../server/config.js";
 import { BotStore } from "../server/bots.js";
 import { openDefaultHarness } from "./helpers.js";
 import { RoutineManager } from "../server/routines.js";
+import { modelSettingsFor } from "../server/model-settings.js";
 
 test("persists routines and registers exactly two routine tools", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-routines-"));
@@ -15,7 +18,7 @@ test("persists routines and registers exactly two routine tools", async (t) => {
   const bots = new BotStore(dataDir);
   const bot = bots.ensureDefault();
   const routines = await RoutineManager.open(dataDir, bots);
-  const { harness, close } = await openDefaultHarness(readConfig({ DATA_DIR: dataDir }), { routines, bots });
+  const { harness, close } = await openDefaultHarness(readConfig({ DATA_DIR: dataDir }), { routines });
   routines.attachHarness(harness);
   routines.start();
   t.after(async () => {
@@ -97,7 +100,6 @@ test("keeps each bot's routines separate", async (t) => {
 
   routines.create({ name: "Default job", prompt: "Default", schedule: "0 9 * * *" });
   routines.create({ botId: other.id, name: "Helper job", prompt: "Helper", schedule: "0 8 * * *" });
-
   assert.deepEqual(routines.list().map((routine) => routine.name).sort(), ["Default job", "Helper job"]);
   assert.deepEqual(routines.list(bot.id).map((routine) => routine.name), ["Default job"]);
   assert.deepEqual(routines.list(other.id).map((routine) => routine.name), ["Helper job"]);
@@ -105,4 +107,48 @@ test("keeps each bot's routines separate", async (t) => {
   assert.equal(routines.delete(routines.list(other.id)[0].id), true);
   assert.deepEqual(routines.list(other.id), []);
   assert.deepEqual(routines.list(bot.id).map((routine) => routine.name), ["Default job"]);
+});
+
+test("runs a routine with its bot's model settings", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-routine-model-"));
+  const bodies: Array<{ model: string; max_tokens?: number; max_completion_tokens?: number }> = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
+    const base = { id: "routine", object: "chat.completion.chunk", created: 1, model: "mock" };
+    const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "Done." }, finish_reason: null }] }));
+    res.write(frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
+    res.end("data: [DONE]\n\n");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const bots = new BotStore(dataDir);
+  bots.ensureDefault();
+  const other = bots.create({ name: "Other" });
+  const routines = await RoutineManager.open(dataDir, bots);
+  const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LLM_MODEL: "default" });
+  const opened = await openDefaultHarness(config, { routines }, { bots });
+  routines.attachHarness(opened.harness);
+  modelSettingsFor(opened.harness).set(other.id, { model: "routine-model", contextWindow: 16000, maxTokens: 600 }, [other.id]);
+  const routine = routines.create({ botId: other.id, name: "Run", prompt: "Hello", schedule: "* * * * * *" });
+  routines.start();
+  t.after(async () => {
+    routines.close();
+    await opened.harness.close(BACKGROUND_CONTEXT);
+    opened.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const deadline = Date.now() + 7000;
+  while (routines.get(routine.id)?.lastStatus !== "done" && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(routines.get(routine.id)?.lastStatus, "done");
+  assert.equal(bodies[0]?.model, "routine-model");
+  assert.equal(bodies[0]?.max_tokens ?? bodies[0]?.max_completion_tokens, 600);
 });

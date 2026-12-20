@@ -58,12 +58,13 @@ export function createSubagentExtension(defaultWorkspace: string, associateChild
     }),
     execute: async (args, api, context) => {
       const role: SubagentRole = args.role ?? "general";
-      const workspace = (await api.agent(context)).cwd ?? defaultWorkspace;
+      const parentAgent = await api.agent(context);
+      const workspace = parentAgent.cwd ?? defaultWorkspace;
 
       const child = await api.commit(async (tx) => {
         const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
         if (existing !== undefined) {
-          await configure(tx, existing.id, { cwd: workspace });
+          await configure(tx, existing.id, { cwd: workspace, model: parentAgent.model ?? null });
           return existing.id;
         }
 
@@ -71,6 +72,7 @@ export function createSubagentExtension(defaultWorkspace: string, associateChild
           ownership: { kind: "task", taskId: api.taskId },
         });
         await configure(tx, created.id, {
+          model: parentAgent.model ?? null,
           cwd: workspace,
           instructions: [
             "You are a foreground sub-agent working inside Teacup.",
