@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Message } from "../client/App.js";
+import type { ConversationId, EntryId, EntryRecord } from "@earendil-works/pi-durable";
+import { Message, RunFailure, Thread } from "../client/App.js";
 
 test("renders assistant Markdown, including GFM and fenced code", () => {
   const content = "# Title\n\n**bold** and [link](https://example.com)\n\n- [x] done\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```js\nconst x = 1;\n```";
@@ -25,4 +26,36 @@ test("keeps user text literal and does not render unsafe assistant HTML or URLs"
   }));
   assert.doesNotMatch(assistant, /<script>/);
   assert.doesNotMatch(assistant, /href="javascript:/);
+});
+
+test("shows a compaction marker without exposing the summary or hiding real user messages", () => {
+  const entry = (id: number, kind: string, content: string): EntryRecord => ({
+    id: id as EntryId,
+    conversationId: 1 as ConversationId,
+    kind,
+    model: [{ role: "user", content, timestamp: 1 }],
+  });
+  const html = renderToStaticMarkup(createElement(Thread, {
+    entries: [
+      entry(1, "pi.user", "<summary>user text</summary>"),
+      entry(2, "pi.compaction", "<summary>private summary contents</summary>"),
+      entry(3, "pi.user", "next message"),
+    ],
+    busy: false,
+    partial: "",
+  }));
+  assert.match(html, /Conversation compacted/);
+  assert.doesNotMatch(html, /private summary contents/);
+  assert.match(html, /&lt;summary&gt;user text&lt;\/summary&gt;/);
+  assert.match(html, /next message/);
+});
+
+test("offers targeted advice only for incomplete compaction summaries", () => {
+  const detail = "Compaction failed: Summarization hit the token limit; the summary is incomplete";
+  const failure = renderToStaticMarkup(createElement(RunFailure, { failure: { reason: "model_error", detail } }));
+  assert.match(failure, /summary exceeded its output budget/);
+  assert.match(failure, /Increase Max output tokens/);
+  const other = renderToStaticMarkup(createElement(RunFailure, { failure: { reason: "model_error", detail: "other error" } }));
+  assert.match(other, /other error/);
+  assert.doesNotMatch(other, /summary exceeded/);
 });

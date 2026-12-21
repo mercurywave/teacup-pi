@@ -17,7 +17,7 @@ The endpoint must support the OpenAI-compatible **Chat Completions** streaming a
 
 Choose a model and override its context window and max output tokens in global settings or per-bot settings. Each field inherits independently: bot settings override global settings, which override the environment. Clearing a field restores inheritance. Changes apply to subsequent messages in existing chats, new chats, and routine runs. The settings page polls the OpenAI-compatible `/models` endpoint (and llama.cpp's `/models` endpoint if needed); if discovery fails, enter the model name manually. If no model is configured, Teacup uses the first model advertised by the server, remembering the last discovered default across restarts. If discovery has never succeeded, configure a model explicitly.
 
-`LLM_CONTEXT_WINDOW` and `LLM_MAX_TOKENS` provide defaults of 32768 and 4096. Set limits to match the selected model; max output tokens must be smaller than the context window. Model cost is not configured or estimated. Environment changes require recreating the container. Pi Durable is experimental; its dependencies are pinned and database compatibility should be checked before upgrades.
+`LLM_CONTEXT_WINDOW` and `LLM_MAX_TOKENS` provide defaults of 131072 and 32768. Set limits to match the selected model; max output tokens must be smaller than the context window. Model cost is not configured or estimated. Environment changes require recreating the container. Pi Durable is experimental; its dependencies are pinned and database compatibility should be checked before upgrades.
 
 ## Network access
 

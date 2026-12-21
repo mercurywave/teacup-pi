@@ -1194,6 +1194,12 @@ a.theme-toggle {
     margin: 13vh auto
 }
 
+.compaction-marker {
+    margin: 0 0 27px 45px;
+    color: #777d73;
+    font-size: 12px
+}
+
 .message {
     display: flex;
     gap: 14px;

@@ -1382,7 +1382,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               {nestedTools.map((tool, i) => <div className="tool-live nested-tool" key={String(tool.callId ?? i)}>{tool.status === "done" ? <Sparkles size={14} /> : <LoaderCircle className={tool.status === "running" ? "spinner" : ""} size={14} />} <span>Nested: {String(tool.name ?? "tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
               {busy && !text(partial.content) && !tools.length && <div className="thinking"><LoaderCircle className="spinner" size={14} /> Agent is working</div>}
               {queued.map((item, i) => <div className="tool-live" key={String(item.id ?? i)}>Steering: {text(item.content)}</div>)}
-              {typeof failure.reason === "string" && <div className="run-failure">Run {failure.reason.replaceAll("_", " ")}{typeof failure.detail === "string" ? `: ${failure.detail}` : ""}</div>}
+              <RunFailure failure={failure} />
             </div>}
         </div>
         {selected !== null && <div className="composer-wrap"><form className="composer" onSubmit={submit}>
@@ -1723,6 +1723,7 @@ function ModelSettingsSection({ scope }: { scope: string }) {
         </select> : <input id={`model-${scope}`} value={settings.model ?? ""} maxLength={512} placeholder="Use default" onChange={(event) => setSettings({ ...settings, model: event.target.value || null })} />}
         <label htmlFor={`context-${scope}`}>Context window (tokens)</label>
         <input id={`context-${scope}`} type="number" min="1" step="1" placeholder={String(effective?.contextWindow ?? "")} value={settings.contextWindow ?? ""} onChange={(event) => setSettings({ ...settings, contextWindow: event.target.value === "" ? null : Number(event.target.value) })} />
+        <p className="muted">Use the context limit configured on your LLM server, not just the model's advertised maximum.</p>
         <label htmlFor={`tokens-${scope}`}>Max output tokens</label>
         <input id={`tokens-${scope}`} type="number" min="1" step="1" placeholder={String(effective?.maxTokens ?? "")} value={settings.maxTokens ?? ""} onChange={(event) => setSettings({ ...settings, maxTokens: event.target.value === "" ? null : Number(event.target.value) })} />
         <label htmlFor={`thinking-${scope}`}>Thinking level</label>
@@ -1747,7 +1748,8 @@ function ModelSettingsSection({ scope }: { scope: string }) {
           Automatic compaction stays enabled. {effective && <>
             Reserves {effective.compaction.reserveTokens.toLocaleString()} tokens, keeps about{" "}
             {effective.compaction.keepRecentTokens.toLocaleString()} recent tokens, and starts background compaction{" "}
-            {effective.compaction.backgroundTokens.toLocaleString()} tokens before the blocking threshold.
+            {effective.compaction.backgroundTokens.toLocaleString()} tokens before the blocking threshold.{" "}
+            Summaries can use up to {Math.min(Math.floor(0.8 * effective.compaction.reserveTokens), effective.maxTokens).toLocaleString()} output tokens, including any thinking tokens.
           </>}
         </p>
         <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save model settings"}</button>
@@ -2051,7 +2053,7 @@ function FilePreview({ file, path, workspacePath, loading, error, onBack }: { fi
  * every intermediate text and tool call — for debugging. The link only appears when there is more
  * to the turn than what is shown.
  */
-function Thread({ entries, busy, partial, bot }: { entries: EntryRecord[]; busy: boolean; partial: string; bot?: BotSummary }) {
+export function Thread({ entries, busy, partial, bot }: { entries: EntryRecord[]; busy: boolean; partial: string; bot?: BotSummary }) {
   const blocks: Array<
     | { type: "entry"; key: string; node: React.ReactNode }
     | { type: "turn"; key: string; texts: string[]; calls: TurnBlock["calls"]; results: TurnBlock["results"] }
@@ -2059,6 +2061,11 @@ function Thread({ entries, busy, partial, bot }: { entries: EntryRecord[]; busy:
   let turn: Extract<typeof blocks[number], { type: "turn" }> | null = null;
   const closeTurn = () => { if (turn) { blocks.push(turn); turn = null; } };
   for (const entry of entries) {
+    if (entry.kind === "pi.compaction") {
+      closeTurn();
+      blocks.push({ type: "entry", key: `entry-${entry.id}`, node: <div className="compaction-marker">Conversation compacted</div> });
+      continue;
+    }
     const messages = entry.model ?? [];
     const userMessages = messages.filter((message) => message.role === "user");
     const assistantMessages = messages.filter((message) => message.role === "assistant");
@@ -2095,6 +2102,16 @@ function Thread({ entries, busy, partial, bot }: { entries: EntryRecord[]; busy:
       {partial && <Message role="assistant" content={partial} bot={bot} />}
     </div>}
   </>;
+}
+
+export function RunFailure({ failure }: { failure: Record<string, unknown> }) {
+  if (typeof failure.reason !== "string") return null;
+  const detail = typeof failure.detail === "string" ? failure.detail : "";
+  const summaryLimit = detail.includes("Compaction failed: Summarization hit the token limit; the summary is incomplete");
+  return <div className="run-failure">
+    Run {failure.reason.replaceAll("_", " ")}{detail && `: ${detail}`}
+    {summaryLimit && <p>The summary exceeded its output budget. Increase Max output tokens within your LLM server's limits, or lower the thinking level, then resend your message. A new chat may be necessary if summarization still fails.</p>}
+  </div>;
 }
 
 function Entry({ entry, bot }: { entry: EntryRecord; bot?: BotSummary }) {

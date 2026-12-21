@@ -16,7 +16,7 @@ import { readConfig } from "../server/config.js";
 import { openDefaultHarness } from "./helpers.js";
 import { ChatMetadataStore } from "../server/chat-metadata.js";
 import { GitCredentialStore, gitTarget } from "../server/git-credentials.js";
-import { ModelSettingsService } from "../server/model-settings.js";
+import { ModelSettingsService, modelSettingsFor } from "../server/model-settings.js";
 import type { ServerEvent } from "../shared/protocol.js";
 
 async function listen(server: Server): Promise<number> {
@@ -57,6 +57,55 @@ test("validates model configuration", () => {
   assert.throws(() => readConfig({ LLM_BASE_URL: "file:///tmp", LLM_MODEL: "test" }), /HTTP/);
   assert.throws(() => readConfig({ LLM_BASE_URL: "http://localhost/v1", LLM_MODEL: "test", LLM_MAX_TOKENS: "99999" }), /smaller/);
   assert.equal(readConfig({ LLM_BASE_URL: "http://localhost/v1/", LLM_MODEL: "test" }).baseUrl, "http://localhost/v1");
+});
+
+test("compaction uses the configured output limit and can be retried after increasing it", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-compaction-"));
+  const requests: Array<{ messages: Array<{ role: string; content: unknown }>; max_tokens?: number; max_completion_tokens?: number }> = [];
+  let summaryFails = true;
+  const model = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const body = JSON.parse(Buffer.concat(chunks).toString()) as typeof requests[number];
+    requests.push(body);
+    const isSummary = JSON.stringify(body.messages).includes("context summarization assistant");
+    const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const base = { id: "compaction", object: "chat.completion.chunk", created: 1, model: "mock" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: isSummary ? "Summary" : "Done." }, finish_reason: null }] }));
+    res.write(frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: isSummary && summaryFails ? "length" : "stop" }] }));
+    res.end("data: [DONE]\n\n");
+  });
+  const port = await listen(model);
+  const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${port}/v1`, LLM_MODEL: "mock", LLM_CONTEXT_WINDOW: "128000", LLM_MAX_TOKENS: "4096" });
+  const opened = await openDefaultHarness(config);
+  const { harness, bot } = opened;
+  t.after(async () => {
+    await harness.close(BACKGROUND_CONTEXT);
+    opened.close();
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
+  for (const id of ["one", "two"]) {
+    await conversation.submit({ type: "input", content: `${id} ${"a".repeat(132000)}`, requestId: id }, BACKGROUND_CONTEXT);
+    await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  }
+  const failed = await harness.waitForTask(await conversation.compact(undefined, BACKGROUND_CONTEXT), BACKGROUND_CONTEXT);
+  assert.equal(failed.state.outcome.status, "failed");
+  if (failed.state.outcome.status !== "failed") throw new Error("Expected compaction to fail");
+  assert.match(failed.state.outcome.error.message, /Summarization hit the token limit/);
+  assert.equal(requests.at(-1)?.max_tokens ?? requests.at(-1)?.max_completion_tokens, 4096);
+
+  const settings = modelSettingsFor(harness);
+  settings.set(0, { ...settings.get(0), maxTokens: 8192 }, [bot.id]);
+  await conversation.configure({ model: settings.reference(bot.id), compaction: settings.effective(bot.id).compaction }, BACKGROUND_CONTEXT);
+  summaryFails = false;
+  const succeeded = await harness.waitForTask(await conversation.compact(undefined, BACKGROUND_CONTEXT), BACKGROUND_CONTEXT);
+  assert.equal(succeeded.state.outcome.status, "completed");
+  assert.equal(requests.at(-1)?.max_tokens ?? requests.at(-1)?.max_completion_tokens, 8192);
+  const entries = await conversation.entries({}, 100, undefined, BACKGROUND_CONTEXT);
+  assert.ok(entries.items.some((entry) => entry.kind === "pi.compaction"));
 });
 
 test("discovers models and applies persistent global and bot overrides to existing chats", async (t) => {
