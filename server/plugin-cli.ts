@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { BotStore } from "./bots.js";
 import { readConfig } from "./config.js";
 import { pluginControlRequest } from "./plugin-control.js";
 import { readPlugins } from "./plugins.js";
@@ -11,8 +12,14 @@ async function main() {
   }
   const config = readConfig();
   if (action === "lint") {
-    const plugins = await readPlugins(config.dataDir, config.port);
-    console.log(`Registry valid: ${plugins.length} plugin(s).`);
+    // The store is opened read-only in spirit: lint only resolves `bot` references to slugs.
+    const bots = new BotStore(config.dataDir);
+    try {
+      const plugins = await readPlugins(config.dataDir, config.port, bots);
+      console.log(`Registry valid: ${plugins.length} plugin(s).`);
+    } finally {
+      bots.close();
+    }
     return;
   }
   const result = await pluginControlRequest(config.dataDir, action === "status" ? "list" : action, id);

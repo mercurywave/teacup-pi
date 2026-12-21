@@ -349,6 +349,11 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [pluginError, setPluginError] = useState("");
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(route.plugin);
   const [pluginReload, setPluginReload] = useState(0);
+  // The bot whose apps dropdown is open, null when none is.
+  const [botAppsOpen, setBotAppsOpen] = useState<number | null>(null);
+  // Where the open menu is drawn, measured from its toggle: the menu is fixed to the viewport so
+  // the bot list's scrolling can never clip or mislayer it.
+  const [botAppsMenuPos, setBotAppsMenuPos] = useState<{ top: number; right: number } | null>(null);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [routinesError, setRoutinesError] = useState("");
   const [fileScope, setFileScope] = useState<FileScope>(route.fileScope);
@@ -1177,6 +1182,35 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const activeBot = bots.find((bot) => bot.id === botId);
   // The slug every bot-scoped link is built from; null until the bot list lands.
   const botSlug: string | null = activeBot?.slug ?? null;
+  // An app belongs to a bot when its entry names one; the rest are application-level and listed
+  // globally. A registry error is reported in both places it can affect.
+  const botAppsFor = (id: number): PluginStatus[] => {
+    const slug = bots.find((bot) => bot.id === id)?.slug;
+    return slug === undefined ? [] : plugins.filter((item) => item.bot === slug);
+  };
+  const globalApps = plugins.filter((item) => item.bot === undefined);
+  // Each bot's apps wrapper registers itself, so the outside-click check knows which one is open.
+  const botAppsNodes = useRef(new Map<number, HTMLDivElement>());
+
+  // One listener for the lifetime of the page. It reads the open dropdown and the click target at
+  // event time, so nothing about opening or re-rendering can race it: the click that opens the
+  // menu happens before this handler ever sees a mousedown for it.
+  useEffect(() => {
+    const onPointerDown = (event: globalThis.MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) { setBotAppsOpen(null); return; }
+      // A click on any apps control is handled by the control itself; the menu only closes for
+      // clicks that land nowhere near it.
+      if (target instanceof Element && target.closest(".bot-apps")) return;
+      setBotAppsOpen((open) => {
+        if (open === null) return open;
+        const wrapper = botAppsNodes.current.get(open);
+        return wrapper?.contains(target) ? open : null;
+      });
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, []);
   return (
     <div className="layout">
       {startupFailure && <div className="startup-failure-banner" role="alert">
@@ -1210,13 +1244,45 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               title={`New chat with ${bot.name}`}
               onClick={() => void newChatForBot(bot.id)}
             ><Plus size={13} /></button>
+            {/* The bot's apps, in a dropdown below the bot. The button shows for any bot that has
+                apps, next to the new-chat +; a bot without apps gets no control at all. */}
+            {botAppsFor(bot.id).length > 0 && <div className="bot-apps" data-bot-apps={bot.id}
+              ref={(node) => {
+                if (node) botAppsNodes.current.set(bot.id, node);
+                else if (botAppsNodes.current.get(bot.id)) botAppsNodes.current.delete(bot.id);
+              }}
+            >
+              <button
+                type="button"
+                className="bot-apps-toggle"
+                aria-label={`Apps for ${bot.name}`}
+                title={`Apps for ${bot.name}`}
+                aria-haspopup="menu"
+                aria-expanded={botAppsOpen === bot.id}
+                onClick={(event) => {
+                  // The toggle only opens the menu; it never changes which bot is selected.
+                  if (botAppsOpen === bot.id) { setBotAppsOpen(null); return; }
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setBotAppsMenuPos({ top: rect.bottom + 6, right: Math.max(12, window.innerWidth - rect.right) });
+                  setBotAppsOpen(bot.id);
+                }}
+              ><PanelsTopLeft size={13} /><ChevronDown size={12} /></button>
+              {botAppsOpen === bot.id && botAppsMenuPos && <div className="bot-apps-menu" role="menu"
+                style={{ top: botAppsMenuPos.top, right: botAppsMenuPos.right }}
+              >
+                {botAppsFor(bot.id).map((item) => <NavLink key={item.id} to={routeHref({ page: "plugin", botSlug: bot.slug, chat: null, plugin: item.id, fileScope: "agent", filePath: null })} className={`chat-link ${page === "plugin" && route.botSlug === bot.slug && selectedPlugin === item.id ? "active" : ""}`} onClick={() => { setSelectedPlugin(item.id); setPluginReload((value) => value + 1); setBotAppsOpen(null); }}><PanelsTopLeft size={14} /><span>{item.name}</span><small>{item.status !== "running" ? item.status : ""}</small></NavLink>)}
+                {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
+              </div>}
+            </div>}
           </div>)}
           {!bots.length && <p className="empty-sidebar">Your bots will appear here.</p>}
         </nav>
+        {/* Application-level apps — registry entries without a `bot` — outlive every bot, so they
+            keep their own always-visible section. A bot's apps live in the dropdown under the bot. */}
         <div className="sidebar-label">APPS</div>
         <div className="plugin-list">
-          {plugins.map((item) => <NavLink key={item.id} to={routeHref({ page: "plugin", botSlug, chat: null, plugin: item.id, fileScope: "agent", filePath: null })} className={`chat-link ${page === "plugin" && selectedPlugin === item.id ? "active" : ""}`} onClick={() => { setSelectedPlugin(item.id); setPluginReload((value) => value + 1); }}><PanelsTopLeft size={15} /><span>{item.name}</span><small>{item.status !== "running" ? item.status : ""}</small></NavLink>)}
-          {!plugins.length && !pluginError && <p className="empty-sidebar">No apps registered.</p>}
+          {globalApps.map((item) => <NavLink key={item.id} to={routeHref({ page: "plugin", botSlug: null, chat: null, plugin: item.id, fileScope: "agent", filePath: null })} className={`chat-link ${page === "plugin" && route.botSlug === null && selectedPlugin === item.id ? "active" : ""}`} onClick={() => { setSelectedPlugin(item.id); setPluginReload((value) => value + 1); }}><PanelsTopLeft size={15} /><span>{item.name}</span><small>{item.status !== "running" ? item.status : ""}</small></NavLink>)}
+          {!globalApps.length && !pluginError && <p className="empty-sidebar">No apps registered.</p>}
           {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
         </div>
         <div className="sidebar-footer">

@@ -17,13 +17,16 @@ The registry is `/data/plugins.json` in Docker (`$DATA_DIR/plugins.json` elsewhe
       "name": "Garden planner",
       "port": 4101,
       "cwd": "garden-planner",
-      "command": ["node", "server.js"]
+      "command": ["node", "server.js"],
+      "bot": "bot"
     }
   ]
 }
 ```
 
-Choose a meaningful, unique ID of lowercase letters, digits, and single hyphens; it becomes `/apps/<id>/`. Use a unique port that is not Teacup's port. `cwd` is relative to the shared workspace `/data/workspace` and must be an existing directory inside it; put app source under `/data/workspace/apps/` by convention. `command` is an executable and its arguments, not a shell string. Teacup supplies `HOST=127.0.0.1`, `PORT` set to the registered port, and `TEACUP_APP_BASE_PATH=/apps/<id>/` in the process environment. Configure the app to use them; bind to loopback, not an external interface. Keep source and persistent app data in the shared workspace or another location in `/data`. Hosted apps are application-level: no bot owns them, so create and maintain them in the shared workspace rather than in your private workspace, and never delete or restructure a registered app's directory without being asked.
+Choose a meaningful, unique ID of lowercase letters, digits, and single hyphens; it becomes `/apps/<id>/`. Use a unique port that is not Teacup's port. `command` is an executable and its arguments, not a shell string. Teacup supplies `HOST=127.0.0.1`, `PORT` set to the registered port, and `TEACUP_APP_BASE_PATH=/apps/<id>/` in the process environment. Configure the app to use them; bind to loopback, not an external interface.
+
+An app belongs to a bot when its entry sets `bot` to the bot's slug. A bot-bound app's `cwd` is relative to that bot's private workspace (`/data/bots/<slug>/workspace`) and must be an existing directory inside it; put app source under an `apps/` directory in that workspace by convention. The bot's apps appear in the UI only while that bot is selected. Registering an app under a bot means deleting the bot stops and removes its apps and their directory, so keep anything worth preserving elsewhere in `/data`. Without `bot` the app is application-level: its `cwd` is relative to the shared workspace `/data/workspace`, it outlives every bot, and its source belongs under `/data/workspace/apps/` by convention. Never delete or restructure a registered app's directory without being asked.
 
 The proxy preserves the full `/apps/<id>/` prefix. Configure the app, its assets, links, API routes, redirects, client-side router, and WebSockets to use that prefix. Do not rely on root-relative paths such as `/api`, on direct access to the child port, or on external Docker port publishing. Use relative or correctly prefixed URLs. Browser access requires a paired Teacup session. The Teacup session cookie is removed before requests reach the app. Avoid cookies whose path or name interferes with Teacup or other apps. The app must permit iframe embedding and work without assuming it owns the whole browser window. WebSockets must use the same origin and prefixed path.
 

@@ -492,6 +492,16 @@ export function createApp(harness: Harness, staticDir: string, options: {
     try {
       options.bots.delete(bot.id, { chatMetadata, routines: options.routines });
       modelSettings.remove(bot.id);
+      // The bot's apps live in its directory, which is about to be removed: stop them and let the
+      // supervisor drop them from the registry. Best-effort, like the directory removal below.
+      const apps = options.plugins;
+      if (apps) {
+        try {
+          await apps.reload();
+        } catch (error) {
+          console.error(`Plugin registry reload after deleting ${bot.slug} failed:`, error);
+        }
+      }
       // The bot's row is gone, so its directory can no longer be recovered through the API; remove
       // it here. The shared workspace is never touched. Best-effort: a directory that cannot be
       // removed is logged, not a failed delete.

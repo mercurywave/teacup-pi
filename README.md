@@ -157,7 +157,7 @@ The built-in `install-dependencies` skill guides the agent through installing to
 
 ### Hosted apps
 
-Trusted apps can appear in the sidebar and open inside Teacup. Ask the agent to create an app, or register one in `/data/plugins.json`:
+Trusted apps can open inside Teacup. Ask the agent to create an app, or register one in `/data/plugins.json`:
 
 ```json
 {
@@ -167,13 +167,14 @@ Trusted apps can appear in the sidebar and open inside Teacup. Ask the agent to 
       "name": "Garden planner",
       "port": 4101,
       "cwd": "apps/garden-planner",
-      "command": ["node", "server.js"]
+      "command": ["node", "server.js"],
+      "bot": "bot"
     }
   ]
 }
 ```
 
-IDs are unique lowercase letters and digits separated by single hyphens, at most 64 characters. Ports must be unique and different from Teacup's port. `cwd` is an existing directory relative to the shared workspace `/data/workspace`, and must stay inside it; hosted apps are application-level, so no bot owns them and deleting a bot does not affect them. `command` is an executable and argument array, without shell expansion. Teacup provides `HOST=127.0.0.1`, `PORT` set to the registered port, and `TEACUP_APP_BASE_PATH=/apps/<id>/` to each process. Apps must listen on loopback and support that complete base path for pages, assets, API calls, redirects, and WebSockets. The proxy preserves the prefix. No additional Docker ports are needed. Apps must allow iframe embedding.
+IDs are unique lowercase letters and digits separated by single hyphens, at most 64 characters. Ports must be unique and different from Teacup's port. `command` is an executable and argument array, without shell expansion. Teacup provides `HOST=127.0.0.1`, `PORT` set to the registered port, and `TEACUP_APP_BASE_PATH=/apps/<id>/` to each process. Apps must listen on loopback and support that complete base path for pages, assets, API calls, redirects, and WebSockets. The proxy preserves the prefix. No additional Docker ports are needed. Apps must allow iframe embedding.
 
 Inside the container, use `teacup-plugins lint` to validate the registry and `teacup-plugins reload` to apply it; use `list`, `status`, `logs <id>`, `start <id>`, `stop <id>`, and `restart <id>` to manage apps. For example, `docker compose exec teacup teacup-plugins status`. In development, run `node --import tsx server/plugin-cli.ts` instead. Write registry updates atomically. Invalid updates leave the last applied configuration running and report an error. Reload starts new or changed apps and stops removed or changed apps; it does not restart unchanged stopped or failed apps. Apps start automatically after `startup.js` completes, including when that script fails. A running status means the process started, not that it is ready; the app pane has a Reload button. Crashed processes are not automatically restarted. Recent output is retained in memory and may contain secrets; it is lost on Teacup restart.
 

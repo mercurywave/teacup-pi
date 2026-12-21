@@ -61,12 +61,14 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (botSlug === null) {
     return { page: "chat", botSlug: null, chat: null, plugin: null, fileScope: "agent", filePath: null };
   }
-  // Under a bot, the section is the next segment: settings, routines, or a workspace listing.
+  // Under a bot, the section is the next segment: settings, routines, apps, or a workspace listing.
   switch (rest[0]) {
     case "settings":
       return { page: "bot-settings", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "routines":
       return { page: "routines", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
+    case "plugins":
+      return { page: "plugin", botSlug, chat: null, plugin: rest[1] ?? null, fileScope: "agent", filePath: null };
     case "files": {
       const scope = rest[1] === "shared" ? "shared" : "agent";
       const path = rest[scope === "shared" ? 2 : 1];
@@ -96,6 +98,11 @@ export function routeHref(route: Route): string {
         ? `${botHref(route.botSlug)}/files${route.filePath ? `/${encodeURI(route.filePath)}` : ""}`
         : `/files${route.filePath ? `/${encodeURI(route.filePath)}` : ""}`;
     case "plugin":
+      // An app belongs to a bot when its address names one; otherwise it is application-level.
+      if (route.botSlug) {
+        const base = botHref(route.botSlug, "plugins");
+        return route.plugin ? `${base}/${encodeURIComponent(route.plugin)}` : base;
+      }
       return route.plugin ? `/plugins/${encodeURIComponent(route.plugin)}` : "/plugins";
     case "routines":
       return botHref(route.botSlug, "routines");
@@ -112,10 +119,11 @@ export function routeHref(route: Route): string {
  * The address of a bot's page. Without a `section` it is the bot's chat — optionally naming one
  * chat with `?chat=`, so each conversation switch is its own history entry under the same bot.
  */
-export function botHref(slug: string | null | undefined, section?: "settings" | "routines"): string {
+export function botHref(slug: string | null | undefined, section?: "settings" | "routines" | "plugins"): string {
   const base = slug ? `/${encodeURIComponent(slug)}` : "/";
   if (section === "settings") return `${base === "/" ? "" : base}/settings`;
   if (section === "routines") return `${base === "/" ? "" : base}/routines`;
+  if (section === "plugins") return `${base === "/" ? "" : base}/plugins`;
   return base;
 }
 

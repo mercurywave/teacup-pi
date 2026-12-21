@@ -20,7 +20,7 @@ const routines = await RoutineManager.open(config.dataDir, bots);
 const harness = await openHarness(config, bot, botPaths, { routines });
 routines.attachHarness(harness);
 routines.start();
-const plugins = new PluginManager(config.dataDir, config.port);
+const plugins = new PluginManager(config.dataDir, config.port, bots);
 const control = await openPluginControl(config.dataDir, plugins);
 await initializeStartupFailure(config.dataDir);
 

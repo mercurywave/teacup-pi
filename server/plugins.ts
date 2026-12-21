@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { PluginStatus } from "../shared/protocol.js";
-import { sharedWorkspace } from "./bots.js";
+import { BotStore, botDirectory, sharedWorkspace } from "./bots.js";
 
 export interface Plugin {
   id: string;
@@ -11,6 +11,12 @@ export interface Plugin {
   port: number;
   cwd: string;
   command: string[];
+  /**
+   * The bot this app belongs to, or undefined for an application-level app. A bot-bound app's
+   * `cwd` resolves inside that bot's private workspace; an application-level app's resolves inside
+   * the shared workspace.
+   */
+  bot?: string;
 }
 
 interface ProcessRecord {
@@ -30,11 +36,12 @@ export function controlAddress(dataDir: string): string {
 }
 
 /**
- * Reads and validates the app registry. Hosted apps are application-level, so app `cwd` values are
- * resolved inside the shared workspace rather than any one bot's private workspace.
+ * Reads and validates the app registry. An app may name the bot it belongs to with `bot` (a slug);
+ * such an app's `cwd` resolves inside that bot's private workspace. Without `bot` the app is
+ * application-level and its `cwd` resolves inside the shared workspace.
  */
-export async function readPlugins(dataDir: string, serverPort: number): Promise<Plugin[]> {
-  const workspace = sharedWorkspace(dataDir);
+export async function readPlugins(dataDir: string, serverPort: number, bots?: BotStore): Promise<Plugin[]> {
+  const shared = sharedWorkspace(dataDir);
   const file = path.join(dataDir, "plugins.json");
   let contents: string;
   try {
@@ -57,7 +64,7 @@ export async function readPlugins(dataDir: string, serverPort: number): Promise<
   const plugins: Plugin[] = [];
   for (const [index, item] of value.plugins.entries()) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) throw new Error(`Plugin ${index + 1} must be an object`);
-    const { id, name, port, cwd, command } = item as Record<string, unknown>;
+    const { id, name, port, cwd, command, bot: botRef } = item as Record<string, unknown>;
     if (typeof id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) || id.length > 64 || ids.has(id)) {
       throw new Error(`Plugin ${index + 1} has an invalid or duplicate id`);
     }
@@ -66,8 +73,17 @@ export async function readPlugins(dataDir: string, serverPort: number): Promise<
       throw new Error(`${id}: port must be unique, valid, and different from Teacup's port`);
     }
     if (typeof cwd !== "string" || !cwd || path.isAbsolute(cwd)) throw new Error(`${id}: cwd must be relative to the workspace`);
-    const resolved = path.resolve(workspace, cwd);
-    const relative = path.relative(workspace, resolved);
+    let bot: string | undefined;
+    if (botRef !== undefined && botRef !== null && botRef !== "") {
+      if (typeof botRef !== "string") throw new Error(`${id}: bot must be a bot slug or omitted`);
+      if (!bots?.getBySlug(botRef)) throw new Error(`${id}: unknown bot ${botRef}`);
+      bot = botRef;
+    }
+    // A bot-bound app lives in its bot's private workspace; an application-level app lives in the
+    // shared one. Either way the cwd must stay inside the workspace it resolves against.
+    const root = bot && bots ? path.join(botDirectory(dataDir, bot), "workspace") : shared;
+    const resolved = path.resolve(root, cwd);
+    const relative = path.relative(root, resolved);
     if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error(`${id}: cwd must be inside the workspace`);
     try {
       if (!(await stat(resolved)).isDirectory()) throw new Error("not a directory");
@@ -79,7 +95,7 @@ export async function readPlugins(dataDir: string, serverPort: number): Promise<
     }
     ids.add(id);
     ports.add(port);
-    plugins.push({ id, name, port, cwd, command });
+    plugins.push({ id, name, port, cwd, command, ...(bot ? { bot } : {}) });
   }
   return plugins;
 }
@@ -94,7 +110,7 @@ export class PluginManager {
   private closing = false;
   registryError: string | undefined;
 
-  constructor(private readonly dataDir: string, private readonly serverPort: number) {}
+  constructor(private readonly dataDir: string, private readonly serverPort: number, private readonly bots?: BotStore) {}
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.operations.then(operation);
@@ -104,7 +120,7 @@ export class PluginManager {
 
   list(): PluginStatus[] {
     return [...this.records.values()].map(({ plugin, status, detail }) => ({
-      id: plugin.id, name: plugin.name, status, ...(detail ? { detail } : {}),
+      id: plugin.id, name: plugin.name, status, ...(plugin.bot ? { bot: plugin.bot } : {}), ...(detail ? { detail } : {}),
     }));
   }
 
@@ -120,7 +136,7 @@ export class PluginManager {
       try {
         // The shared workspace exists before the first reload, so an app's cwd can be checked.
         await mkdir(sharedWorkspace(this.dataDir), { recursive: true });
-        plugins = await readPlugins(this.dataDir, this.serverPort);
+        plugins = await readPlugins(this.dataDir, this.serverPort, this.bots);
         this.registryError = undefined;
       } catch (error) {
         this.registryError = errorText(error);
@@ -170,8 +186,11 @@ export class PluginManager {
       TEACUP_APP_BASE_PATH: `/apps/${id}/`,
     };
     delete env.LLM_API_KEY;
+    const workspace = record.plugin.bot && this.bots
+      ? path.join(botDirectory(this.dataDir, record.plugin.bot), "workspace")
+      : sharedWorkspace(this.dataDir);
     const child = spawn(command[0], command.slice(1), {
-      cwd: path.resolve(sharedWorkspace(this.dataDir), cwd),
+      cwd: path.resolve(workspace, cwd),
       env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32",
     });
     record.child = child;

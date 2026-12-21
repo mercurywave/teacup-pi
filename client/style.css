@@ -534,15 +534,102 @@ button:disabled {
     line-height: 1.6
 }
 
-.plugin-list {
-    overflow: auto;
-    max-height: 30%;
-    flex-shrink: 0
+/* A bot's apps live in a dropdown beside its row; the toggle sits next to the new-chat +, and a
+   bot without apps gets neither. The menu is opaque, fixed to the viewport, and layered above
+   everything: the bot list scrolls, so an absolutely positioned menu inside it would be clipped or
+   underlay the rows below. Its position is measured from the toggle at open time. */
+.bot-apps {
+    position: absolute;
+    right: 34px;
+    top: calc(50% - 10px);
+    display: inline-flex;
+    align-items: center;
+    z-index: 60
 }
 
-.plugin-list small {
+.bot-apps-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    width: 32px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #74776d
+}
+
+.bot-apps-toggle:hover,
+.bot-apps-toggle[aria-expanded="true"] {
+    background: #e2e8de;
+    color: #3f5b48
+}
+
+.bot-apps-menu {
+    position: fixed;
+    z-index: 60;
+    width: 220px;
+    max-height: 260px;
+    overflow: auto;
+    padding: 5px;
+    border: 1px solid #e4e3db;
+    border-radius: 10px;
+    background: #f7f6f1;
+    box-shadow: 0 10px 26px #0000002e
+}
+
+.bot-apps-menu .chat-link {
+    padding: 9px 10px;
+    border-radius: 7px;
+    color: #3f5b48
+}
+
+.bot-apps-menu .chat-link span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap
+}
+
+.bot-apps-menu small {
     margin-left: auto;
-    font-size: 10px
+    flex-shrink: 0;
+    font-size: 10px;
+    color: #a2a59a
+}
+
+.bot-apps-menu .plugin-error {
+    padding: 4px 10px
+}
+
+:root[data-theme="dark"] .bot-apps-menu {
+    background: #2b312a;
+    border-color: #454b41;
+    box-shadow: 0 10px 26px #00000080
+}
+
+:root[data-theme="dark"] .bot-apps-menu .chat-link {
+    color: #e4e6df
+}
+
+:root[data-theme="dark"] .bot-apps-menu .chat-link.active {
+    background: #3a4136;
+    color: #f0f1ec
+}
+
+:root[data-theme="dark"] .bot-apps-menu small {
+    color: #9aa093
+}
+
+:root[data-theme="dark"] .bot-apps-toggle {
+    color: #aaafa4
+}
+
+:root[data-theme="dark"] .bot-apps-toggle:hover,
+:root[data-theme="dark"] .bot-apps-toggle[aria-expanded="true"] {
+    background: #3a4136;
+    color: #e4e6df
 }
 
 .plugin-error {
@@ -1428,6 +1515,10 @@ a.theme-toggle {
 /* The sidebar is a column flex, so the two icon buttons at its foot would stack. This row holds them
    side by side, and `margin-top: auto` is what keeps them at the bottom of the sidebar rather than
    directly under the app list. */
+.sidebar {
+    position: relative
+}
+
 .sidebar-footer {
     display: flex;
     align-items: center;

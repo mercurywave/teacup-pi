@@ -12,6 +12,7 @@ import WebSocket from "ws";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createApp } from "../server/app.js";
 import { Auth } from "../server/auth.js";
+import { BotStore } from "../server/bots.js";
 import { readConfig } from "../server/config.js";
 import { openDefaultHarness } from "./helpers.js";
 import { closePluginControl, openPluginControl, pluginControlRequest } from "../server/plugin-control.js";
@@ -55,6 +56,14 @@ test("validates the registry and keeps applied apps on invalid reload", async (t
   await assert.rejects(readPlugins(dataDir, 3000), /inside the workspace/);
   await registry([{ ...plugin, command: "node server.js" }]);
   await assert.rejects(readPlugins(dataDir, 3000), /array/);
+  // An app may name the bot it belongs to; the slug must resolve. The store is closed before the
+  // temp directory is removed so its file handle does not block cleanup on Windows.
+  const botStore = new BotStore(dataDir);
+  await registry([{ ...plugin, bot: "no-such-bot" }]);
+  await assert.rejects(readPlugins(dataDir, 3000, botStore), /unknown bot/);
+  await registry([{ ...plugin, bot: 7 }]);
+  await assert.rejects(readPlugins(dataDir, 3000, botStore), /bot must be a bot slug/);
+  botStore.close();
   await registry([plugin]);
   const manager = new PluginManager(dataDir, 3000);
   t.after(() => manager.shutdown());
@@ -75,7 +84,7 @@ test("supervises apps and proxies authenticated HTTP and WebSockets", async (t) 
   const { harness, bots, close } = await openDefaultHarness(readConfig({ DATA_DIR: dataDir }));
   const auth = new Auth(dataDir);
   const port = await unusedPort();
-  const manager = new PluginManager(dataDir, 3000);
+  const manager = new PluginManager(dataDir, 3000, bots);
   const control = await openPluginControl(dataDir, manager);
   const app = createApp(harness, dataDir, { auth, dataDir, bots, plugins: manager });
   app.server.listen(0, "127.0.0.1");
@@ -95,21 +104,23 @@ test("supervises apps and proxies authenticated HTTP and WebSockets", async (t) 
     close();
     await rm(dataDir, { recursive: true, force: true });
   });
-  // Hosted apps are application-level, so their code lives in the shared workspace.
+  // A bot-bound app's code lives in the bot's private workspace; a global app's lives in the
+  // shared workspace.
   const workspace = path.join(dataDir, "workspace");
-  await writeFile(path.join(workspace, "plugin.cjs"), `
+  const botWorkspace = path.join(bots.paths(bots.getBySlug("bot")!).directory, "workspace");
+  await writeFile(path.join(botWorkspace, "plugin.cjs"), `
 const http = require("node:http");
 const { WebSocketServer } = require(${JSON.stringify(require.resolve("ws"))});
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", chunk => body += chunk);
-  req.on("end", () => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ url: req.url, body, cookie: req.headers.cookie, pid: process.pid, base: process.env.TEACUP_APP_BASE_PATH })); });
+  req.on("end", () => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ url: req.url, body, cookie: req.headers.cookie, pid: process.pid, base: process.env.TEACUP_APP_BASE_PATH, cwd: process.cwd() })); });
 });
 const ws = new WebSocketServer({ server });
 ws.on("connection", (socket, req) => socket.send(JSON.stringify({ url: req.url, cookie: req.headers.cookie })));
 server.listen(Number(process.env.PORT), process.env.HOST, () => console.log("ready"));
 `);
-  const plugin = { id: "my-app", name: "My App", port, cwd: ".", command: [process.execPath, "plugin.cjs"] };
+  const plugin = { id: "my-app", name: "My App", port, cwd: ".", command: [process.execPath, "plugin.cjs"], bot: "bot" };
   await writeFile(path.join(dataDir, "plugins.json"), JSON.stringify({ plugins: [plugin] }));
   const cli = (args: string[]) => exec(process.execPath, ["--import", "tsx", "server/plugin-cli.ts", ...args], {
     cwd: process.cwd(), env: { ...process.env, DATA_DIR: dataDir, PORT: "3000" },
@@ -118,7 +129,6 @@ server.listen(Number(process.env.PORT), process.env.HOST, () => console.log("rea
   await cli(["reload"]);
   await waitFor(() => manager.logs("my-app").includes("ready"));
   assert.match((await cli(["status"])).stdout, /my-app/);
-
   assert.equal((await fetch(`${base}/api/plugins`)).status, 401);
   assert.equal((await fetch(`${base}/apps/my-app/`)).status, 401);
   const { code } = JSON.parse(await readFile(path.join(dataDir, "config", "auth.json"), "utf8")) as { code: string };
@@ -128,16 +138,22 @@ server.listen(Number(process.env.PORT), process.env.HOST, () => console.log("rea
   const cookie = pair.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie);
   const headers = { Cookie: `${cookie}; app_cookie=ok`, Origin: base, "Content-Type": "application/json" };
+  // The bot binding reaches the API, and the app runs from the bot's private workspace.
+  const listed = await (await fetch(`${base}/api/plugins`, { headers })).json() as { plugins: Array<{ id: string; bot?: string }> };
+  assert.equal(listed.plugins[0].bot, "bot");
+  const proxied = await (await fetch(`${base}/apps/my-app/`, { headers })).json() as { cwd: string };
+  assert.equal(path.resolve(proxied.cwd), path.resolve(botWorkspace));
   const redirect = await fetch(`${base}/apps/my-app?x=1`, { headers, redirect: "manual" });
   assert.equal(redirect.status, 308);
   assert.equal(redirect.headers.get("location"), "/apps/my-app/?x=1");
   const response = await fetch(`${base}/apps/my-app/api?x=1`, { method: "POST", headers, body: JSON.stringify({ hello: true }) });
   assert.equal(response.status, 200);
-  const result = await response.json() as { url: string; body: string; cookie: string; pid: number; base: string };
+  const result = await response.json() as { url: string; body: string; cookie: string; pid: number; base: string; cwd: string };
   assert.equal(result.url, "/apps/my-app/api?x=1");
   assert.equal(result.body, '{"hello":true}');
   assert.equal(result.cookie, "app_cookie=ok");
   assert.equal(result.base, "/apps/my-app/");
+  assert.equal(path.resolve(result.cwd), path.resolve(botWorkspace));
   assert.equal((await fetch(`${base}/apps/missing/`, { headers })).status, 404);
   assert.equal((await fetch(`${base}/apps/my-app/`, { method: "POST", headers: { Cookie: cookie, Origin: "http://evil.example" } })).status, 403);
 
@@ -177,6 +193,7 @@ setInterval(() => {}, 1000);
   await writeFile(path.join(dataDir, "plugins.json"), JSON.stringify({
     plugins: [{ id: "startup-app", name: "Startup app", port: 4101, cwd: ".", command: [process.execPath, "plugin.cjs"] }],
   }));
+
   const entry = new URL("../server/index.ts", import.meta.url).href;
   const parent = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
     `process.on("message", () => { process.emit("SIGTERM"); process.disconnect(); }); await import(${JSON.stringify(entry)});`], {

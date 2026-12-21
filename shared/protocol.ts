@@ -87,6 +87,8 @@ export interface PluginStatus {
   id: string;
   name: string;
   status: "starting" | "running" | "stopped" | "failed";
+  /** The slug of the bot this app belongs to; absent for an application-level app. */
+  bot?: string;
   detail?: string;
 }
 
