@@ -875,6 +875,24 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.botSlug, bots]);
 
+  /**
+   * The quick + on a sidebar bot: switches to that bot and starts a fresh chat for it. The chat is
+   * created for the named bot directly, so it works even when another bot is showing; switching
+   * bots afterwards keeps the new chat open instead of falling back to the most recent one.
+   */
+  async function newChatForBot(id: number) {
+    if (id !== botIdRef.current) chooseBot(id);
+    try {
+      const result = await post<{ id: number }>("/api/sessions", { bot: id });
+      if (botIdRef.current !== id) return; // the view moved on while the chat was being made
+      restoreComposerFocus.current = true;
+      select(result.id);
+      navigate(chatHref(bots.find((bot) => bot.id === id)?.slug, result.id));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create chat");
+    }
+  }
+
   /** Switching the sidebar to another bot: the sessions event that follows loads its chat. */
   function chooseBot(id: number) {
     if (id === botId) return;
@@ -1089,7 +1107,16 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           ><Plus size={13} /></button>
         </div>
         <nav aria-label="Bots">
-          {bots.map((bot) => <NavLink key={bot.id} to={botHref(bot.slug)} className={`chat-link ${botId === bot.id ? "active" : ""}`}>{bot.avatarStyle && bot.avatarSeed ? <BotAvatar bot={bot} size="small" /> : <BotIcon size={15} />}<span>{bot.name}</span>{busyBots.has(bot.id) && <span className="bot-busy-dot" title={`${bot.name} is chatting`} aria-label={`${bot.name} has an active chat`} />}</NavLink>)}
+          {bots.map((bot) => <div key={bot.id} className="bot-row">
+            <NavLink to={botHref(bot.slug)} className={`chat-link ${botId === bot.id ? "active" : ""}`}>{bot.avatarStyle && bot.avatarSeed ? <BotAvatar bot={bot} size="small" /> : <BotIcon size={15} />}<span>{bot.name}</span>{busyBots.has(bot.id) && <span className="bot-busy-dot" title={`${bot.name} is chatting`} aria-label={`${bot.name} has an active chat`} />}</NavLink>
+            <button
+              type="button"
+              className="bot-new-chat"
+              aria-label={`New chat with ${bot.name}`}
+              title={`New chat with ${bot.name}`}
+              onClick={() => void newChatForBot(bot.id)}
+            ><Plus size={13} /></button>
+          </div>)}
           {!bots.length && <p className="empty-sidebar">Your bots will appear here.</p>}
         </nav>
         <div className="sidebar-label">APPS</div>
