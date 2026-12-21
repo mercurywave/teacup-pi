@@ -27,6 +27,7 @@ import {
   Send,
   Sparkles,
   Square,
+  ExternalLink,
   MoreHorizontal,
   Sun,
   Trash2,
@@ -34,6 +35,7 @@ import {
   X,
 } from "lucide-react";
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
+import { NavLink, botHref, chatHref, navigate, parseRoute, routeHref, useRoute } from "./routing.js";
 
 interface Snapshot {
   id: number;
@@ -91,30 +93,8 @@ function chatLabel(chat: ChatSummary): string {
   return date.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" }) + `, ${time}`;
 }
 
-const BOT_STORAGE_KEY = "teacup-bot";
-
-/**
- * The bot the UI is showing. It is view state, held in memory so several open front ends can follow
- * different bots, and mirrored to localStorage only so a refresh keeps the same bot.
- */
-function readStoredBotId(): number | null {
-  try {
-    const stored = localStorage.getItem(BOT_STORAGE_KEY);
-    if (!stored || !/^[1-9]\d*$/.test(stored)) return null;
-    return Number(stored);
-  } catch {
-    return null;
-  }
-}
-
-function storeBotId(botId: number | null): void {
-  try {
-    if (botId === null) localStorage.removeItem(BOT_STORAGE_KEY);
-    else localStorage.setItem(BOT_STORAGE_KEY, String(botId));
-  } catch {
-    // Storage is unavailable; the selection simply does not survive a reload.
-  }
-}
+// The bot's slug lives in the URL, not in storage: a tab shows the bot its address names, so two
+// tabs can follow different bots and a link or refresh lands on the right one.
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
@@ -277,7 +257,8 @@ function getInitialTheme(): ThemeMode {
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
-  const [botId, setBotId] = useState<number | null>(readStoredBotId);
+  // The bot starts unselected; the URL names it and the first `bots` broadcast resolves it.
+  const [botId, setBotId] = useState<number | null>(null);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -358,14 +339,17 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [creating, setCreating] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [page, setPage] = useState<"chat" | "files" | "plugin" | "routines" | "global-settings" | "bot-settings">("chat");
+  // The URL is the source of truth for which page is showing and what it is showing; the state here
+  // is the working copy of the chat, app, and file ids the URL names.
+  const route = useRoute();
+  const page = route.page;
   const [plugins, setPlugins] = useState<PluginStatus[]>([]);
   const [pluginError, setPluginError] = useState("");
-  const [selectedPlugin, setSelectedPlugin] = useState<string | null>(null);
+  const [selectedPlugin, setSelectedPlugin] = useState<string | null>(route.plugin);
   const [pluginReload, setPluginReload] = useState(0);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [routinesError, setRoutinesError] = useState("");
-  const [fileScope, setFileScope] = useState<FileScope>("agent");
+  const [fileScope, setFileScope] = useState<FileScope>(route.fileScope);
   const [fileTree, setFileTree] = useState<FileTree | null>(null);
   const [fileTreeError, setFileTreeError] = useState("");
   const [fileTreeLoading, setFileTreeLoading] = useState(false);
@@ -373,7 +357,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [uploadCount, setUploadCount] = useState(0);
   const [uploadError, setUploadError] = useState("");
   const [expandedDirectories, setExpandedDirectories] = useState<Set<string>>(new Set([""]));
-  const [openFile, setOpenFile] = useState<string | null>(null);
+  const [openFile, setOpenFile] = useState<string | null>(route.filePath);
   const [fileContent, setFileContent] = useState<FileContent | null>(null);
   const [fileContentError, setFileContentError] = useState("");
   const [fileContentLoading, setFileContentLoading] = useState(false);
@@ -523,7 +507,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
 
   useEffect(() => {
     if (page !== "files") return;
-    setOpenFile(null);
+    // Only a change of workspace closes the preview; the file the URL names opens below.
     setFileContent(null);
     setFileContentError("");
     void loadFiles();
@@ -624,18 +608,44 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: id, botId: botIdRef.current ?? undefined }));
   }, []);
 
+  /** Selects a chat and moves the URL to it, so the chat has its own address to share or return to. */
+  const gotoChat = useCallback((id: number) => {
+    select(id);
+    navigate(chatHref(bots.find((bot) => bot.id === botIdRef.current)?.slug, id));
+  }, [select, bots]);
+
   /**
-   * Adopts the bot the server reports as active when this front end has no selection yet, and keeps
-   * the stored copy in step with the selection so a reload lands on the same bot.
+   * The chat id the URL names, applied once the bot's chat list arrives: a chat this bot has is
+   * opened, and one it does not have — a stale link, or another bot's chat — is corrected in the URL
+   * so the session list can fall back to the newest chat.
+   */
+  useEffect(() => {
+    const wanted = route.page === "chat" ? route.chat : null;
+    if (wanted === null || selectedRef.current === wanted) return;
+    if (!chats.some((chat) => chat.id === wanted)) {
+      navigate(chatHref(bots.find((bot) => bot.id === botIdRef.current)?.slug, null), true);
+      return;
+    }
+    select(wanted);
+  }, [route, chats, select, bots]);
+
+  /**
+   * Adopts the bot the server reports as active when the front end has no selection, or when the
+   * URL names a bot that is gone. The URL is what names the bot, so a page opened without one is
+   * corrected in place — with `replaceState`, so back does not return to a dead link.
    */
   const adoptBot = useCallback((list: BotList) => {
     setBots(list.bots);
     const current = botIdRef.current;
-    if (current !== null && list.bots.some((bot) => bot.id === current)) return;
-    const next = current === null ? list.activeBotId : list.bots[0]?.id ?? null;
+    const named = parseRoute(location.pathname, location.search).botSlug;
+    if (current !== null && list.bots.some((bot) => bot.id === current) &&
+        (named === null || list.bots.some((bot) => bot.slug === named))) return;
+    const next = named === null
+      ? current === null ? list.activeBotId : list.bots[0]?.id ?? null
+      : list.bots.find((bot) => bot.slug === named)?.id ?? (current === null ? list.activeBotId : list.bots[0]?.id ?? null);
     botIdRef.current = next;
-    storeBotId(next);
     setBotId(next);
+    navigate(botHref(list.bots.find((bot) => bot.id === next)?.slug), true);
   }, [setBotId]);
 
   useEffect(() => {
@@ -742,8 +752,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     try {
       const result = await post<{ id: number }>("/api/sessions", botId === null ? {} : { bot: botId });
       restoreComposerFocus.current = true;
-      select(result.id);
-      setPage("chat");
+      gotoChat(result.id);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not create chat");
     } finally { setCreating(false); }
@@ -836,19 +845,49 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     setFileContentError("");
   }
 
+  /** The file the URL names is the preview the files page shows, once its workspace is in view. */
+  useEffect(() => {
+    if (page !== "files") return;
+    if (route.filePath === null) {
+      if (openFile !== null) closeFile();
+      return;
+    }
+    if (route.filePath === openFile) return;
+    void openFileAt(route.filePath);
+  }, [page, route.filePath, openFile, openFileAt]);
+
+  /** Previews a file and moves the URL to it, so a file can be shared or returned to. */
+  const previewFile = useCallback((path: string) => {
+    void openFileAt(path);
+    navigate(routeHref({ page: "files", botSlug: bots.find((bot) => bot.id === botIdRef.current)?.slug ?? null, chat: null, plugin: null, fileScope, filePath: path }));
+  }, [openFileAt, fileScope, bots]);
+
+  /**
+   * The bot the URL names, applied when the bot list arrives: a back/forward or a deep link that
+   * names a different bot than the one showing switches to it, with the URL left as it is.
+   */
+  useEffect(() => {
+    const slug = route.botSlug;
+    if (slug === null || !bots.length) return;
+    const named = bots.find((bot) => bot.slug === slug);
+    if (named && named.id !== botIdRef.current) chooseBot(named.id);
+    // chooseBot reads state through refs and the bots list above, so it is safe to omit here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route.botSlug, bots]);
+
   /** Switching the sidebar to another bot: the sessions event that follows loads its chat. */
   function chooseBot(id: number) {
     if (id === botId) return;
     selectedRef.current = null;
     botIdRef.current = id;
-    storeBotId(id);
     setBotId(id);
     setSelected(null);
     setSnapshot(null);
     setChats([]);
     setChatsOpen(false);
     setEditingTitle(false);
-    setPage("chat");
+    // The slug the bot list carries is what the URL names; the id is not known yet on first load.
+    navigate(botHref(bots.find((bot) => bot.id === id)?.slug));
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: 0, botId: id }));
   }
@@ -862,7 +901,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     setBotAvatarStyle(current.avatarStyle ?? "");
     setBotAvatarSeed(current.avatarSeed ?? "");
     setError("");
-    setPage("bot-settings");
+    navigate(botHref(current.slug, "settings"));
   }
 
   /** Saves the bot settings through the backend; the `bots` broadcast updates the sidebar. */
@@ -1009,10 +1048,23 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       return next;
     });
   }, [busy, botId]);
+  // The app and workspace the URL names are the ones those pages show; the working copies follow,
+  // so back/forward and deep links restore them.
+  useEffect(() => {
+    if (page !== "plugin") return;
+    setSelectedPlugin((current) => current === route.plugin ? current : route.plugin);
+  }, [page, route.plugin]);
+
+  useEffect(() => {
+    setFileScope((current) => current === route.fileScope ? current : route.fileScope);
+  }, [route.fileScope]);
+
   const plugin = plugins.find((item) => item.id === selectedPlugin);
   const selectedChat = chats.find((chat) => chat.id === selected);
   const selectedTitle = selectedChat ? chatLabel(selectedChat) : selected === null ? "Welcome to Teacup" : `Chat ${selected}`;
   const activeBot = bots.find((bot) => bot.id === botId);
+  // The slug every bot-scoped link is built from; null until the bot list lands.
+  const botSlug: string | null = activeBot?.slug ?? null;
   return (
     <div className="layout">
       {startupFailure && <div className="startup-failure-banner" role="alert">
@@ -1037,12 +1089,12 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           ><Plus size={13} /></button>
         </div>
         <nav aria-label="Bots">
-          {bots.map((bot) => <button key={bot.id} className={`chat-link ${botId === bot.id ? "active" : ""}`} onClick={() => chooseBot(bot.id)}>{bot.avatarStyle && bot.avatarSeed ? <BotAvatar bot={bot} size="small" /> : <BotIcon size={15} />}<span>{bot.name}</span>{busyBots.has(bot.id) && <span className="bot-busy-dot" title={`${bot.name} is chatting`} aria-label={`${bot.name} has an active chat`} />}</button>)}
+          {bots.map((bot) => <NavLink key={bot.id} to={botHref(bot.slug)} className={`chat-link ${botId === bot.id ? "active" : ""}`}>{bot.avatarStyle && bot.avatarSeed ? <BotAvatar bot={bot} size="small" /> : <BotIcon size={15} />}<span>{bot.name}</span>{busyBots.has(bot.id) && <span className="bot-busy-dot" title={`${bot.name} is chatting`} aria-label={`${bot.name} has an active chat`} />}</NavLink>)}
           {!bots.length && <p className="empty-sidebar">Your bots will appear here.</p>}
         </nav>
         <div className="sidebar-label">APPS</div>
         <div className="plugin-list">
-          {plugins.map((item) => <button key={item.id} className={`chat-link ${page === "plugin" && selectedPlugin === item.id ? "active" : ""}`} onClick={() => { setSelectedPlugin(item.id); setPluginReload((value) => value + 1); setPage("plugin"); }}><PanelsTopLeft size={15} /><span>{item.name}</span><small>{item.status !== "running" ? item.status : ""}</small></button>)}
+          {plugins.map((item) => <NavLink key={item.id} to={routeHref({ page: "plugin", botSlug, chat: null, plugin: item.id, fileScope: "agent", filePath: null })} className={`chat-link ${page === "plugin" && selectedPlugin === item.id ? "active" : ""}`} onClick={() => { setSelectedPlugin(item.id); setPluginReload((value) => value + 1); }}><PanelsTopLeft size={15} /><span>{item.name}</span><small>{item.status !== "running" ? item.status : ""}</small></NavLink>)}
           {!plugins.length && !pluginError && <p className="empty-sidebar">No apps registered.</p>}
           {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
         </div>
@@ -1057,20 +1109,20 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           >
             {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
           </button>
-          <button
-            type="button"
+          <NavLink
+            to={routeHref({ page: "files", botSlug, chat: null, plugin: null, fileScope: "shared", filePath: null })}
             className="theme-toggle"
             title="Shared workspace files"
-            aria-label="Shared workspace files"
-            aria-pressed={page === "files" && fileScope === "shared"}
-            onClick={() => { setFileScope("shared"); setPage("files"); }}
+            ariaLabel="Shared workspace files"
+            pressed={page === "files" && fileScope === "shared"}
+            onClick={() => setFileScope("shared")}
           >
             <FolderOpen size={15} />
-          </button>
-          <button type="button" className="theme-toggle" title="Global settings" aria-label="Global settings"
-            aria-pressed={page === "global-settings"} onClick={() => setPage("global-settings")}>
+          </NavLink>
+          <NavLink to="/settings" className="theme-toggle" title="Global settings" ariaLabel="Global settings"
+            pressed={page === "global-settings"}>
             <Settings size={15} />
-          </button>
+          </NavLink>
         </div>
       </aside>
       <main className="main" hidden={page !== "chat"}>
@@ -1109,7 +1161,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 ><Pencil size={14} /></button>}
               </>}
               {chatsOpen && <div className="chats-menu" role="menu" ref={chatsMenuRef}>
-                {chats.map((chat) => <button key={chat.id} role="menuitem" className={`chats-menu-item ${chat.id === selected ? "active" : ""}`} onClick={() => { select(chat.id); setChatsOpen(false); setPage("chat"); }}>
+                {chats.map((chat) => <button key={chat.id} role="menuitem" className={`chats-menu-item ${chat.id === selected ? "active" : ""}`} onClick={() => { gotoChat(chat.id); setChatsOpen(false); }}>
                   {chat.isRoutine ? <CalendarClock size={14} /> : <MessageCircle size={14} />}<span>{chatLabel(chat)}</span>
                 </button>)}
                 {!chats.length && <p className="chats-menu-empty">No chats with this bot yet.</p>}
@@ -1152,22 +1204,21 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 </div>
               </div>}
             </span>}
-            <button
-              type="button"
+            <NavLink
+              to={routeHref({ page: "files", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null })}
               className="header-icon"
               title="Workspace files"
-              aria-label="Workspace files"
-              aria-pressed={page === "files" && fileScope === "agent"}
-              onClick={() => { setFileScope("agent"); setPage(page === "files" && fileScope === "agent" ? "chat" : "files"); }}
-            ><FolderOpen size={16} /></button>
-            <button
-              type="button"
+              ariaLabel="Workspace files"
+              pressed={page === "files" && fileScope === "agent"}
+              onClick={() => setFileScope("agent")}
+            ><FolderOpen size={16} /></NavLink>
+            <NavLink
+              to={botHref(botSlug, "routines")}
               className="header-icon"
               title="Routines"
-              aria-label="Routines"
-              aria-pressed={page === "routines"}
-              onClick={() => setPage(page === "routines" ? "chat" : "routines")}
-            ><CalendarClock size={16} /></button>
+              ariaLabel="Routines"
+              pressed={page === "routines"}
+            ><CalendarClock size={16} /></NavLink>
             <button
               type="button"
               className="header-icon"
@@ -1205,7 +1256,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       </main>
       {activeBot && <main className="main" hidden={page !== "bot-settings"}>
         <header>
-          <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={() => setPage("chat")}><ArrowLeft size={16} /></button>
+          <NavLink to={botHref(activeBot.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
           <strong>{activeBot.name} settings</strong>
         </header>
         <div className="credentials-page">
@@ -1246,7 +1297,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       </main>}
       {page === "global-settings" && <main className="main">
         <header>
-          <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={() => setPage("chat")}><ArrowLeft size={16} /></button>
+          <NavLink to={botHref(activeBot?.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
           <strong>Global settings</strong>
         </header>
         <div className="credentials-page">
@@ -1257,7 +1308,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       </main>}
       {page === "routines" && <main className="main routines-main">
         <header>
-          <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={() => setPage("chat")}><ArrowLeft size={16} /></button>
+          <NavLink to={botHref(activeBot?.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
           <strong>Routines</strong>
         </header>
         <div className="routines-page">
@@ -1283,6 +1334,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       {page === "files" && <FilesBrowser
         scope={fileScope}
         botName={activeBot?.name}
+        botSlug={botSlug ?? undefined}
         tree={fileTree}
         loading={fileTreeLoading}
         error={fileTreeError}
@@ -1293,7 +1345,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           else next.add(path);
           return next;
         })}
-        onOpenFile={(path) => void openFileAt(path)}
+        onOpenFile={previewFile}
         onBackToTree={() => closeFile()}
         onRetry={() => void loadFiles()}
         onDropFiles={(files) => void uploadFiles(files)}
@@ -1304,10 +1356,23 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         workspacePath={fileTree?.directory ?? null}
         fileLoading={fileContentLoading}
         fileError={fileContentError}
-        onBack={() => { closeFile(); setPage("chat"); }}
+        onBack={() => navigate(botHref(botSlug))}
       />}
       {page === "plugin" && <main className="main plugin-main">
-        <header><strong>{plugin?.name ?? "App"}</strong>{plugin?.status === "running" && <button onClick={() => setPluginReload((value) => value + 1)}>Reload</button>}</header>
+        <header>
+          <strong>{plugin?.name ?? "App"}</strong>
+          <span className="plugin-header-actions">
+            {plugin?.status === "running" && <a
+              className="header-icon"
+              href={`/apps/${encodeURIComponent(plugin.id)}/`}
+              target="_blank"
+              rel="noreferrer"
+              title="Open in a new tab"
+              aria-label={`Open ${plugin.name} in a new tab`}
+            ><ExternalLink size={15} /></a>}
+            {plugin?.status === "running" && <button onClick={() => setPluginReload((value) => value + 1)}>Reload</button>}
+          </span>
+        </header>
         {!plugin ? <p className="plugin-message">This app is no longer registered.</p> : plugin.status !== "running"
           ? <p className="plugin-message">App is {plugin.status}.{plugin.detail ? ` ${plugin.detail}` : ""}</p>
           : <iframe key={`${plugin.id}-${pluginReload}`} title={plugin.name} src={`/apps/${plugin.id}/`} />}
@@ -1635,9 +1700,11 @@ function SoulEditor({ botId }: { botId: number }) {
  * expansion is local state. Selecting a file swaps the listing for a preview in place, keeping the
  * tree mounted behind the back button so the user does not lose their place.
  */
-function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, onDropFiles, uploading, uploadError, file, filePath, workspacePath, fileLoading, fileError, onBack }: {
+function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, onDropFiles, uploading, uploadError, file, filePath, workspacePath, fileLoading, fileError, onBack }: {
   scope: FileScope;
   botName?: string;
+  /** The bot whose page this is, so the back link stays under it. */
+  botSlug?: string;
   tree: FileTree | null;
   loading: boolean;
   error: string;
@@ -1717,7 +1784,7 @@ function FilesBrowser({ scope, botName, tree, loading, error, expanded, onToggle
 
   return <main className={`main files-main${dragActive ? " files-drop-active" : ""}`} {...dropZoneProps}>
     <header>
-      <button type="button" className="header-icon" title="Back to chat" aria-label="Back to chat" onClick={onBack}><ArrowLeft size={16} /></button>
+      <NavLink to={botHref(botSlug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
       <strong>{filePath !== null || fileLoading || fileError ? filePath ?? "File" : title}</strong>
     </header>
     <div className="files-page">

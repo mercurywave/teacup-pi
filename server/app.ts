@@ -753,7 +753,9 @@ export function createApp(harness: Harness, staticDir: string, options: {
   });
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
   app.use(express.static(staticDir));
-  app.get("/", (_req, res) => res.sendFile(path.join(staticDir, "index.html")));
+  // Every other GET is a page of the single-page app — a deep link, a refresh, or a link opened in a
+  // new tab — so it is served the app shell and the client routes it.
+  app.get("/*path", (_req, res) => res.sendFile(path.join(staticDir, "index.html")));
   app.use((error: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
     // A chat or bot that is not there is an expected outcome, reported as 404 rather than a fault.
     if (error instanceof Error && (error.message === "Chat not found" || error.message === "Bot not found")) {

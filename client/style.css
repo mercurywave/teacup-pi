@@ -443,7 +443,8 @@ button:disabled {
     border-radius: 8px;
     color: #74776d;
     padding: 11px;
-    font-size: 13px
+    font-size: 13px;
+    text-decoration: none
 }
 
 .chat-link span {
@@ -513,6 +514,22 @@ button:disabled {
 
 .plugin-main header {
     justify-content: space-between
+}
+
+/* The app header holds its reload button and the new-tab link side by side at the right. */
+.plugin-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px
+}
+
+/* The new-tab link is an anchor wearing the header-icon button's clothes. */
+a.header-icon {
+    color: #74776d
+}
+
+a.header-icon:hover {
+    color: #3f5b48
 }
 
 .plugin-main iframe {
@@ -833,6 +850,13 @@ header strong {
     border-radius: 7px;
     background: transparent;
     color: #74776d
+}
+
+/* The icon buttons that navigate are real links, so they drop the button chrome and the link
+   underline while keeping the same box. */
+a.header-icon,
+a.theme-toggle {
+    text-decoration: none
 }
 
 .header-icon:hover {
