@@ -52,6 +52,12 @@ export interface EffectiveModelSettings {
   };
 }
 
+/**
+ * Whether a bot finishes a chat the user started in the background with a browser notification.
+ * A bot may leave the decision to the global setting (the default), or pin it on or off for itself.
+ */
+export type NotifyOnFinish = "inherit" | "on" | "off";
+
 export interface ChatSummary {
   id: number;
   botId: number;
@@ -65,6 +71,11 @@ export type ServerEvent =
   | { type: "sessions"; ids: ChatSummary[]; botId: number }
   | { type: "startup-failure"; failure: string | null }
   | { type: "view"; id: number; botId: number; view: ConversationView }
+  /**
+   * A run in a chat the user started — never a routine — finished while no Teacup tab had focus.
+   * The browser shows its own notification for it; the body is the bot's final message when it has one.
+   */
+  | { type: "reply-ready"; id: number; botId: number; body: string }
   | { type: "error"; message: string };
 
 export interface HistoryPage {

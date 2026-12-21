@@ -19,6 +19,32 @@ import { ChatMetadataStore } from "./chat-metadata.js";
 import { GitCredentialStore, gitTarget, type GitTarget } from "./git-credentials.js";
 import { configure } from "@earendil-works/pi-durable";
 import { ModelSettingsError, modelSettingsFor } from "./model-settings.js";
+import { NotificationSettingsStore } from "./notification-settings.js";
+
+/** The longest reply a notification carries, so a long answer stays a summary. */
+const NOTIFICATION_BODY_LIMIT = 400;
+
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/**
+ * The final assistant text of a settled submission's answer entry, for the browser notification.
+ * Only a reply that ended cleanly with text counts: an aborted, errored, or tool-only answer has
+ * nothing to announce.
+ */
+function replyText(entry: { readonly model?: readonly unknown[] } | undefined): string {
+  const messages = Array.isArray(entry?.model) ? entry.model as unknown[] : [];
+  for (const message of [...messages].reverse()) {
+    const assistant = record(message);
+    if (assistant.role !== "assistant" || assistant.stopReason !== "stop") continue;
+    const parts = Array.isArray(assistant.content) ? assistant.content as unknown[] : [];
+    const text = parts.map((part) => record(part).type === "text" && typeof record(part).text === "string" ? record(part).text as string : "")
+      .filter(Boolean).join("\n").trim();
+    if (text) return text.length > NOTIFICATION_BODY_LIMIT ? `${text.slice(0, NOTIFICATION_BODY_LIMIT)}…` : text;
+  }
+  return "";
+}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Unexpected server error";
@@ -100,6 +126,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
   const allowedHosts = options.allowedHosts ?? [];
   const chatMetadata = new ChatMetadataStore(options.dataDir);
   const modelSettings = modelSettingsFor(harness);
+  const notificationSettings = new NotificationSettingsStore(options.dataDir);
   const send = (socket: WebSocket, event: ServerEvent) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(event));
   };
@@ -227,6 +254,24 @@ export function createApp(harness: Harness, staticDir: string, options: {
     next();
   });
   app.get("/api/auth/session", (_req, res) => res.json({ ok: true }));
+  // The "notify when a reply is ready" preference. Scope 0 is the global default; a bot's scope
+  // holds its own choice, and `inherit` clears it so the bot follows the global setting again.
+  app.get("/api/notification-settings", (req, res) => {
+    const scope = notificationScope(req.query.scope, res);
+    if (scope === undefined) return;
+    const settings = notificationSettings.get();
+    res.json({ settings, effective: scope === "global" ? settings.global : settings.bots[String(scope)] ?? settings.global });
+  });
+  app.put("/api/notification-settings", (req, res) => {
+    const scope = notificationScope(req.body?.scope, res);
+    if (scope === undefined) return;
+    try {
+      const value = notificationSettings.set(scope, req.body?.value);
+      res.json({ scope: scope === "global" ? 0 : scope, value });
+    } catch (error) {
+      res.status(400).json({ error: message(error) });
+    }
+  });
   app.get("/api/models", async (_req, res) => {
     try { res.json({ models: await modelSettings.discover() }); }
     catch (error) { res.status(502).json({ error: message(error) }); }
@@ -254,6 +299,24 @@ export function createApp(harness: Harness, staticDir: string, options: {
     }
     const id = Number(value);
     if (id !== 0 && !options.bots.resolve(id)) {
+      res.status(404).json({ error: "Bot not found" });
+      return undefined;
+    }
+    return id;
+  };
+  /**
+   * The scope of a notification preference. It shares the credential scope's shape — `0` is the
+   * global default and a bot id names a bot — but is validated on its own, because the global
+   * scope is a number here where the credential endpoints carry it as text.
+   */
+  const notificationScope = (value: unknown, res: express.Response): "global" | number | undefined => {
+    if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value))) {
+      res.status(400).json({ error: "Select a valid scope" });
+      return undefined;
+    }
+    const id = Number(value);
+    if (id === 0) return "global";
+    if (!options.bots.resolve(id)) {
       res.status(404).json({ error: "Bot not found" });
       return undefined;
     }
@@ -733,6 +796,10 @@ export function createApp(harness: Harness, staticDir: string, options: {
       await conversation.configure({ model }, context);
       const input = images.length ? [...(content.trim() ? [{ type: "text" as const, text: content }] : []), ...images] : content;
       const submission = await conversation.submit({ type: "input", content: input, requestId, whenBusy: "steer" }, context);
+      // A chat the user typed into may announce its finished reply; a routine's chat never does.
+      // The check runs when the submission settles, not now: a chat can be marked a routine's
+      // between the message and its answer.
+      watchForReply(bot, conversation.id, submission.id);
       res.status(202).json({ submissionId: submission.id });
     } catch (error) {
       next(error);
@@ -875,6 +942,39 @@ export function createApp(harness: Harness, staticDir: string, options: {
     socket.on("close", () => enqueue(async () => { if (watch) await watch.stop(); }));
     socket.on("error", (error) => console.error("WebSocket failed:", error));
   });
+  /**
+   * Watches one user-submitted run and, once it settles answered, tells every live browser that a
+   * reply is ready. Whether a notification actually shows is the browser's call: it knows whether
+   * any Teacup tab has focus. Each submission is announced at most once, and a chat that is no
+   * longer the user's — deleted, or marked as a routine's — stays quiet.
+   */
+  const announced = new Set<string>();
+  const watchForReply = (bot: Bot, conversationId: ConversationId, submissionId: import("@earendil-works/pi-durable").SubmissionId) => {
+    const key = `${conversationId}:${submissionId}`;
+    if (announced.has(key)) return;
+    announced.add(key);
+    // The wait is fire-and-forget: a failure here must never fail the user's message.
+    void (async () => {
+      try {
+        const handle = await harness.submission(submissionId, context);
+        if (!handle) return;
+        const settled = await handle.wait(context);
+        if (settled.status !== "done" || settled.answer === undefined) return;
+        // A routine chat stays quiet, even when a message was submitted through this endpoint.
+        const metadata = chatMetadata.get(conversationId);
+        if (!metadata || metadata.botId !== bot.id || metadata.isRoutine) return;
+        const entry = await harness.commit((tx) => tx.entry(settled.answer), context);
+        const event: ServerEvent = { type: "reply-ready", id: conversationId, botId: bot.id, body: replyText(entry) };
+        let sent = false;
+        for (const socket of sockets.clients) {
+          if (socket.readyState === WebSocket.OPEN) { send(socket, event); sent = true; }
+        }
+        if (!sent) console.warn(`A reply in chat ${conversationId} finished with no browser connected to notify.`);
+      } catch (error) {
+        console.error("Reply notification watch failed:", error);
+      }
+    })();
+  };
   if (options.routines && options.onRoutineRun) options.routines.setOnRun(options.onRoutineRun);
   return {
     app,
@@ -886,5 +986,6 @@ export function createApp(harness: Harness, staticDir: string, options: {
     broadcastStartupFailure,
     chatMetadata,
     closeChatMetadata: () => chatMetadata.close(),
+    closeNotificationSettings: () => notificationSettings.close(),
   };
 }

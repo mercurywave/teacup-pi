@@ -96,6 +96,7 @@ test("discovers models and applies persistent global and bot overrides to existi
     await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     opened.close();
     await new Promise<void>((resolve) => modelServer.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
@@ -195,6 +196,7 @@ test("starts the UI and chat storage without model configuration", async (t) => 
     await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     bots.close();
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -248,6 +250,7 @@ test("manages global and bot Git credentials through the authenticated settings 
     await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     opened.close();
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -295,6 +298,7 @@ test("pairs once, protects HTTP and WebSockets, and persists and revokes session
     await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     bots.close();
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -379,6 +383,7 @@ test("persists the soul and applies changes to system prompts in existing chats"
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     opened.close();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
@@ -446,6 +451,7 @@ test("browses workspace files read-only and refuses to leave the workspace", asy
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     bots.close();
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -522,6 +528,7 @@ test("uploads dropped files into the workspace without replacing what is there",
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     bots.close();
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -622,6 +629,7 @@ test("sends image attachments to the model and persists them in chat history", a
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     opened.close();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
@@ -710,6 +718,7 @@ test("synchronizes chats, runs coding tools, deduplicates messages and survives 
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     opened.close();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
@@ -835,6 +844,7 @@ test("creates the default bot, keeps per-bot state apart, and reports the bot se
     }
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     routines.close();
     close();
     await rm(dataDir, { recursive: true, force: true });
@@ -946,6 +956,112 @@ test("creates the default bot, keeps per-bot state apart, and reports the bot se
   assert.equal(routines.get(helperRoutine.id), undefined);
   const remaining = await (await fetch(`${base}/api/bots`, { headers })).json() as { bots: Array<{ id: number; chatCount: number; routineCount: number }> };
   assert.deepEqual(remaining.bots.map(({ id }) => id), [bot.id]);
+});
+
+test("announces finished replies of user chats and manages notification preferences", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-notify-"));
+  const model = createServer((_req, res) => {
+    const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const base = { id: "notify-test", object: "chat.completion.chunk", created: 1, model: "mock" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "Done." }, finish_reason: null }] }));
+    res.write(frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
+    res.end("data: [DONE]\n\n");
+  });
+  const modelPort = await listen(model);
+  const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${modelPort}/v1`, LLM_MODEL: "mock" });
+  const opened = await openDefaultHarness(config);
+  const { harness, bots } = opened;
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    for (const socket of app.sockets.clients) socket.terminate();
+    if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
+    app.closeNotificationSettings();
+    // Windows keeps a deleted file locked until its handle is released, so give the stores a
+    // moment before the data directory is removed.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    opened.close();
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  assert.equal((await fetch(`${base}/api/notification-settings?scope=0`)).status, 401);
+  const cookie = await pair(base, dataDir);
+  const headers = { Cookie: cookie, Origin: base, "Content-Type": "application/json" };
+
+  // The preferences start on the default, and only valid values are accepted.
+  assert.deepEqual(await (await fetch(`${base}/api/notification-settings?scope=0`, { headers })).json(), {
+    settings: { global: "inherit", bots: {} }, effective: "inherit",
+  });
+  assert.equal((await fetch(`${base}/api/notification-settings?scope=9999`, { headers })).status, 404);
+  assert.equal((await fetch(`${base}/api/notification-settings`, {
+    method: "PUT", headers, body: JSON.stringify({ scope: "0", value: "maybe" }),
+  })).status, 400);
+  assert.equal((await fetch(`${base}/api/notification-settings`, {
+    method: "PUT", headers, body: JSON.stringify({ scope: String(opened.bot.id), value: "maybe" }),
+  })).status, 400);
+  // A bot pins its own choice; `inherit` hands the decision back to the global setting.
+  assert.deepEqual(await (await fetch(`${base}/api/notification-settings`, {
+    method: "PUT", headers, body: JSON.stringify({ scope: String(opened.bot.id), value: "off" }),
+  })).json(), { scope: opened.bot.id, value: "off" });
+  assert.deepEqual(await (await fetch(`${base}/api/notification-settings?scope=${opened.bot.id}`, { headers })).json(), {
+    settings: { global: "inherit", bots: { [String(opened.bot.id)]: "off" } }, effective: "off",
+  });
+  assert.deepEqual(await (await fetch(`${base}/api/notification-settings`, {
+    method: "PUT", headers, body: JSON.stringify({ scope: String(opened.bot.id), value: "inherit" }),
+  })).json(), { scope: opened.bot.id, value: "inherit" });
+  assert.deepEqual(await (await fetch(`${base}/api/notification-settings?scope=${opened.bot.id}`, { headers })).json(), {
+    settings: { global: "inherit", bots: {} }, effective: "inherit",
+  });
+  assert.deepEqual(await (await fetch(`${base}/api/notification-settings`, {
+    method: "PUT", headers, body: JSON.stringify({ scope: "0", value: "off" }),
+  })).json(), { scope: 0, value: "off" });
+  assert.deepEqual(await (await fetch(`${base}/api/notification-settings?scope=${opened.bot.id}`, { headers })).json(), {
+    settings: { global: "off", bots: {} }, effective: "off",
+  });
+
+  // A live browser follows the chat and receives a reply-ready announcement for a user message.
+  const created = await fetch(`${base}/api/sessions`, { method: "POST", headers });
+  const { id } = await created.json() as { id: number };
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Cookie: cookie, Origin: base } });
+  // Only the announcements are counted: the live view streams a revision per progress commit.
+  const announcements: Array<Extract<ServerEvent, { type: "reply-ready" }>> = [];
+  const announced = new Promise<void>((resolve, reject) => {
+    const deadline = setTimeout(() => reject(new Error("No reply-ready announcement arrived")), 15000);
+    socket.on("message", (data) => {
+      const event = JSON.parse(String(data)) as ServerEvent;
+      if (event.type === "reply-ready") { announcements.push(event); clearTimeout(deadline); resolve(); }
+    });
+    socket.on("error", reject);
+  });
+  await new Promise<void>((resolve) => socket.once("open", resolve));
+  socket.send(JSON.stringify({ open: id, botId: opened.bot.id }));
+  const sent = await fetch(`${base}/api/sessions/${id}/messages`, {
+    method: "POST", headers, body: JSON.stringify({ content: "Hello", requestId: "notify-1" }),
+  });
+  assert.equal(sent.status, 202);
+  await announced;
+  const ready = announcements[0];
+  assert.equal(ready.id, id);
+  assert.equal(ready.botId, opened.bot.id);
+  assert.equal(ready.body, "Done.");
+
+  // A chat marked as a routine's never announces, even for a message submitted through the API.
+  app.chatMetadata.markRoutine(id, opened.bot.id);
+  const before = announcements.length;
+  const resent = await fetch(`${base}/api/sessions/${id}/messages`, {
+    method: "POST", headers, body: JSON.stringify({ content: "Hello again", requestId: "notify-2" }),
+  });
+  assert.equal(resent.status, 202);
+  const conversation = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
+  assert.ok(conversation);
+  await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(announcements.length, before, "a routine chat announced a reply");
+  socket.close();
 });
 
 test("keeps the shared workspace apart from each bot's private workspace", async (t) => {

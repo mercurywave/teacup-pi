@@ -91,6 +91,7 @@ test("supervises apps and proxies authenticated HTTP and WebSockets", async (t) 
     await manager.shutdown();
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
+    app.closeNotificationSettings();
     close();
     await rm(dataDir, { recursive: true, force: true });
   });
