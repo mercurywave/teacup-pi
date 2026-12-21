@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 import { NavLink, botHref, chatHref, navigate, parseRoute, routeHref, useRoute } from "./routing.js";
+import { replyNotification } from "./notifications.js";
 
 interface Snapshot {
   id: number;
@@ -386,10 +387,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [savingBotSettings, setSavingBotSettings] = useState(false);
   const [deleteBotOpen, setDeleteBotOpen] = useState(false);
   const [deletingBot, setDeletingBot] = useState(false);
-  // Browser notifications for finished replies, resolved from the global and per-bot preferences.
-  const [notifyGlobal, setNotifyGlobal] = useState<NotifyOnFinish>("inherit");
-  const [notifyBot, setNotifyBot] = useState<NotifyOnFinish | undefined>(undefined);
-  const [notifyDenied, setNotifyDenied] = useState(false);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const selectedRef = useRef<number | null>(null);
@@ -401,22 +398,14 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const chatsMenuRef = useRef<HTMLDivElement | null>(null);
   const newBotMenuRef = useRef<HTMLDivElement | null>(null);
   const botMenuRef = useRef<HTMLDivElement | null>(null);
-  // The bot the latest reply-ready event belongs to, and its final message, for the notification.
-  const notifyBotRef = useRef<number | null>(null);
-  const notifyBodyRef = useRef("");
+  const botsRef = useRef(bots);
+  botsRef.current = bots;
   // Whether the browser has already been asked for notification permission this session.
   const notifyRequested = useRef(false);
   const restoreComposerFocus = useRef(false);
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
   const touchScrollY = useRef<number | null>(null);
-
-  /**
-   * The chat's effective notification preference: the bot's own choice when it pinned one, and the
-   * global default otherwise. Only a chat the user typed into ever announces a reply, so routine
-   * chats stay out of this entirely.
-   */
-  const notifyEnabled = (notifyBot ?? notifyGlobal) !== "off";
 
   /**
    * Redirects wheel/touch scroll gestures that land outside a scrollable panel
@@ -702,14 +691,27 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               else { selectedRef.current = null; setSelected(null); setSnapshot(null); }
             }
           } else if (value.type === "reply-ready") {
-            // The server announces a finished reply of a chat the user started; the notification
-            // itself is the browser's call, made once the tab is known to be without focus.
-            notifyBotRef.current = value.botId;
-            notifyBodyRef.current = value.body;
-            if ("Notification" in window && Notification.permission === "default" && !notifyRequested.current) {
-              notifyRequested.current = true;
-              void Notification.requestPermission().then((permission) => { setNotifyDenied(permission !== "granted"); }).catch(() => {});
-            }
+            if (!("Notification" in window)) return;
+            const focused = document.hasFocus();
+            void request<{ settings: { global: NotifyOnFinish; bots: Record<string, NotifyOnFinish> } }>("/api/notification-settings?scope=0")
+              .then(async ({ settings }) => {
+                if (!active) return;
+                const candidate = replyNotification(value, botsRef.current, settings, focused || document.hasFocus());
+                if (!candidate) return;
+                if (Notification.permission === "default" && !notifyRequested.current) {
+                  notifyRequested.current = true;
+                  await Notification.requestPermission();
+                }
+                if (!active || document.hasFocus() || Notification.permission !== "granted") return;
+                const notification = new Notification(candidate.title, { body: candidate.body, tag: candidate.tag });
+                readChats.current.add(candidate.chatId);
+                notification.onclick = () => {
+                  window.focus();
+                  notification.close();
+                  window.location.assign(chatHref(candidate.bot.slug, candidate.chatId));
+                };
+              })
+              .catch((failure: unknown) => console.error("Could not show reply notification:", failure));
           } else if (value.type === "view" && value.id === selectedRef.current && (botIdRef.current === null || value.botId === botIdRef.current)) {
             // A view without a live run means this bot's chat is idle again; drop its sidebar dot.
             if (value.view.docs["pi.live"]?.run === undefined) {
@@ -767,60 +769,9 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     };
   }, [select, onUnauthorized]);
 
-  // The bot the next reply-ready event names, for the notification's title.
-  useEffect(() => { notifyBotRef.current = botId; }, [botId]);
-
-  // The notification preferences this bot has, and whether the browser will show notifications.
   useEffect(() => {
-    let active = true;
-    if (botId === null) return;
-    request<{ settings: { global: NotifyOnFinish; bots: Record<string, NotifyOnFinish> }; effective: NotifyOnFinish }>("/api/notification-settings?scope=0")
-      .then((result) => {
-        if (!active) return;
-        setNotifyGlobal(result.settings.global);
-        setNotifyBot(result.settings.bots[String(botId)]);
-      })
-      .catch(() => {});
-    setNotifyDenied(!("Notification" in window) || Notification.permission === "denied");
-    // A reply the user has not been told about yet still notifies when the tab loses focus.
-    if (notifyBotRef.current !== null) setSnapshot((current) => current ? { ...current } : current);
-    return () => { active = false; };
-    // The snapshot is re-read through its setter, so it is not a dependency here.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [botId]);
-
-  /**
-   * Shows the browser notification for a finished reply, when one is due. The event is taken only
-   * once the tab is known to be without focus: a user looking at Teacup right now does not need a
-   * notification, and the event then stays for the next focus loss. The chat counts as read while
-   * it is the one on screen and the window is focused, which is what stops the sidebar dot.
-   */
-  useEffect(() => {
-    if (page !== "chat" || selected === null) return;
-    if (document.hasFocus()) {
-      if (notifyEnabled) readChats.current.add(selected);
-      return;
-    }
-    if (!notifyEnabled) return;
-    const bot = bots.find((item) => item.id === notifyBotRef.current);
-    const chat = chats.find((item) => item.id === selected);
-    if (!bot || !chat) return;
-    readChats.current.add(selected);
-    if (!("Notification" in window) || Notification.permission !== "granted") return;
-    const title = `${bot.name} replied`;
-    const body = notifyBodyRef.current || chatLabel(chat);
-    notifyBodyRef.current = "";
-    try {
-      const notification = new Notification(title, { body, tag: `teacup-chat-${selected}` });
-      notification.onclick = () => {
-        window.focus();
-        notification.close();
-        gotoChat(selected);
-      };
-    } catch {
-      // A notification the browser refused is not worth a second attempt.
-    }
-  }, [snapshot, page, selected, bots, chats, notifyEnabled]);
+    if (page === "chat" && selected !== null && document.hasFocus()) readChats.current.add(selected);
+  }, [snapshot, page, selected]);
 
   useLayoutEffect(() => {
     const container = scrollRef.current;
@@ -1686,7 +1637,7 @@ function NotificationSettingsSection({ botId, botName }: { botId: number | null;
     </p>
     {error && <div className="error" role="alert">{error}</div>}
     {permission === "denied" && <p role="status">Your browser has blocked notifications for Teacup. Allow them in the browser's site settings to use this.</p>}
-    {permission === "default" && <p role="status">Your browser will ask for permission to show notifications the first time a reply finishes.</p>}
+    {permission === "default" && <p role="status">Your browser will ask for permission to show notifications when a reply finishes in the background.</p>}
     {permission === "unsupported" && <p role="status">This browser cannot show notifications.</p>}
     {value === null ? <p className="muted">Loading notification settings…</p> : (
       <form className="credential-form">

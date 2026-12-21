@@ -960,7 +960,15 @@ test("creates the default bot, keeps per-bot state apart, and reports the bot se
 
 test("announces finished replies of user chats and manages notification preferences", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-notify-"));
-  const model = createServer((_req, res) => {
+  let holdModel = false;
+  let modelWaiting = false;
+  let releaseModel: (() => void) | undefined;
+  const model = createServer(async (_req, res) => {
+    if (holdModel) {
+      holdModel = false;
+      modelWaiting = true;
+      await new Promise<void>((resolve) => { releaseModel = resolve; });
+    }
     const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
     const base = { id: "notify-test", object: "chat.completion.chunk", created: 1, model: "mock" };
     res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -976,6 +984,7 @@ test("announces finished replies of user chats and manages notification preferen
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   t.after(async () => {
+    releaseModel?.();
     for (const socket of app.sockets.clients) socket.terminate();
     if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
     await harness.close(BACKGROUND_CONTEXT);
@@ -1049,6 +1058,33 @@ test("announces finished replies of user chats and manages notification preferen
   assert.equal(ready.botId, opened.bot.id);
   assert.equal(ready.body, "Done.");
 
+  // Steers during one run are coalesced into a single announcement after the run becomes idle.
+  holdModel = true;
+  const first = await fetch(`${base}/api/sessions/${id}/messages`, {
+    method: "POST", headers, body: JSON.stringify({ content: "Work on this", requestId: "notify-steer-1" }),
+  });
+  assert.equal(first.status, 202);
+  await waitFor(() => modelWaiting, "held model response");
+  const steer = await fetch(`${base}/api/sessions/${id}/messages`, {
+    method: "POST", headers, body: JSON.stringify({ content: "Also do this", requestId: "notify-steer-2" }),
+  });
+  assert.equal(steer.status, 202);
+  const retry = await fetch(`${base}/api/sessions/${id}/messages`, {
+    method: "POST", headers, body: JSON.stringify({ content: "Also do this", requestId: "notify-steer-2" }),
+  });
+  assert.equal(retry.status, 202);
+  assert.deepEqual(await retry.json(), await steer.json());
+  assert.equal(announcements.length, 1, "announced while the model was still working");
+  assert.ok(releaseModel);
+  releaseModel();
+  await waitFor(() => announcements.length >= 2, "steered reply announcement");
+  const conversation = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
+  assert.ok(conversation);
+  await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(announcements.length, 2, "one run produced multiple announcements");
+  assert.equal(announcements[1].body, "Done.");
+
   // A chat marked as a routine's never announces, even for a message submitted through the API.
   app.chatMetadata.markRoutine(id, opened.bot.id);
   const before = announcements.length;
@@ -1056,8 +1092,6 @@ test("announces finished replies of user chats and manages notification preferen
     method: "POST", headers, body: JSON.stringify({ content: "Hello again", requestId: "notify-2" }),
   });
   assert.equal(resent.status, 202);
-  const conversation = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
-  assert.ok(conversation);
   await conversation.waitForIdle(BACKGROUND_CONTEXT);
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.equal(announcements.length, before, "a routine chat announced a reply");

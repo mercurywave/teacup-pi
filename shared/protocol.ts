@@ -72,8 +72,8 @@ export type ServerEvent =
   | { type: "startup-failure"; failure: string | null }
   | { type: "view"; id: number; botId: number; view: ConversationView }
   /**
-   * A run in a chat the user started — never a routine — finished while no Teacup tab had focus.
-   * The browser shows its own notification for it; the body is the bot's final message when it has one.
+   * A run in a chat the user started — never a routine — finished and the conversation is idle.
+   * The browser decides whether to notify; the body is the bot's final message when it has one.
    */
   | { type: "reply-ready"; id: number; botId: number; body: string }
   | { type: "error"; message: string };

@@ -807,9 +807,8 @@ export function createApp(harness: Harness, staticDir: string, options: {
       const input = images.length ? [...(content.trim() ? [{ type: "text" as const, text: content }] : []), ...images] : content;
       const submission = await conversation.submit({ type: "input", content: input, requestId, whenBusy: "steer" }, context);
       // A chat the user typed into may announce its finished reply; a routine's chat never does.
-      // The check runs when the submission settles, not now: a chat can be marked a routine's
-      // between the message and its answer.
-      watchForReply(bot, conversation.id, submission.id);
+      // The chat can be marked a routine's between the message and its answer.
+      watchForReply(bot, conversation, submission.id);
       res.status(202).json({ submissionId: submission.id });
     } catch (error) {
       next(error);
@@ -953,16 +952,17 @@ export function createApp(harness: Harness, staticDir: string, options: {
     socket.on("error", (error) => console.error("WebSocket failed:", error));
   });
   /**
-   * Watches one user-submitted run and, once it settles answered, tells every live browser that a
-   * reply is ready. Whether a notification actually shows is the browser's call: it knows whether
-   * any Teacup tab has focus. Each submission is announced at most once, and a chat that is no
-   * longer the user's — deleted, or marked as a routine's — stays quiet.
+   * Announces the latest answered user submission once the entire conversation is idle. Several
+   * messages can steer the same run, and a submission can settle before after-run work completes.
    */
   const announced = new Set<string>();
-  const watchForReply = (bot: Bot, conversationId: ConversationId, submissionId: import("@earendil-works/pi-durable").SubmissionId) => {
+  const latestSubmission = new Map<ConversationId, import("@earendil-works/pi-durable").SubmissionId>();
+  const watchForReply = (bot: Bot, conversation: Awaited<ReturnType<typeof requireBotConversation>>, submissionId: import("@earendil-works/pi-durable").SubmissionId) => {
+    const conversationId = conversation.id;
     const key = `${conversationId}:${submissionId}`;
     if (announced.has(key)) return;
     announced.add(key);
+    latestSubmission.set(conversationId, submissionId);
     // The wait is fire-and-forget: a failure here must never fail the user's message.
     void (async () => {
       try {
@@ -970,10 +970,13 @@ export function createApp(harness: Harness, staticDir: string, options: {
         if (!handle) return;
         const settled = await handle.wait(context);
         if (settled.status !== "done" || settled.answer === undefined) return;
+        await conversation.waitForIdle(context);
+        if (latestSubmission.get(conversationId) !== submissionId) return;
         // A routine chat stays quiet, even when a message was submitted through this endpoint.
         const metadata = chatMetadata.get(conversationId);
         if (!metadata || metadata.botId !== bot.id || metadata.isRoutine) return;
         const entry = await harness.commit((tx) => tx.entry(settled.answer), context);
+        if (latestSubmission.get(conversationId) !== submissionId) return;
         const event: ServerEvent = { type: "reply-ready", id: conversationId, botId: bot.id, body: replyText(entry) };
         let sent = false;
         for (const socket of sockets.clients) {
