@@ -278,6 +278,7 @@ export function App() {
       setError(failure instanceof Error ? failure.message : "Could not check session");
     } finally { setChecking(false); }
   }, []);
+  const onUnauthorized = useCallback(() => setAuthenticated(false), []);
 
   useEffect(() => { void checkSession(); }, [checkSession]);
 
@@ -301,7 +302,7 @@ export function App() {
     } finally { setChecking(false); }
   }
 
-  if (authenticated) return <Chat theme={theme} setTheme={setTheme} botId={botId} setBotId={setBotId} onUnauthorized={() => setAuthenticated(false)} />;
+  if (authenticated) return <Chat theme={theme} setTheme={setTheme} botId={botId} setBotId={setBotId} onUnauthorized={onUnauthorized} />;
   return <main className="pair-page"><div className="pair-card">
     <img className="brand-icon" src="/teacup.svg" alt="" />
     <h1>Welcome to Teacup</h1>
@@ -751,7 +752,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       socket.onclose = () => {
         if (!active) return;
         setConnected(false);
-        setSnapshot(null);
         timer = setTimeout(() => {
           void fetch("/api/auth/session").then((response) => {
             if (!active) return;
@@ -1317,6 +1317,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             <button type="button" className="chat-new" title="New chat" aria-label="New chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /></button>
           </div>
           <div className="chat-header-right">
+            {!connected && snapshot && <span className="muted" role="status">Reconnecting…</span>}
             {activeBot && <span className="chat-header-bot-wrap">
               <BotAvatar bot={activeBot} />
               <span className="chat-header-bot">{activeBot.name}</span>

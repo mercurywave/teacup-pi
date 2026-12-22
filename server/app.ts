@@ -898,6 +898,21 @@ export function createApp(harness: Harness, staticDir: string, options: {
     });
   });
   sockets.on("connection", (socket) => {
+    let awaitingPong = false;
+    socket.on("pong", () => { awaitingPong = false; });
+    const heartbeat = setInterval(() => {
+      if (awaitingPong) {
+        console.warn("Live WebSocket heartbeat timed out; closing connection.");
+        socket.terminate();
+        return;
+      }
+      if (socket.readyState === WebSocket.OPEN) {
+        awaitingPong = true;
+        socket.ping();
+      }
+    }, 25_000);
+    heartbeat.unref();
+    socket.once("close", () => clearInterval(heartbeat));
     let bot = defaultBot;
     let watch: Awaited<ReturnType<Awaited<ReturnType<typeof requireBotConversation>>["watch"]>> | undefined;
     let operations = Promise.resolve();

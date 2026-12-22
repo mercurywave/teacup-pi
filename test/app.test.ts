@@ -405,6 +405,51 @@ test("pairs once, protects HTTP and WebSockets, and persists and revokes session
   })).status, 429);
 });
 
+test("keeps live connections active and terminates an unresponsive peer", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-heartbeat-"));
+  const { harness, bots } = await openDefaultHarness(readConfig({ DATA_DIR: dataDir }));
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    t.mock.timers.reset();
+    for (const socket of app.sockets.clients) socket.terminate();
+    await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
+    app.closeNotificationSettings();
+    bots.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const cookie = await pair(base, dataDir);
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const healthy = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Origin: base, Cookie: cookie } });
+  await once(healthy, "open");
+  const healthyServerSocket = [...app.sockets.clients][0];
+  assert.ok(healthyServerSocket);
+  const silent = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Origin: base, Cookie: cookie }, autoPong: false });
+  await once(silent, "open");
+  let pings = 0;
+  healthy.on("ping", () => { pings++; });
+  const firstPing = once(healthy, "ping");
+  const firstPong = once(healthyServerSocket, "pong");
+  const silentPing = once(silent, "ping");
+  t.mock.timers.tick(24_999);
+  assert.equal(pings, 0);
+  t.mock.timers.tick(1);
+  await Promise.all([firstPing, firstPong, silentPing]);
+  const secondPing = once(healthy, "ping");
+  const secondPong = once(healthyServerSocket, "pong");
+  const silentClosed = once(silent, "close");
+  t.mock.timers.tick(25_000);
+  await Promise.all([secondPing, secondPong, silentClosed]);
+  assert.equal(pings, 2);
+  assert.equal(healthy.readyState, WebSocket.OPEN);
+  healthy.close();
+  await once(healthy, "close");
+  t.mock.timers.tick(25_000);
+});
+
 test("persists the soul and applies changes to system prompts in existing chats", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-soul-"));
   const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
