@@ -830,7 +830,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     const id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     void sendMessage({ id, chatId: selected, content: draft, images });
   }
-  async function attachImages(files: FileList | null) {
+  async function attachImages(files: FileList | readonly File[] | null) {
     if (!files?.length) return;
     const selectedFiles = Array.from(files);
     if (images.length + selectedFiles.length > MAX_IMAGES
@@ -847,6 +847,15 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     }
     catch (failure) { setError(failure instanceof Error ? failure.message : "Could not read images"); }
     finally { setReadingImages(false); }
+  }
+  function pasteImages(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(event.clipboardData.items)
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (!files.length) return;
+    event.preventDefault();
+    void attachImages(files);
   }
   async function loadEarlier() {
     if (!snapshot?.entries.length || loadingHistory) return;
@@ -1386,7 +1395,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             </div>}
         </div>
         {selected !== null && <div className="composer-wrap"><form className="composer" onSubmit={submit}>
-          <textarea ref={composerRef} aria-label="Message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Ask anything, or describe a task…" rows={3} disabled={Boolean(pending)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+          <textarea ref={composerRef} aria-label="Message" value={draft} onChange={(event) => setDraft(event.target.value)} onPaste={pasteImages} placeholder="Ask anything, or describe a task…" rows={3} disabled={Boolean(pending)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
           {images.length > 0 && <div className="attachments">{images.map((image, index) => <div className="attachment" key={`${image.name}-${index}`}><img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} /><button type="button" aria-label={`Remove ${image.name}`} disabled={Boolean(pending) || readingImages} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={14} /></button></div>)}</div>}
           <input ref={imageInputRef} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden onChange={(event) => { void attachImages(event.target.files); event.target.value = ""; }} />
           <div className="composer-actions"><div><button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button><span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span></div><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected}><span>Send</span><Send size={13} /></button>}</div></div>
