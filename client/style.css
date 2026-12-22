@@ -1367,6 +1367,55 @@ a.theme-toggle {
     cursor: pointer
 }
 
+.turn-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px
+}
+
+.turn-stats {
+    position: relative;
+    display: inline-flex;
+    align-items: center
+}
+
+.turn-stats-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 6px;
+    padding: 2px;
+    color: #80877a;
+    background: none;
+    border: 0;
+    cursor: help
+}
+
+.turn-stats-tooltip {
+    position: absolute;
+    z-index: 20;
+    left: 50%;
+    bottom: calc(100% + 8px);
+    width: 210px;
+    transform: translateX(-50%);
+    display: none;
+    flex-direction: column;
+    gap: 3px;
+    padding: 9px 10px;
+    border: 1px solid #d8d4c8;
+    border-radius: 8px;
+    background: #fffefa;
+    box-shadow: 0 8px 24px rgb(56 62 51 / 14%);
+    color: #596052;
+    font-size: 12px;
+    line-height: 1.35
+}
+
+.turn-stats:hover .turn-stats-tooltip,
+.turn-stats:focus-within .turn-stats-tooltip {
+    display: flex
+}
+
 .tool-result pre,
 .tool-live pre {
     white-space: pre-wrap;
@@ -1812,6 +1861,18 @@ a.theme-toggle {
 
 :root[data-theme="dark"] header {
     border-color: #30352f
+}
+
+:root[data-theme="dark"] .turn-history-toggle,
+:root[data-theme="dark"] .turn-stats-button {
+    color: #adb5a7
+}
+
+:root[data-theme="dark"] .turn-stats-tooltip {
+    background: #262a24;
+    border-color: #41483d;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+    color: #d4d8cf
 }
 
 :root[data-theme="dark"] .chat-title-edit {

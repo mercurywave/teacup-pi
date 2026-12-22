@@ -4,6 +4,7 @@ import ReactMarkdown from "react-markdown";
 import { ChevronRight, File as FileIcon } from "lucide-react";
 import remarkGfm from "remark-gfm";
 import {
+  Activity,
   ArrowLeft,
   ArrowRight,
   Bot as BotIcon,
@@ -2100,7 +2101,7 @@ function FilePreview({ file, path, workspacePath, loading, error, onBack }: { fi
 export function Thread({ entries, busy, partial, bot }: { entries: EntryRecord[]; busy: boolean; partial: string; bot?: BotSummary }) {
   const blocks: Array<
     | { type: "entry"; key: string; node: React.ReactNode }
-    | { type: "turn"; key: string; texts: string[]; calls: TurnBlock["calls"]; results: TurnBlock["results"] }
+    | { type: "turn"; key: string; texts: string[]; calls: TurnBlock["calls"]; results: TurnBlock["results"]; stats: TurnStats }
   > = [];
   let turn: Extract<typeof blocks[number], { type: "turn" }> | null = null;
   const closeTurn = () => { if (turn) { blocks.push(turn); turn = null; } };
@@ -2121,12 +2122,13 @@ export function Thread({ entries, busy, partial, bot }: { entries: EntryRecord[]
       // A user message closes the current agent turn and starts a fresh one.
       closeTurn();
       blocks.push({ type: "entry", key: `entry-${entry.id}`, node: <Entry entry={entry} bot={bot} /> });
-      turn = { type: "turn", key: `turn-${entry.id}`, texts: [], calls: [], results: [] };
+      turn = { type: "turn", key: `turn-${entry.id}`, texts: [], calls: [], results: [], stats: emptyTurnStats() };
     } else if (assistantMessages.length || toolResults.length) {
-      turn ??= { type: "turn", key: `turn-${entry.id}`, texts: [], calls: [], results: [] };
+      turn ??= { type: "turn", key: `turn-${entry.id}`, texts: [], calls: [], results: [], stats: emptyTurnStats() };
       for (const message of assistantMessages) {
         const content = text(message.content) || message.errorMessage || "";
         if (content) turn.texts.push(content);
+        addAssistantStats(turn.stats, message);
       }
       turn.calls.push(...calls);
       for (const message of toolResults) {
@@ -2181,7 +2183,51 @@ type TurnBlock = {
   calls: Array<{ id: string; name: string }>;
   /** The tool results, in order, paired to calls by call id where possible. */
   results: Array<{ callId: string; error: boolean; name: string; output: string }>;
+  stats: TurnStats;
 };
+
+type TurnStats = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning: number;
+  totalTokens: number;
+  cost: number;
+  durationMs: number;
+  responses: number;
+};
+
+function emptyTurnStats(): TurnStats {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0, cost: 0, durationMs: 0, responses: 0 };
+}
+
+function numberValue(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function addAssistantStats(stats: TurnStats, message: unknown): void {
+  if (!message || typeof message !== "object") return;
+  const messageRecord = message as Record<string, unknown>;
+  const usage = messageRecord.usage && typeof messageRecord.usage === "object" ? messageRecord.usage as Record<string, unknown> : null;
+  if (!usage) return;
+  stats.input += numberValue(usage.input);
+  stats.output += numberValue(usage.output);
+  stats.cacheRead += numberValue(usage.cacheRead);
+  stats.cacheWrite += numberValue(usage.cacheWrite);
+  stats.reasoning += numberValue(usage.reasoning);
+  stats.totalTokens += numberValue(usage.totalTokens);
+  const cost = usage.cost && typeof usage.cost === "object" ? usage.cost as Record<string, unknown> : null;
+  stats.cost += numberValue(cost?.total);
+  stats.durationMs += numberValue(messageRecord.durationMs);
+  stats.responses++;
+}
+
+function formatCompact(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 0 : 1)}m`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}k`;
+  return String(Math.round(value));
+}
 
 function TurnView({ block, bot }: { block: TurnBlock; bot?: BotSummary }) {
   const [expanded, setExpanded] = useState(false);
@@ -2207,12 +2253,36 @@ function TurnView({ block, bot }: { block: TurnBlock; bot?: BotSummary }) {
       {expanded ? "Hide history" : steps.length === 1 ? "1 step" : `${steps.length} steps`}
     </button>
   ) : undefined;
+  const stats = block.stats;
+  const statsAvailable = stats.responses > 0;
+  const durationSeconds = stats.durationMs / 1000;
+  const tokensPerSecond = durationSeconds > 0 ? stats.output / durationSeconds : null;
+  const cacheHit = stats.input + stats.cacheRead > 0 ? stats.cacheRead / (stats.input + stats.cacheRead) : null;
+  const statsControl = statsAvailable ? (
+    <span className="turn-stats">
+      <button type="button" className="turn-stats-button" aria-label="Turn processing statistics">
+        <Activity size={13} />
+      </button>
+      <span className="turn-stats-tooltip" role="tooltip">
+        <strong>Processing</strong>
+        <span>{formatCompact(stats.totalTokens || stats.input + stats.output + stats.cacheRead + stats.cacheWrite)} total tokens</span>
+        <span>{formatCompact(stats.output)} output{stats.reasoning > 0 ? ` (${formatCompact(stats.reasoning)} reasoning)` : ""}</span>
+        {tokensPerSecond !== null && <span>{tokensPerSecond.toFixed(1)} tokens/sec output</span>}
+        {cacheHit !== null && <span>{Math.round(cacheHit * 100)}% cache read rate</span>}
+        {stats.cacheRead > 0 && <span>{formatCompact(stats.cacheRead)} cached input tokens</span>}
+        {stats.cacheWrite > 0 && <span>{formatCompact(stats.cacheWrite)} cached write tokens</span>}
+        {stats.durationMs > 0 && <span>{durationSeconds < 10 ? `${durationSeconds.toFixed(1)}s` : `${(durationSeconds / 60).toFixed(1)}m`} duration</span>}
+        {stats.cost > 0 && <span>${stats.cost.toFixed(stats.cost < 0.01 ? 4 : 3)} estimated cost</span>}
+      </span>
+    </span>
+  ) : undefined;
+  const turnAction = statsAvailable || toggle ? <span className="turn-actions">{toggle}{statsControl}</span> : undefined;
   // The history lives inside the message, right below the bot name, so it reads as part of the turn.
   // A turn with nothing to show at all renders no message, not an empty bubble.
   if (!hidden && latest === undefined) return null;
   return <div className="agent-turn">
     {hiddenTexts.map((content, index) => <Message key={index} role="assistant" content={content} bot={bot} />)}
-    <Message role="assistant" content={latest ?? ""} bot={bot} action={toggle}>{history}</Message>
+    <Message role="assistant" content={latest ?? ""} bot={bot} action={turnAction}>{history}</Message>
   </div>;
 }
 
