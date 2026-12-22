@@ -382,6 +382,20 @@ export function createApp(harness: Harness, staticDir: string, options: {
     plugins: options.plugins?.list() ?? [],
     error: options.plugins?.registryError,
   }));
+  app.post("/api/plugins/:id/restart", async (req, res, next) => {
+    if (!options.plugins) {
+      res.status(503).json({ error: "The app supervisor is unavailable." });
+      return;
+    }
+    try {
+      await options.plugins.command("restart", req.params.id);
+      res.json({ plugins: options.plugins.list() });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.startsWith("Unknown plugin:")) res.status(404).json({ error: message });
+      else next(error);
+    }
+  });
   app.get("/api/startup-failure", async (_req, res) => {
     const failure = await (options.getStartupFailure?.() ?? Promise.resolve(null));
     res.json({ failure });

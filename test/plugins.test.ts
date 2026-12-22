@@ -163,8 +163,13 @@ server.listen(Number(process.env.PORT), process.env.HOST, () => console.log("rea
   const [message] = await once(socket, "message");
   assert.deepEqual(JSON.parse(String(message)), { url: "/apps/my-app/ws", cookie: "app_cookie=ok" });
   const closed = once(socket, "close");
-  assert.equal((await fetch(`${base}/api/auth/logout`, { method: "POST", headers })).status, 200);
+  socket.close();
   await closed;
+  const restarted = await fetch(`${base}/api/plugins/my-app/restart`, { method: "POST", headers });
+  assert.equal(restarted.status, 200);
+  const restartedStatus = (await restarted.json() as { plugins: Array<{ status: string }> }).plugins[0].status;
+  assert.ok(restartedStatus === "starting" || restartedStatus === "running");
+  assert.equal((await fetch(`${base}/api/auth/logout`, { method: "POST", headers })).status, 200);
 
   await pluginControlRequest(dataDir, "restart", "my-app");
   await waitFor(() => manager.list()[0]?.status === "running");

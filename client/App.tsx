@@ -351,6 +351,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [pluginError, setPluginError] = useState("");
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(route.plugin);
   const [pluginReload, setPluginReload] = useState(0);
+  const [pluginRestarting, setPluginRestarting] = useState(false);
   // The bot whose apps dropdown is open, null when none is.
   const [botAppsOpen, setBotAppsOpen] = useState<number | null>(null);
   // Where the open menu is drawn, measured from its toggle: the menu is fixed to the viewport so
@@ -1137,6 +1138,20 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   }, [route.fileScope]);
 
   const plugin = plugins.find((item) => item.id === selectedPlugin);
+  const restartPlugin = async () => {
+    if (!plugin || pluginRestarting) return;
+    setPluginRestarting(true);
+    try {
+      const result = await post<{ plugins: PluginStatus[] }>(`/api/plugins/${encodeURIComponent(plugin.id)}/restart`);
+      setPlugins(result.plugins);
+      setPluginError("");
+      setPluginReload((value) => value + 1);
+    } catch (failure) {
+      setPluginError(failure instanceof Error ? failure.message : "Could not restart app");
+    } finally {
+      setPluginRestarting(false);
+    }
+  };
   const selectedChat = chats.find((chat) => chat.id === selected);
   const selectedTitle = selectedChat ? chatLabel(selectedChat) : selected === null ? "Welcome to Teacup" : `Chat ${selected}`;
   const activeBot = bots.find((bot) => bot.id === botId);
@@ -1521,6 +1536,9 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               aria-label={`Open ${plugin.name} in a new tab`}
             ><ExternalLink size={15} /></a>}
             {plugin?.status === "running" && <button onClick={() => setPluginReload((value) => value + 1)}>Reload</button>}
+            {plugin && <button onClick={() => void restartPlugin()} disabled={pluginRestarting}>
+              {pluginRestarting ? "Restarting…" : "Restart"}
+            </button>}
           </span>
         </header>
         {!plugin ? <p className="plugin-message">This app is no longer registered.</p> : plugin.status !== "running"

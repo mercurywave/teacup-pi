@@ -642,7 +642,7 @@ button:disabled {
     justify-content: space-between
 }
 
-/* The app header holds its reload button and the new-tab link side by side at the right. */
+/* The app header holds its reload/restart controls and the new-tab link at the right. */
 .plugin-header-actions {
     display: flex;
     align-items: center;
