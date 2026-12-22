@@ -368,13 +368,12 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [uploadCount, setUploadCount] = useState(0);
   const [uploadError, setUploadError] = useState("");
   const [expandedDirectories, setExpandedDirectories] = useState<Set<string>>(new Set([""]));
-  const [openFile, setOpenFile] = useState<string | null>(route.filePath);
   const [fileContent, setFileContent] = useState<FileContent | null>(null);
   const [fileContentError, setFileContentError] = useState("");
   const [fileContentLoading, setFileContentLoading] = useState(false);
   const [fileRequestPath, setFileRequestPath] = useState<string | null>(null);
-  // The path whose preview is in flight, so a response that lands after navigating away is dropped.
-  const fileRequestRef = useRef<string | null>(null);
+  // Identifies the preview in flight, so a response that lands after navigating away is dropped.
+  const fileRequestRef = useRef<symbol | null>(null);
   const [startupFailure, setStartupFailure] = useState<string | null>(null);
   const [retryingStartup, setRetryingStartup] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -548,9 +547,9 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
 
   /** Previews one file. A path the server refuses — outside the workspace, a directory — is an error. */
   const openFileAt = useCallback(async (path: string) => {
-    setOpenFile(path);
     setFileRequestPath(path);
-    fileRequestRef.current = path;
+    const requestId = Symbol();
+    fileRequestRef.current = requestId;
     setFileContent(null);
     setFileContentError("");
     setFileContentLoading(true);
@@ -558,11 +557,11 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       const query = fileScope === "shared" ? "scope=shared" : botIdRef.current === null ? "" : `bot=${botIdRef.current}`;
       const result = await request<FileContent>(`/api/files/content?path=${encodeURIComponent(path)}&${query}`);
       // A slower response for a file the user has already navigated away from is dropped.
-      if (fileRequestRef.current === path) setFileContent(result);
+      if (fileRequestRef.current === requestId) setFileContent(result);
     } catch (failure) {
-      if (fileRequestRef.current === path) setFileContentError(failure instanceof Error ? failure.message : "Could not read that file");
+      if (fileRequestRef.current === requestId) setFileContentError(failure instanceof Error ? failure.message : "Could not read that file");
     } finally {
-      if (fileRequestRef.current === path) {
+      if (fileRequestRef.current === requestId) {
         fileRequestRef.current = null;
         setFileContentLoading(false);
       }
@@ -660,7 +659,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       : list.bots.find((bot) => bot.slug === named)?.id ?? (current === null ? list.activeBotId : list.bots[0]?.id ?? null);
     botIdRef.current = next;
     setBotId(next);
-    navigate(botHref(list.bots.find((bot) => bot.id === next)?.slug), true);
+    const currentRoute = parseRoute(location.pathname, location.search);
+    if (currentRoute.page !== "files" || (named !== null && !list.bots.some((bot) => bot.slug === named))) {
+      navigate(botHref(list.bots.find((bot) => bot.id === next)?.slug), true);
+    }
   }, [setBotId]);
 
   useEffect(() => {
@@ -900,28 +902,31 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   /** Closes the open file preview, returning the browser to its tree with the same expansion. */
   function closeFile() {
     fileRequestRef.current = null;
-    setOpenFile(null);
     setFileRequestPath(null);
     setFileContent(null);
     setFileContentError("");
+    setFileContentLoading(false);
   }
+
+  const routeBotId = bots.find((bot) => bot.slug === route.botSlug)?.id;
 
   /** The file the URL names is the preview the files page shows, once its workspace is in view. */
   useEffect(() => {
     if (page !== "files") return;
+    if (fileScope !== route.fileScope) return;
+    if (fileScope === "agent" && route.botSlug !== null && routeBotId !== botId) return;
     if (route.filePath === null) {
-      if (openFile !== null) closeFile();
+      closeFile();
       return;
     }
-    if (route.filePath === openFile) return;
     void openFileAt(route.filePath);
-  }, [page, route.filePath, openFile, openFileAt]);
+    return () => { fileRequestRef.current = null; };
+  }, [page, route.filePath, route.fileScope, route.botSlug, routeBotId, fileScope, botId, openFileAt]);
 
   /** Previews a file and moves the URL to it, so a file can be shared or returned to. */
   const previewFile = useCallback((path: string) => {
-    void openFileAt(path);
     navigate(routeHref({ page: "files", botSlug: bots.find((bot) => bot.id === botIdRef.current)?.slug ?? null, chat: null, plugin: null, fileScope, filePath: path }));
-  }, [openFileAt, fileScope, bots]);
+  }, [fileScope, bots]);
 
   /**
    * The bot the URL names, applied when the bot list arrives: a back/forward or a deep link that
@@ -931,10 +936,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     const slug = route.botSlug;
     if (slug === null || !bots.length) return;
     const named = bots.find((bot) => bot.slug === slug);
-    if (named && named.id !== botIdRef.current) chooseBot(named.id);
+    if (named && named.id !== botIdRef.current) chooseBot(named.id, page !== "files");
     // chooseBot reads state through refs and the bots list above, so it is safe to omit here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route.botSlug, bots]);
+  }, [route.botSlug, bots, page]);
 
   /**
    * The quick + on a sidebar bot: switches to that bot and starts a fresh chat for it. The chat is
@@ -955,7 +960,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   }
 
   /** Switching the sidebar to another bot: the sessions event that follows loads its chat. */
-  function chooseBot(id: number) {
+  function chooseBot(id: number, navigateToChat = true) {
     if (id === botId) return;
     selectedRef.current = null;
     botIdRef.current = id;
@@ -966,7 +971,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     setChatsOpen(false);
     setEditingTitle(false);
     // The slug the bot list carries is what the URL names; the id is not known yet on first load.
-    navigate(botHref(bots.find((bot) => bot.id === id)?.slug));
+    if (navigateToChat) navigate(botHref(bots.find((bot) => bot.id === id)?.slug));
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ open: 0, botId: id }));
   }
@@ -1512,12 +1517,12 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           return next;
         })}
         onOpenFile={previewFile}
-        onBackToTree={() => closeFile()}
+        onBackToTree={() => navigate(routeHref({ page: "files", botSlug: route.botSlug, chat: null, plugin: null, fileScope, filePath: null }))}
         onRetry={() => void loadFiles()}
         onDropFiles={(files) => void uploadFiles(files)}
         uploading={uploadCount > 0}
         uploadError={uploadError}
-        file={openFile === null ? null : fileContent}
+        file={fileContent}
         filePath={fileRequestPath}
         workspacePath={fileTree?.directory ?? null}
         fileLoading={fileContentLoading}

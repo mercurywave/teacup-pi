@@ -21,4 +21,26 @@ test("bot app routes preserve the bot and app IDs in their URL", () => {
     fileScope: "agent",
     filePath: null,
   });
+
+});
+
+test("file routes round-trip nested paths and URL-special characters", () => {
+  for (const [botSlug, fileScope, filePath, expected] of [
+    ["research-helper", "agent", "notes/deep/plan #1?.md", "/research-helper/files/notes/deep/plan%20%231%3F.md"],
+    [null, "agent", "notes/plan.md", "/files/notes/plan.md"],
+    [null, "shared", "notes/plan.md", "/files/shared/notes/plan.md"],
+    ["research-helper", "agent", "shared/plan.md", "/research-helper/files/shared/plan.md?scope=agent"],
+    [null, "agent", "shared", "/files/shared?scope=agent"],
+  ] as const) {
+    const route = { page: "files", botSlug, chat: null, plugin: null, fileScope, filePath } as const;
+    const href = routeHref(route);
+    assert.equal(href, expected);
+    const url = new URL(href, "http://localhost");
+    assert.deepEqual(parseRoute(url.pathname, url.search), route);
+  }
+});
+
+test("file tree routes do not select a file", () => {
+  assert.equal(parseRoute("/research-helper/files").filePath, null);
+  assert.equal(parseRoute("/files/shared").filePath, null);
 });

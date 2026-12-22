@@ -43,9 +43,9 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (first !== undefined && APP_SEGMENTS.has(first)) {
     switch (first) {
       case "files": {
-        const scope = rest[0] === "shared" ? "shared" : "agent";
-        const path = rest[scope === "shared" ? 1 : 0];
-        return { page: "files", botSlug: null, chat: null, plugin: null, fileScope: scope, filePath: path ?? null };
+        const scope = rest[0] === "shared" && new URLSearchParams(search).get("scope") !== "agent" ? "shared" : "agent";
+        const path = rest.slice(scope === "shared" ? 1 : 0).join("/");
+        return { page: "files", botSlug: null, chat: null, plugin: null, fileScope: scope, filePath: path || null };
       }
       case "plugins":
         return { page: "plugin", botSlug: null, chat: null, plugin: rest[0] ?? null, fileScope: "agent", filePath: null };
@@ -70,9 +70,9 @@ export function parseRoute(pathname: string, search = ""): Route {
     case "plugins":
       return { page: "plugin", botSlug, chat: null, plugin: rest[1] ?? null, fileScope: "agent", filePath: null };
     case "files": {
-      const scope = rest[1] === "shared" ? "shared" : "agent";
-      const path = rest[scope === "shared" ? 2 : 1];
-      return { page: "files", botSlug, chat: null, plugin: null, fileScope: scope, filePath: path ?? null };
+      const scope = rest[1] === "shared" && new URLSearchParams(search).get("scope") !== "agent" ? "shared" : "agent";
+      const path = rest.slice(scope === "shared" ? 2 : 1).join("/");
+      return { page: "files", botSlug, chat: null, plugin: null, fileScope: scope, filePath: path || null };
     }
     default:
       return { page: "chat", botSlug, chat, plugin: null, fileScope: "agent", filePath: null };
@@ -88,15 +88,18 @@ function numeric(value: string | undefined): number | null {
 /** Builds the href for a route. Every segment is encoded, so file paths pass through untouched. */
 export function routeHref(route: Route): string {
   switch (route.page) {
-    case "files":
+    case "files": {
+      const path = route.filePath ? `/${route.filePath.split("/").map(encodeURIComponent).join("/")}` : "";
       // The shared workspace outlives any bot, so it keeps its app-level address; an agent's
       // workspace lives under the bot its button was pressed for.
       if (route.fileScope === "shared") {
-        return `/files/shared${route.filePath ? `/${encodeURI(route.filePath)}` : ""}`;
+        return `/files/shared${path}`;
       }
+      const scopeQuery = route.filePath?.split("/")[0] === "shared" ? "?scope=agent" : "";
       return route.botSlug
-        ? `${botHref(route.botSlug)}/files${route.filePath ? `/${encodeURI(route.filePath)}` : ""}`
-        : `/files${route.filePath ? `/${encodeURI(route.filePath)}` : ""}`;
+        ? `${botHref(route.botSlug)}/files${path}${scopeQuery}`
+        : `/files${path}${scopeQuery}`;
+    }
     case "plugin":
       // An app belongs to a bot when its address names one; otherwise it is application-level.
       if (route.botSlug) {
@@ -158,7 +161,7 @@ export function useRoute(): Route {
  * a URL is being corrected rather than moved to — like dropping a chat id the server never had.
  */
 export function navigate(pathname: string, replace = false) {
-  if (pathname === location.pathname) return;
+  if (pathname === location.pathname + location.search) return;
   (replace ? history.replaceState : history.pushState).call(history, null, "", pathname);
 }
 
