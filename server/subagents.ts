@@ -39,7 +39,11 @@ function answerText(entry: EntryRecord | undefined): string {
   return parts.join("\n").trim();
 }
 
-export function createSubagentExtension(defaultWorkspace: string, associateChild: (parentId: number, childId: number) => void): Extension {
+export function createSubagentExtension(
+  defaultWorkspace: string,
+  associateChild: (parentId: number, childId: number) => void,
+  codeModeExtension: Extension,
+): Extension {
   const SubagentRoleSchema = oneOf(["general", "explorer", "reviewer", "tester"] as const);
   const Subagent = defineTool({
     name: "subagent",
@@ -60,11 +64,16 @@ export function createSubagentExtension(defaultWorkspace: string, associateChild
       const role: SubagentRole = args.role ?? "general";
       const parentAgent = await api.agent(context);
       const workspace = parentAgent.cwd ?? defaultWorkspace;
+      const extensions = {
+        remove: parentAgent.extensions.some((extension) => extension.name === codeModeExtension.name)
+          ? [Subagent]
+          : [Subagent, codeModeExtension],
+      };
 
       const child = await api.commit(async (tx) => {
         const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
         if (existing !== undefined) {
-          await configure(tx, existing.id, { cwd: workspace, model: parentAgent.model ?? null });
+          await configure(tx, existing.id, { cwd: workspace, model: parentAgent.model ?? null, extensions });
           return existing.id;
         }
 
@@ -80,7 +89,7 @@ export function createSubagentExtension(defaultWorkspace: string, associateChild
             "Do not delegate to another sub-agent.",
             "Return a concise, evidence-based result to the parent agent.",
           ].join("\n\n"),
-          extensions: { remove: [Subagent] },
+          extensions,
         });
         return created.id;
       }, context);

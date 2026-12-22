@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { formatSkillsForPrompt, loadSkills } from "@earendil-works/pi-coding-agent";
 import { configure, createRegistry, defineExtension, Harness, section, type Cursor } from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import type { Config } from "./config.js";
 import { sharedWorkspace, type Bot, type BotPaths, DEFAULT_BOT_NAME, DEFAULT_BOT_SLUG } from "./bots.js";
 import { initializeSoul, readSoul } from "./soul.js";
@@ -66,10 +68,14 @@ export async function openHarness(
   ]);
   const modelSettings = new ModelSettingsService(config);
   const model = modelSettings.reference(bot.id);
+  const initialSettings = modelSettings.effective(bot.id);
   const chatMetadata = new ChatMetadataStore(config.dataDir);
   const registry = createRegistry();
+  const codeModeSandbox = new CodemodeSandbox();
+  const codeModeExtension = createCodemodeExtension({ sandbox: codeModeSandbox });
   registry.install(CodingTools);
-  registry.install(createSubagentExtension(paths.workspace, (parent, child) => chatMetadata.associateChild(parent, child)));
+  registry.install(codeModeExtension);
+  registry.install(createSubagentExtension(paths.workspace, (parent, child) => chatMetadata.associateChild(parent, child), codeModeExtension));
   if (options.routines) registry.install(options.routines.extension(bot));
   registry.install(defineExtension({
     name: "skills",
@@ -98,19 +104,30 @@ export async function openHarness(
       conversationCreated: (tx, conversation) => configure(tx, conversation.id, {
         model,
         cwd: paths.workspace,
-        thinkingLevel: modelSettings.effective(bot.id).thinkingLevel,
-        compaction: modelSettings.effective(bot.id).compaction,
+        thinkingLevel: initialSettings.thinkingLevel,
+        compaction: initialSettings.compaction,
+        extensions: initialSettings.codeModeEnabled ? null : { remove: [codeModeExtension] },
         instructions: baseInstructions(bot, shared),
       }),
       onReport: (report) => console.error("Pi Durable report:", report),
     }, context);
   } catch (error) {
+    await codeModeSandbox.close();
     chatMetadata.close();
     modelSettings.close();
     throw error;
   }
-  attachModelSettings(harness, modelSettings);
-  void harness.closed.then(() => { chatMetadata.close(); modelSettings.close(); });
+  attachModelSettings(harness, modelSettings, codeModeExtension);
+  void harness.closed.then(async () => {
+    try {
+      await codeModeSandbox.close();
+    } catch (error) {
+      console.error("Could not close Pi code mode sandbox:", error);
+    } finally {
+      chatMetadata.close();
+      modelSettings.close();
+    }
+  });
   try {
     let cursor: Cursor | undefined;
     do {
@@ -126,6 +143,7 @@ export async function openHarness(
             cwd: paths.workspace,
             thinkingLevel: settings.thinkingLevel,
             compaction: settings.compaction,
+            extensions: settings.codeModeEnabled ? null : { remove: [codeModeExtension] },
             instructions: `${baseInstructions(bot, shared)}${soul ? `\n\n# Soul\n${soul}` : ""}`,
           }, context);
         }

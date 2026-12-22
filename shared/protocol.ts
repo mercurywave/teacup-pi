@@ -36,6 +36,7 @@ export interface ModelSettings {
   maxTokens: number | null;
   thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | null;
   compactionPreset: "lean" | "balanced" | "preserve" | null;
+  codeModeEnabled: boolean | null;
 }
 
 export interface EffectiveModelSettings {
@@ -44,6 +45,7 @@ export interface EffectiveModelSettings {
   maxTokens: number;
   thinkingLevel: NonNullable<ModelSettings["thinkingLevel"]>;
   compactionPreset: NonNullable<ModelSettings["compactionPreset"]>;
+  codeModeEnabled: boolean;
   compaction: {
     enabled: true;
     reserveTokens: number;

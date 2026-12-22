@@ -18,7 +18,7 @@ import { sharedWorkspace, type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
 import { GitCredentialStore, gitTarget, type GitTarget } from "./git-credentials.js";
 import { configure } from "@earendil-works/pi-durable";
-import { ModelSettingsError, modelSettingsFor } from "./model-settings.js";
+import { codeModeExtensionFor, ModelSettingsError, modelSettingsFor } from "./model-settings.js";
 import { NotificationSettingsStore } from "./notification-settings.js";
 
 /** The longest reply a notification carries, so a long answer stays a summary. */
@@ -167,6 +167,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
       cwd: options.bots.paths(bot).workspace,
       thinkingLevel: settings.thinkingLevel,
       compaction: settings.compaction,
+      extensions: settings.codeModeEnabled ? null : { remove: [codeModeExtensionFor(harness)] },
       instructions: await botInstructions(bot, options.dataDir, options.bots),
     }), context);
     return (await harness.conversation(id, context)) ?? undefined;
@@ -737,6 +738,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
         cwd: options.bots.paths(bot).workspace,
         thinkingLevel: settings.thinkingLevel,
         compaction: settings.compaction,
+        extensions: settings.codeModeEnabled ? null : { remove: [codeModeExtensionFor(harness)] },
         instructions: await botInstructions(bot, options.dataDir, options.bots),
       }), context);
       const createdAt = new Date().toISOString();

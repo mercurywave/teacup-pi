@@ -1762,6 +1762,22 @@ function ModelSettingsSection({ scope }: { scope: string }) {
             Summaries can use up to {Math.min(Math.floor(0.8 * effective.compaction.reserveTokens), effective.maxTokens).toLocaleString()} output tokens, including any thinking tokens.
           </>}
         </p>
+        <label htmlFor={`code-mode-${scope}`}>Code mode</label>
+        <select id={`code-mode-${scope}`} value={settings.codeModeEnabled === null ? "" : String(settings.codeModeEnabled)} onChange={(event) => setSettings({
+          ...settings,
+          codeModeEnabled: event.target.value === "" ? null : event.target.value === "true",
+        })}>
+          {scope === "0" ? <>
+            <option value="">On (default)</option>
+            <option value="true">On</option>
+            <option value="false">Off</option>
+          </> : <>
+            <option value="">Use global setting ({effective?.codeModeEnabled ? "on" : "off"})</option>
+            <option value="true">On</option>
+            <option value="false">Off</option>
+          </>}
+        </select>
+        <p className="muted">Lets the model run sandboxed JavaScript to call its tools. Scripts can use enabled tools, including bash.</p>
         <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save model settings"}</button>
       </form>}
   </section>;

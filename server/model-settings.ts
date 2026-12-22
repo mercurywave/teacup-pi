@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
-import type { Harness } from "@earendil-works/pi-durable";
+import type { Extension, Harness } from "@earendil-works/pi-durable";
 import type { EffectiveModelSettings, ModelSettings } from "../shared/protocol.js";
 import type { Config } from "./config.js";
 
@@ -14,6 +14,7 @@ const empty: ModelSettings = {
   maxTokens: null,
   thinkingLevel: null,
   compactionPreset: null,
+  codeModeEnabled: null,
 };
 const thinkingLevels = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const compactionPresets = new Set(["lean", "balanced", "preserve"]);
@@ -23,17 +24,25 @@ const compactionRatios = {
   preserve: { reserve: 0.15, recent: 0.4, background: 0.05 },
 } as const;
 const services = new WeakMap<Harness, ModelSettingsService>();
+const codeModeExtensions = new WeakMap<Harness, Extension>();
 
 export class ModelSettingsError extends Error {}
 
-export function attachModelSettings(harness: Harness, service: ModelSettingsService): void {
+export function attachModelSettings(harness: Harness, service: ModelSettingsService, codeModeExtension: Extension): void {
   services.set(harness, service);
+  codeModeExtensions.set(harness, codeModeExtension);
 }
 
 export function modelSettingsFor(harness: Harness): ModelSettingsService {
   const service = services.get(harness);
   if (!service) throw new Error("Model settings are unavailable");
   return service;
+}
+
+export function codeModeExtensionFor(harness: Harness): Extension {
+  const extension = codeModeExtensions.get(harness);
+  if (!extension) throw new Error("Code mode is unavailable");
+  return extension;
 }
 
 export class ModelSettingsService {
@@ -46,7 +55,7 @@ export class ModelSettingsService {
     this.db = new DatabaseSync(path.join(config.dataDir, "config", "model-settings.sqlite"));
     this.db.exec(`CREATE TABLE IF NOT EXISTS model_settings (
       scope INTEGER PRIMARY KEY, model TEXT, context_window INTEGER, max_tokens INTEGER,
-      thinking_level TEXT, compaction_preset TEXT
+      thinking_level TEXT, compaction_preset TEXT, code_mode_enabled INTEGER
     )`);
     const modelSettingsColumns = this.db.prepare("PRAGMA table_info(model_settings)").all() as Array<{ name: string }>;
     if (!modelSettingsColumns.some((column) => column.name === "thinking_level")) {
@@ -54,6 +63,9 @@ export class ModelSettingsService {
     }
     if (!modelSettingsColumns.some((column) => column.name === "compaction_preset")) {
       this.db.exec("ALTER TABLE model_settings ADD COLUMN compaction_preset TEXT");
+    }
+    if (!modelSettingsColumns.some((column) => column.name === "code_mode_enabled")) {
+      this.db.exec("ALTER TABLE model_settings ADD COLUMN code_mode_enabled INTEGER");
     }
     this.db.exec("CREATE TABLE IF NOT EXISTS model_discovery (base_url TEXT PRIMARY KEY, model TEXT NOT NULL)");
     this.db.exec(`CREATE TABLE IF NOT EXISTS model_providers (
@@ -74,13 +86,14 @@ export class ModelSettingsService {
   }
 
   get(scope: number): ModelSettings {
-    const row = this.db.prepare("SELECT model, context_window, max_tokens, thinking_level, compaction_preset FROM model_settings WHERE scope = ?")
+    const row = this.db.prepare("SELECT model, context_window, max_tokens, thinking_level, compaction_preset, code_mode_enabled FROM model_settings WHERE scope = ?")
       .get(scope) as {
         model: string | null;
         context_window: number | null;
         max_tokens: number | null;
         thinking_level: ModelSettings["thinkingLevel"];
         compaction_preset: ModelSettings["compactionPreset"];
+        code_mode_enabled: number | null;
       } | undefined;
     return row
       ? {
@@ -89,6 +102,7 @@ export class ModelSettingsService {
         maxTokens: row.max_tokens,
         thinkingLevel: row.thinking_level,
         compactionPreset: row.compaction_preset,
+        codeModeEnabled: row.code_mode_enabled === null ? null : row.code_mode_enabled !== 0,
       }
       : { ...empty };
   }
@@ -108,6 +122,7 @@ export class ModelSettingsService {
       maxTokens,
       thinkingLevel: bot.thinkingLevel ?? global.thinkingLevel ?? "off",
       compactionPreset,
+      codeModeEnabled: bot.codeModeEnabled ?? global.codeModeEnabled ?? true,
       compaction: {
         enabled: true,
         reserveTokens,
@@ -134,12 +149,16 @@ export class ModelSettingsService {
     if (input.compactionPreset != null && (typeof input.compactionPreset !== "string" || !compactionPresets.has(input.compactionPreset))) {
       throw new ModelSettingsError("Compaction preset must be lean, balanced, preserve, or null");
     }
+    if (input.codeModeEnabled != null && typeof input.codeModeEnabled !== "boolean") {
+      throw new ModelSettingsError("Code mode must be true, false, or null");
+    }
     const settings: ModelSettings = {
       model: typeof input.model === "string" ? input.model.trim() : null,
       contextWindow: input.contextWindow as number | null,
       maxTokens: input.maxTokens as number | null,
       thinkingLevel: (input.thinkingLevel as ModelSettings["thinkingLevel"] | undefined) ?? null,
       compactionPreset: (input.compactionPreset as ModelSettings["compactionPreset"] | undefined) ?? null,
+      codeModeEnabled: (input.codeModeEnabled as boolean | undefined) ?? null,
     };
     for (const id of scope === 0 ? [0, ...botIds] : [scope]) {
       const effective = this.effective(id, { scope, settings });
@@ -147,12 +166,13 @@ export class ModelSettingsService {
         throw new ModelSettingsError(`Max tokens must be smaller than context window${id ? ` for bot ${id}` : ""}`);
       }
     }
-    this.db.prepare(`INSERT INTO model_settings (scope, model, context_window, max_tokens, thinking_level, compaction_preset)
-      VALUES (?, ?, ?, ?, ?, ?)
+    this.db.prepare(`INSERT INTO model_settings (scope, model, context_window, max_tokens, thinking_level, compaction_preset, code_mode_enabled)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(scope) DO UPDATE SET model = excluded.model, context_window = excluded.context_window,
         max_tokens = excluded.max_tokens, thinking_level = excluded.thinking_level,
-        compaction_preset = excluded.compaction_preset`)
-      .run(scope, settings.model, settings.contextWindow, settings.maxTokens, settings.thinkingLevel, settings.compactionPreset);
+        compaction_preset = excluded.compaction_preset, code_mode_enabled = excluded.code_mode_enabled`)
+      .run(scope, settings.model, settings.contextWindow, settings.maxTokens, settings.thinkingLevel, settings.compactionPreset,
+        settings.codeModeEnabled === null ? null : Number(settings.codeModeEnabled));
     return settings;
   }
 

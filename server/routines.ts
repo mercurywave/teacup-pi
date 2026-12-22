@@ -10,7 +10,7 @@ import { Cron } from "croner";
 import { sharedWorkspace, type Bot, type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
 import { readSoul } from "./soul.js";
-import { modelSettingsFor } from "./model-settings.js";
+import { codeModeExtensionFor, modelSettingsFor } from "./model-settings.js";
 
 export interface Routine {
   id: string;
@@ -295,7 +295,8 @@ export class RoutineManager {
   private async execute(id: string): Promise<void> {
     if (this.running.has(id)) return;
     const routine = this.get(id);
-    if (!routine?.enabled || !this.harness) return;
+    const harness = this.harness;
+    if (!routine?.enabled || !harness) return;
     const bot = this.bots.get(routine.botId);
     if (!bot) {
       // Routine rows of a deleted bot are removed when the bot is deleted, so a missing bot here
@@ -308,17 +309,19 @@ export class RoutineManager {
     const now = new Date();
     let chatId: number | undefined;
     try {
-      const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" } }, context);
+      const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
       chatId = conversation.id;
       const paths = this.bots.paths(bot);
       const soul = await readSoul(paths.directory);
-      const modelSettings = modelSettingsFor(this.harness);
+      const modelSettings = modelSettingsFor(harness);
+      const settings = modelSettings.effective(bot.id);
       const model = await modelSettings.resolve(bot.id);
-      await this.harness.commit(async (tx) => configure(tx, conversation.id, {
+      await harness.commit(async (tx) => configure(tx, conversation.id, {
         model,
         cwd: paths.workspace,
-        thinkingLevel: modelSettings.effective(bot.id).thinkingLevel,
-        compaction: modelSettings.effective(bot.id).compaction,
+        thinkingLevel: settings.thinkingLevel,
+        compaction: settings.compaction,
+        extensions: settings.codeModeEnabled ? null : { remove: [codeModeExtensionFor(harness)] },
         instructions: `You are ${bot.name}, a personal assistant running in a Docker container.
 Your bot name is "${bot.name}" and your bot slug is "${bot.slug}". Always use both identity fields correctly.
 Your working directory is ${paths.workspace}. Name that exact directory when explaining where you work.
