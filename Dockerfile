@@ -18,6 +18,7 @@ LABEL org.opencontainers.image.revision="${VCS_REF}"
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
     ca-certificates \
+    chromium \
     curl \
     git \
     jq \

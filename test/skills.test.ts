@@ -123,17 +123,20 @@ test("discovers persistent skills and lets the model read them in existing chats
   assert.match(system(11), /Another volume skill/);
 });
 
-test("advertises the built-in dependency skill and lets the agent read it", async (t) => {
+test("advertises built-in skills and lets the agent read a skill and screenshot", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-built-in-skill-"));
   const skillFile = path.resolve("skills", "install-dependencies", "SKILL.md");
+  const screenshot = path.join(dataDir, "screenshot.png");
+  const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=";
+  await writeFile(screenshot, Buffer.from(image, "base64"));
   const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
   const model = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
-    const read = bodies.length === 1;
+    const read = bodies.length <= 2;
     const delta = read
-      ? { role: "assistant", tool_calls: [{ index: 0, id: "read-skill", type: "function", function: { name: "read", arguments: JSON.stringify({ path: skillFile }) } }] }
+      ? { role: "assistant", tool_calls: [{ index: 0, id: `read-${bodies.length}`, type: "function", function: { name: "read", arguments: JSON.stringify({ path: bodies.length === 1 ? skillFile : screenshot }) } }] }
       : { role: "assistant", content: "Done." };
     const base = { id: "dependency-skill-test", object: "chat.completion.chunk", created: 1, model: "mock" };
     const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
@@ -157,12 +160,14 @@ test("advertises the built-in dependency skill and lets the agent read it", asyn
   const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
   await conversation.submit({ type: "input", content: "Install the dependencies", requestId: "built-in-dependencies" }, BACKGROUND_CONTEXT);
   await conversation.waitForIdle(BACKGROUND_CONTEXT);
-  assert.equal(bodies.length, 2);
+  assert.equal(bodies.length, 3);
   const system = JSON.stringify(bodies[0].messages.filter((message) => message.role === "system"));
   assert.match(system, /install-dependencies/);
   assert.match(system, /host-apps/);
+  assert.match(system, /browser/);
   assert.ok(system.includes(JSON.stringify(skillFile).slice(1, -1)));
   const result = JSON.stringify(bodies[1].messages.filter((message) => message.role === "tool"));
   assert.match(result, /startup\.js/);
   assert.match(result, /idempotent/);
+  assert.ok(JSON.stringify(bodies[2].messages).includes(image));
 });
