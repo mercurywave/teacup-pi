@@ -698,33 +698,7 @@ a.header-icon:hover {
     margin: 4px 0
 }
 
-.board-heading {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
-    margin-bottom: 24px
-}
-
-.board-eyebrow {
-    margin: 0;
-    color: #849186;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 1.2px
-}
-
-.board-subtitle,
-.board-hint {
-    color: #84877e;
-    font-size: 13px
-}
-
-.board-subtitle {
-    margin: 5px 0 0
-}
-
-.board-page .board-heading button.board-queue-toggle {
+.board-page button.board-queue-toggle {
     display: inline-flex;
     align-items: center;
     gap: 12px;
@@ -764,7 +738,7 @@ a.header-icon:hover {
     transition: left .15s
 }
 
-.board-page .board-heading button.board-queue-toggle.is-paused {
+.board-page button.board-queue-toggle.is-paused {
     color: #8c6744;
     background: #faf4e9;
     border-color: #efe3cf
@@ -778,7 +752,7 @@ a.header-icon:hover {
     left: 3px
 }
 
-.board-page .board-heading button.board-queue-toggle:focus-visible,
+.board-page button.board-queue-toggle:focus-visible,
 .board-page button.board-column-toggle:focus-visible {
     outline: 2px solid #6f9578;
     outline-offset: 3px
@@ -796,8 +770,9 @@ a.header-icon:hover {
 .board-toolbar {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 10px
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px
 }
 
 .board-settings,
@@ -820,10 +795,6 @@ a.header-icon:hover {
     flex: 1 1 220px;
     padding: 12px 14px;
     margin-bottom: 0
-}
-
-.board-hint {
-    margin: 22px 0 14px
 }
 
 .board-sr-only {
@@ -1316,13 +1287,13 @@ a.header-icon:hover {
     color: #a9b0a5
 }
 
-:root[data-theme="dark"] .board-page .board-heading button.board-queue-toggle {
+:root[data-theme="dark"] .board-page button.board-queue-toggle {
     background: #26372a;
     border-color: #3c5742;
     color: #9bc5a2
 }
 
-:root[data-theme="dark"] .board-page .board-heading button.board-queue-toggle.is-paused {
+:root[data-theme="dark"] .board-page button.board-queue-toggle.is-paused {
     background: #3a3023;
     border-color: #594732;
     color: #d7ae7d

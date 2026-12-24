@@ -534,15 +534,6 @@ function Board({ bot }: { bot: BotSummary }) {
   return <main className="main board-main">
     <header><NavLink to={botHref(bot.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink><strong>{bot.name} board</strong></header>
     <div className="board-page">
-      <div className="board-heading">
-        <div><p className="board-eyebrow">WORKSPACE / BOARD</p><h1>{bot.name} board</h1><p className="board-subtitle">A little space for big ideas.</p></div>
-        {data && <button type="button" className={`board-queue-toggle${data.queue.paused ? " is-paused" : ""}`} role="switch" aria-label="Queue" aria-checked={!data.queue.paused} disabled={busy} onClick={() => {
-          const paused = !data.queue.paused;
-          void mutate("/api/board/queue", "PUT", { paused }).then((ok) => {
-            if (ok) setData((current) => current && { ...current, queue: { ...current.queue, paused } });
-          });
-        }}><span className="board-queue-label">Queue <strong>{data.queue.paused ? "paused" : "active"}</strong></span><span className="board-switch-track" aria-hidden="true"><span /></span></button>}
-      </div>
       {loadError && <div className="error" role="alert">Could not refresh board: {loadError}</div>}
       {error && <div className="error" role="alert">{error}<button type="button" onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
       {!data ? <p className="muted">{loadError ? "Waiting to retry…" : "Loading board…"}</p> : <>
@@ -572,12 +563,17 @@ function Board({ bot }: { bot: BotSummary }) {
             <button type="submit" disabled={busy || instructions === null}>Save instructions</button>
           </form>
         </details>
+        <button type="button" className={`board-queue-toggle${data.queue.paused ? " is-paused" : ""}`} role="switch" aria-label="Queue" aria-checked={!data.queue.paused} disabled={busy} onClick={() => {
+          const paused = !data.queue.paused;
+          void mutate("/api/board/queue", "PUT", { paused }).then((ok) => {
+            if (ok) setData((current) => current && { ...current, queue: { ...current.queue, paused } });
+          });
+        }}><span className="board-queue-label">Queue <strong>{data.queue.paused ? "paused" : "active"}</strong></span><span className="board-switch-track" aria-hidden="true"><span /></span></button>
         <button type="button" disabled={busy} onClick={(event) => {
           taskPanelTrigger.current = event.currentTarget;
           setEditing(null);
           setNewTaskOpen(true);
         }}>New task</button></div>
-        <p className="board-hint">Drag tasks to move and prioritize them. Runnable tasks start automatically.</p>
         <div className="board-sr-only" role="status" aria-live="polite">{dragAnnouncement}</div>
         <div className="board-columns" ref={columnsRef} style={{ gridTemplateColumns: boardStatuses.map((status) => collapsedColumns.has(status.id) ? "60px" : "minmax(var(--board-column-width), 1fr)").join(" ") }}>
           {boardStatuses.map((status) => {
