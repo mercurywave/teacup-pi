@@ -40,7 +40,7 @@ import {
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 import { NavLink, botHref, chatHref, navigate, parseRoute, routeHref, useRoute } from "./routing.js";
 import { replyNotification } from "./notifications.js";
-import { columnTasks, dropPosition, type BoardStatus } from "./board.js";
+import { columnTasks, dropPosition, paginatedColumnTasks, topColumnTasks, type BoardStatus } from "./board.js";
 
 interface Snapshot {
   id: number;
@@ -171,6 +171,124 @@ async function boardRequest<T>(url: string, method = "GET", body?: unknown): Pro
     throw new Error(typeof message === "string" ? message : `Request failed (${response.status})`);
   }
   return result as T;
+}
+
+function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus }) {
+  const query = `?bot=${encodeURIComponent(bot.id)}`;
+  const statusInfo = boardStatuses.find((item) => item.id === status)!;
+  const [data, setData] = useState<BoardData | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [transcripts, setTranscripts] = useState<Record<string, string>>({});
+  const pageSize = 20;
+  const requestedPage = Math.max(1, Number(new URLSearchParams(location.search).get("page") ?? "1") || 1);
+
+  async function load() {
+    try {
+      setData(await boardRequest<BoardData>(`/api/board${query}`));
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not load tasks");
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const result = await boardRequest<BoardData>(`/api/board${query}`);
+        if (active) setData(result);
+      } catch (failure) {
+        if (active) setError(failure instanceof Error ? failure.message : "Could not load tasks");
+      }
+    })();
+    const timer = setInterval(() => void load(), 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, [bot.id]);
+
+  async function mutate(url: string, method: string, body?: unknown) {
+    setBusy(true);
+    setError("");
+    try {
+      await boardRequest(url, method, body);
+      await load();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Board request failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function showTranscript(task: BoardTask) {
+    try {
+      const result = await boardRequest<{ text: string }>(`/api/board/tasks/${encodeURIComponent(task.id)}/transcript${query}`);
+      setTranscripts((current) => ({ ...current, [task.id]: result.text || "No transcript yet." }));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not load transcript");
+    }
+  }
+
+  const tasks = data ? columnTasks(data.tasks, status) : [];
+  const pageCount = Math.max(1, Math.ceil(tasks.length / pageSize));
+  const page = Math.min(requestedPage, pageCount);
+  const visibleTasks = paginatedColumnTasks(data?.tasks ?? [], status, page, pageSize);
+  const setPage = (next: number) => {
+    const url = `${location.pathname}${next === 1 ? "" : `?page=${next}`}`;
+    navigate(url);
+  };
+
+  return <main className="main board-main">
+    <header><NavLink to={botHref(bot.slug, "board")} className="header-icon" title="Back to board" ariaLabel="Back to board"><ArrowLeft size={16} /></NavLink><strong>{bot.name} board · {statusInfo.label}</strong></header>
+    <div className="board-page board-status-page">
+      <div className="board-heading">
+        <div><p className="board-eyebrow">WORKSPACE / BOARD / {statusInfo.label.toUpperCase()}</p><h1>{statusInfo.label}</h1><p className="board-subtitle">{tasks.length} {tasks.length === 1 ? "task" : "tasks"} in this bucket.</p></div>
+      </div>
+      {error && <div className="error" role="alert">{error}<button type="button" onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
+      {!data ? <p className="muted">Loading tasks…</p> : <>
+        <div className="board-status-list">
+          {visibleTasks.map((task) => <article className="board-detail board-status-card" key={task.id}>
+            <div className="board-status-card-heading">
+              <div><h2>{task.title}</h2><p className="muted">{task.description || "No description."}</p></div>
+              <label>Status
+                <select value={task.status} disabled={busy} onChange={(event) => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: event.target.value })}>
+                  {boardStatuses.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select>
+              </label>
+            </div>
+            <dl className="board-task-meta">
+              <div><dt>Run state</dt><dd>{task.runState.replace("_", " ")}</dd></div>
+              <div><dt>Created</dt><dd>{new Date(task.createdAt).toLocaleString()}</dd></div>
+              <div><dt>Updated</dt><dd>{new Date(task.updatedAt).toLocaleString()}</dd></div>
+              {task.runChatId !== null && <div><dt>Run chat</dt><dd>{task.runChatId}</dd></div>}
+            </dl>
+            {task.error && <p className="board-task-error">{task.error}</p>}
+            {task.runState === "running" && <button type="button" disabled={busy} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/stop${query}`, "POST")}>Stop</button>}
+            {(task.runState === "needs_input" || task.runState === "interrupted") && <button type="button" disabled={busy} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/resume${query}`, "POST")}>Resume</button>}
+            <div className="board-status-card-actions"><button type="button" disabled={busy} onClick={() => void showTranscript(task)}>View transcript</button></div>
+            {transcripts[task.id] !== undefined && <pre className="board-transcript">{transcripts[task.id]}</pre>}
+            <h3>Comments</h3>
+            {!task.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{task.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><p>{item.body}</p></li>)}</ul>}
+            <form className="board-form board-status-comment" onSubmit={(event) => {
+              event.preventDefault();
+              const body = commentDrafts[task.id] ?? "";
+              if (!body.trim()) return;
+              void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/comments${query}`, "POST", { body }).then(() => setCommentDrafts((current) => ({ ...current, [task.id]: "" })));
+            }}>
+              <label>Add comment<textarea rows={3} disabled={busy} value={commentDrafts[task.id] ?? ""} onChange={(event) => setCommentDrafts((current) => ({ ...current, [task.id]: event.target.value }))} /></label>
+              <button type="submit" disabled={busy || !(commentDrafts[task.id] ?? "").trim()}>Post comment</button>
+            </form>
+          </article>)}
+          {!visibleTasks.length && <p className="muted">No tasks in this bucket.</p>}
+        </div>
+        {tasks.length > pageSize && <nav className="board-pagination" aria-label="Task pages">
+          <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}><ArrowLeft size={15} /> Previous</button>
+          <span>Page {page} of {pageCount}</span>
+          <button type="button" disabled={page === pageCount} onClick={() => setPage(page + 1)}>Next <ArrowRight size={15} /></button>
+        </nav>}
+      </>}
+    </div>
+  </main>;
 }
 
 function Board({ bot }: { bot: BotSummary }) {
@@ -464,6 +582,7 @@ function Board({ bot }: { bot: BotSummary }) {
         <div className="board-columns" ref={columnsRef} style={{ gridTemplateColumns: boardStatuses.map((status) => collapsedColumns.has(status.id) ? "60px" : "minmax(var(--board-column-width), 1fr)").join(" ") }}>
           {boardStatuses.map((status) => {
             const tasks = columnTasks(data.tasks, status.id);
+            const displayedTasks = topColumnTasks(data.tasks, status.id);
             const visibleTasks = tasks.filter((task) => task.id !== drag?.id);
             const marker = drag?.status === status.id ? drag.index : -1;
             const collapsed = collapsedColumns.has(status.id);
@@ -472,9 +591,11 @@ function Board({ bot }: { bot: BotSummary }) {
                 const next = new Set(current);
                 if (next.has(status.id)) next.delete(status.id); else next.add(status.id);
                 return next;
-              })}><span className="board-column-dot" /><span className="board-column-name">{status.label}</span><span className="board-count">{tasks.length}</span><ChevronDown className="board-column-chevron" size={15} /></button></h2>
+              })}><span className="board-column-dot" /><span className="board-column-name">{status.label}</span><span className="board-count">{tasks.length}</span></button>
+              <NavLink to={routeHref({ page: "board-status", botSlug: bot.slug, boardStatus: status.id, chat: null, plugin: null, fileScope: "agent", filePath: null })} className="board-column-expand" title={`Open ${status.label} page`} ariaLabel={`Open ${status.label} page`}><ExternalLink size={14} /></NavLink>
+              <ChevronDown className="board-column-chevron" size={15} /></h2>
               <div className="board-card-list" id={`board-column-${status.id}`} hidden={collapsed}>
-              {tasks.map((task, index) => <React.Fragment key={task.id}>
+              {displayedTasks.map((task, index) => <React.Fragment key={task.id}>
                 {task.id !== drag?.id && marker === tasks.slice(0, index).filter((item) => item.id !== drag?.id).length && <div className="board-drop-marker" />}
                 <article className={`board-card${editing?.id === task.id ? " is-selected" : ""}${drag?.id === task.id ? " is-dragging" : ""}`} data-board-task={task.id}>
                 <div className="board-card-top"><button type="button" className="board-task-title" disabled={busy} onClick={(event) => openTask(task, event.currentTarget)}>{task.title}</button>
@@ -1108,7 +1229,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     botIdRef.current = next;
     setBotId(next);
     const currentRoute = parseRoute(location.pathname, location.search);
-    if ((currentRoute.page !== "files" && !(currentRoute.page === "board" && named !== null && list.bots.some((bot) => bot.slug === named))) || (named !== null && !list.bots.some((bot) => bot.slug === named))) {
+    if ((currentRoute.page !== "files" && !(["board", "board-status"].includes(currentRoute.page) && named !== null && list.bots.some((bot) => bot.slug === named))) || (named !== null && !list.bots.some((bot) => bot.slug === named))) {
       navigate(botHref(list.bots.find((bot) => bot.id === next)?.slug), true);
     }
   }, [setBotId]);
@@ -1384,7 +1505,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     const slug = route.botSlug;
     if (slug === null || !bots.length) return;
     const named = bots.find((bot) => bot.slug === slug);
-    if (named && named.id !== botIdRef.current) chooseBot(named.id, page !== "files" && page !== "board");
+    if (named && named.id !== botIdRef.current) chooseBot(named.id, page !== "files" && page !== "board" && page !== "board-status");
     // chooseBot reads state through refs and the bots list above, so it is safe to omit here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.botSlug, bots, page]);
@@ -1841,7 +1962,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               className="header-icon"
               title="Board"
               ariaLabel="Board"
-              pressed={page === "board"}
+              pressed={page === "board" || page === "board-status"}
             ><Columns3 size={16} /></NavLink>}
             <button
               type="button"
@@ -1958,6 +2079,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         </div>
       </main>}
       {page === "board" && activeBot && activeBot.slug === route.botSlug && <Board key={activeBot.id} bot={activeBot} />}
+      {page === "board-status" && activeBot && activeBot.slug === route.botSlug && route.boardStatus && <BoardStatusPage key={`${activeBot.id}-${route.boardStatus}`} bot={activeBot} status={route.boardStatus} />}
       {page === "files" && <FilesBrowser
         scope={fileScope}
         botName={activeBot?.name}

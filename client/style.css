@@ -903,6 +903,9 @@ a.header-icon:hover {
 }
 
 .board-column h2 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     margin: 0 2px 15px;
     font-size: 13px;
     font-weight: 700
@@ -922,6 +925,26 @@ a.header-icon:hover {
     text-align: left
 }
 
+.board-column h2 .board-column-toggle {
+    flex: 1;
+    width: auto
+}
+
+.board-column-expand {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    color: #788378
+}
+
+.board-column-expand:hover {
+    background: #e5e7df;
+    color: #50705a
+}
+
 .board-page button.board-column-toggle:disabled {
     opacity: 1;
     cursor: default
@@ -938,6 +961,7 @@ a.header-icon:hover {
 }
 
 .board-column.is-collapsed h2 {
+    flex-direction: column;
     margin: 0
 }
 
@@ -951,8 +975,12 @@ a.header-icon:hover {
 }
 
 .board-column.is-collapsed .board-column-chevron {
-    margin: auto 0 0;
+    margin: 6px auto 0;
     transform: rotate(-90deg)
+}
+
+.board-column.is-collapsed .board-column-expand {
+    margin: 6px auto 0
 }
 
 .board-column-dot { color: #a3a99d }
@@ -1176,6 +1204,87 @@ a.header-icon:hover {
     overflow: auto
 }
 
+.board-status-list {
+    display: grid;
+    gap: 12px
+}
+
+.board-status-card {
+    width: 100%;
+    max-width: 1100px
+}
+
+.board-status-card-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px
+}
+
+.board-status-card-heading h2 {
+    margin: 0 0 5px
+}
+
+.board-status-card-heading p {
+    margin: 0;
+    white-space: pre-wrap
+}
+
+.board-status-card-heading label {
+    display: grid;
+    gap: 5px;
+    min-width: 150px;
+    font-size: 12px;
+    font-weight: 700
+}
+
+.board-status-card-heading select {
+    padding: 7px 9px;
+    border: 1px solid #d6d7ce;
+    border-radius: 6px;
+    background: #fff
+}
+
+.board-task-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+    margin: 14px 0
+}
+
+.board-task-meta div {
+    min-width: 130px
+}
+
+.board-task-meta dt {
+    color: #74776d;
+    font-size: 11px;
+    font-weight: 700
+}
+
+.board-task-meta dd {
+    margin: 3px 0 0;
+    font-size: 13px
+}
+
+.board-status-card-actions {
+    display: flex;
+    gap: 8px;
+    margin: 10px 0
+}
+
+.board-status-comment {
+    max-width: 700px
+}
+
+.board-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    margin-top: 18px
+}
+
 :root[data-theme="dark"] .board-settings,
 :root[data-theme="dark"] .board-detail,
 :root[data-theme="dark"] .board-card {
@@ -1226,9 +1335,15 @@ a.header-icon:hover {
 :root[data-theme="dark"] .board-form input,
 :root[data-theme="dark"] .board-form textarea,
 :root[data-theme="dark"] .board-form select,
+:root[data-theme="dark"] .board-status-card-heading select,
 :root[data-theme="dark"] .board-page button:not(.board-task-title):not(.board-drag-handle):not(.board-column-toggle):not(.board-queue-toggle) {
     background: #353a32;
     border-color: #50574c;
+    color: #e4e6df
+}
+
+:root[data-theme="dark"] .board-status-card-heading select option {
+    background: #353a32;
     color: #e4e6df
 }
 

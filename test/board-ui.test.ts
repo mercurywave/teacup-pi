@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { columnTasks, dropPosition } from "../client/board.js";
+import { columnTasks, dropPosition, paginatedColumnTasks, topColumnTasks } from "../client/board.js";
 import { BoardStore } from "../server/board-store.js";
 
 test("drop positions reorder tasks and insert into other columns", async (t) => {
@@ -35,4 +35,15 @@ test("drop positions reorder tasks and insert into other columns", async (t) => 
   assert.deepEqual(titles("staging"), ["B", "D", "C"]);
   move(d.id, "review", 0);
   assert.deepEqual(titles("review"), ["D"]);
+});
+
+test("board columns and status pages cap their task lists", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-limits-"));
+  const store = new BoardStore(dataDir);
+  t.after(async () => { store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  for (let i = 1; i <= 25; i++) store.create(1, { title: `Task ${i}`, status: "ideas" });
+  const tasks = store.list(1);
+  assert.equal(topColumnTasks(tasks, "ideas").length, 10);
+  assert.equal(paginatedColumnTasks(tasks, "ideas", 1, 20).length, 20);
+  assert.equal(paginatedColumnTasks(tasks, "ideas", 2, 20).length, 5);
 });

@@ -11,6 +11,17 @@ export function columnTasks<T extends PositionedTask>(tasks: T[], status: BoardS
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
 }
 
+export function topColumnTasks<T extends PositionedTask>(tasks: T[], status: BoardStatus, limit = 10): T[] {
+  return columnTasks(tasks, status).slice(0, limit);
+}
+
+export function paginatedColumnTasks<T extends PositionedTask>(
+  tasks: T[], status: BoardStatus, page: number, pageSize = 20,
+): T[] {
+  const start = (Math.max(1, page) - 1) * pageSize;
+  return columnTasks(tasks, status).slice(start, start + pageSize);
+}
+
 export function dropPosition<T extends PositionedTask>(
   tasks: T[], task: T, status: BoardStatus, index: number,
 ): { status: BoardStatus; position: number } | null {

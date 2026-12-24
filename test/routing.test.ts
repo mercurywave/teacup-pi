@@ -9,6 +9,20 @@ test("board routes preserve the bot and ignore chat selection", () => {
   assert.deepEqual(parseRoute("/research-helper/board", "?chat=42"), route);
 });
 
+test("board status routes preserve the bot and selected bucket", () => {
+  const route = {
+    page: "board-status",
+    botSlug: "research-helper",
+    chat: null,
+    plugin: null,
+    fileScope: "agent",
+    filePath: null,
+    boardStatus: "review",
+  } as const;
+  assert.equal(routeHref(route), "/research-helper/board/review");
+  assert.deepEqual(parseRoute(routeHref(route)), route);
+});
+
 test("bot app routes preserve the bot and app IDs in their URL", () => {
   const href = routeHref({
     page: "plugin",

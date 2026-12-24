@@ -8,10 +8,11 @@ import React, { useEffect, useState, type MouseEvent, type ReactNode } from "rea
  */
 
 /** The pages the app can show. */
-export type Page = "chat" | "files" | "plugin" | "routines" | "board" | "global-settings" | "bot-settings";
+export type Page = "chat" | "files" | "plugin" | "routines" | "board" | "board-status" | "global-settings" | "bot-settings";
 
 export interface Route {
   page: Page;
+  boardStatus?: "ideas" | "staging" | "runnable" | "review" | "done";
   /** The bot every bot-scoped page belongs to, from the first path segment, when the URL names one. */
   botSlug: string | null;
   /** The chat the chat page is showing, when the URL names one. */
@@ -68,6 +69,9 @@ export function parseRoute(pathname: string, search = ""): Route {
     case "routines":
       return { page: "routines", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "board":
+      if (rest[1] && ["ideas", "staging", "runnable", "review", "done"].includes(rest[1])) {
+        return { page: "board-status", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null, boardStatus: rest[1] as "ideas" | "staging" | "runnable" | "review" | "done" };
+      }
       return { page: "board", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "plugins":
       return { page: "plugin", botSlug, chat: null, plugin: rest[1] ?? null, fileScope: "agent", filePath: null };
@@ -113,6 +117,8 @@ export function routeHref(route: Route): string {
       return botHref(route.botSlug, "routines");
     case "board":
       return botHref(route.botSlug, "board");
+    case "board-status":
+      return `${botHref(route.botSlug, "board")}/${encodeURIComponent(route.boardStatus ?? "ideas")}`;
     case "global-settings":
       return "/settings";
     case "bot-settings":
