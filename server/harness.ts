@@ -24,6 +24,8 @@ export interface HarnessOptions {
   /** Skills shipped with the container, shared by every bot. */
   builtInSkillsDir?: string;
   routines?: RoutineManager;
+  /** Let the caller reconcile durable background work before explicitly resuming scheduling. */
+  deferResume?: boolean;
   /**
    * The shared, application-level workspace. Defaults to `<dataDir>/workspace`; tests may point it
    * elsewhere.
@@ -150,7 +152,7 @@ export async function openHarness(
       }
       cursor = page.next;
     } while (cursor);
-    harness.resume();
+    if (!options.deferResume) harness.resume();
     return harness;
   } catch (error) {
     await harness.close(context);

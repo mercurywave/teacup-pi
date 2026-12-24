@@ -9,12 +9,14 @@ import {
   ArrowRight,
   Bot as BotIcon,
   CalendarClock,
+  Columns3,
   Check,
   ChevronDown,
   Dices,
   FileText,
   Folder,
   FolderOpen,
+  GripVertical,
   LoaderCircle,
   MessageCircle,
   Moon,
@@ -38,6 +40,7 @@ import {
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 import { NavLink, botHref, chatHref, navigate, parseRoute, routeHref, useRoute } from "./routing.js";
 import { replyNotification } from "./notifications.js";
+import { columnTasks, dropPosition, type BoardStatus } from "./board.js";
 
 interface Snapshot {
   id: number;
@@ -128,6 +131,451 @@ const post = <T,>(url: string, body?: unknown) => request<T>(url, {
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body ?? {}),
 });
+
+interface BoardTask {
+  id: string;
+  botId: number;
+  title: string;
+  description: string;
+  status: BoardStatus;
+  position: number;
+  runState: "idle" | "running" | "needs_input" | "interrupted";
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  comments: { id: string; author: string; body: string; createdAt: string }[];
+  runChatId: number | null;
+}
+interface BoardQueue {
+  paused: boolean;
+  concurrency: number;
+  maxContinuations: number;
+  timeoutHours: number;
+}
+interface BoardData { tasks: BoardTask[]; instructions: string; queue: BoardQueue }
+const boardStatuses: { id: BoardStatus; label: string }[] = [
+  { id: "ideas", label: "Ideas" }, { id: "staging", label: "Staging" },
+  { id: "runnable", label: "Runnable" }, { id: "review", label: "Review" }, { id: "done", label: "Done" },
+];
+
+async function boardRequest<T>(url: string, method = "GET", body?: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method,
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  const raw = await response.text();
+  let result: unknown;
+  try { result = raw ? JSON.parse(raw) : undefined; } catch { result = undefined; }
+  if (!response.ok) {
+    const message = record(result).error;
+    throw new Error(typeof message === "string" ? message : `Request failed (${response.status})`);
+  }
+  return result as T;
+}
+
+function Board({ bot }: { bot: BotSummary }) {
+  const query = `?bot=${encodeURIComponent(bot.id)}`;
+  const [data, setData] = useState<BoardData | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const requestId = useRef(0);
+  const mounted = useRef(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newDescription, setNewDescription] = useState("");
+  const [newStatus, setNewStatus] = useState<BoardStatus>("ideas");
+  const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [editing, setEditing] = useState<{ id: string; title: string; description: string } | null>(null);
+  const [comment, setComment] = useState("");
+  const [transcript, setTranscript] = useState<string | null>(null);
+  const transcriptRequest = useRef(0);
+  const taskPanelRef = useRef<HTMLElement>(null);
+  const taskPanelTrigger = useRef<HTMLElement | null>(null);
+  const [instructions, setInstructions] = useState<string | null>(null);
+  const [queueDraft, setQueueDraft] = useState<{ concurrency: string; maxContinuations: string; timeoutHours: string } | null>(null);
+  const [collapsedColumns, setCollapsedColumns] = useState<Set<BoardStatus>>(() => new Set(["staging", "done"]));
+  const [drag, setDrag] = useState<{ id: string; status: BoardStatus; index: number; mode: "pointer" | "keyboard" } | null>(null);
+  const dragRef = useRef(drag);
+  const pointerStart = useRef<{ id: string; x: number; y: number; pointerId: number } | null>(null);
+  const pointerValid = useRef(false);
+  const pointerPoint = useRef<{ x: number; y: number } | null>(null);
+  const columnsRef = useRef<HTMLDivElement>(null);
+  const [dragAnnouncement, setDragAnnouncement] = useState("");
+
+  function updateDrag(value: typeof drag) {
+    dragRef.current = value;
+    setDrag(value);
+  }
+
+  const load = useCallback(async () => {
+    if (busyRef.current) return;
+    const id = ++requestId.current;
+    try {
+      const result = await boardRequest<BoardData>(`/api/board?bot=${encodeURIComponent(bot.id)}`);
+      if (mounted.current && id === requestId.current) { setData(result); setLoadError(""); }
+    } catch (failure) {
+      if (mounted.current && id === requestId.current) setLoadError(failure instanceof Error ? failure.message : "Could not load board");
+    }
+  }, [bot.id]);
+
+  useEffect(() => {
+    mounted.current = true;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      await load();
+      if (active) timer = setTimeout(() => void refresh(), 5000);
+    };
+    void refresh();
+    return () => { active = false; mounted.current = false; requestId.current++; clearTimeout(timer); };
+  }, [load]);
+
+  async function mutate(url: string, method: string, body?: unknown): Promise<boolean> {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    requestId.current++;
+    setBusy(true);
+    setError("");
+    let success = false;
+    try {
+      await boardRequest(url, method, body);
+      success = true;
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : "Board request failed");
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) { setBusy(false); void load(); }
+    }
+    return success && mounted.current;
+  }
+
+  const taskUrl = (id: string) => `/api/board/tasks/${encodeURIComponent(id)}`;
+  const selected = data?.tasks.find((task) => task.id === editing?.id);
+  const taskPanelOpen = newTaskOpen || editing !== null;
+  const queueValues = queueDraft ?? (data ? {
+    concurrency: String(data.queue.concurrency),
+    maxContinuations: String(data.queue.maxContinuations),
+    timeoutHours: String(data.queue.timeoutHours),
+  } : null);
+  function dismissTaskPanel() {
+    transcriptRequest.current++;
+    setEditing(null);
+    setNewTaskOpen(false);
+    setTranscript(null);
+    taskPanelTrigger.current?.focus();
+  }
+  function closeTaskPanel() {
+    if (busy) return;
+    if (editing && (editing.title !== selected?.title || editing.description !== selected?.description || comment.trim()) &&
+        !window.confirm("Discard your task draft and comment?")) return;
+    dismissTaskPanel();
+  }
+  const openTask = (task: BoardTask, trigger: HTMLButtonElement) => {
+    if (editing?.id === task.id) return;
+    if (editing && editing.id !== task.id &&
+        (editing.title !== selected?.title || editing.description !== selected?.description || comment.trim()) &&
+        !window.confirm("Discard your task draft and comment?")) return;
+    taskPanelTrigger.current = trigger;
+    transcriptRequest.current++;
+    setNewTaskOpen(false);
+    setEditing({ id: task.id, title: task.title, description: task.description });
+    setComment("");
+    setTranscript(null);
+  };
+  useEffect(() => {
+    if (!taskPanelOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeTaskPanel();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = taskPanelRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable?.length) { event.preventDefault(); return; }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [taskPanelOpen, editing, selected, comment, busy]);
+  function finishDrag() {
+    const current = dragRef.current;
+    updateDrag(null);
+    if (!current || !data) return;
+    const task = data.tasks.find((item) => item.id === current.id);
+    if (!task) { setDragAnnouncement("Task is no longer on the board."); return; }
+    if (task.runState === "running" && current.status !== task.status) {
+      setDragAnnouncement("Stop the task before moving it to another column.");
+      return;
+    }
+    const changes = dropPosition(data.tasks, task, current.status, current.index);
+    if (!changes) { setDragAnnouncement(`Cancelled moving ${task.title}.`); return; }
+    const label = boardStatuses.find((status) => status.id === current.status)?.label;
+    void mutate(`${taskUrl(task.id)}${query}`, "PUT", changes).then((ok) => {
+      setDragAnnouncement(ok ? `Moved ${task.title} to ${label}, position ${current.index + 1}.` : `Could not move ${task.title}.`);
+    });
+  }
+  function pointerTarget(point: { x: number; y: number }, task: BoardTask) {
+    const column = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>("[data-board-column]");
+    const status = boardStatuses.find((item) => item.id === column?.dataset.boardColumn)?.id;
+    pointerValid.current = !!column && !!status && !(task.runState === "running" && status !== task.status);
+    if (!column || !status || !pointerValid.current) return;
+    const cards = Array.from(column.querySelectorAll<HTMLElement>("[data-board-task]"))
+      .filter((card) => card.dataset.boardTask !== task.id);
+    const index = collapsedColumns.has(status) ? -1 : cards.findIndex((card) => point.y < card.getBoundingClientRect().top + card.getBoundingClientRect().height / 2);
+    const destination = index < 0 ? cards.length : index;
+    if (dragRef.current?.id !== task.id || dragRef.current.status !== status || dragRef.current.index !== destination) {
+      updateDrag({ id: task.id, status, index: destination, mode: "pointer" });
+    }
+  }
+  function dragKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, task: BoardTask) {
+    const current = dragRef.current;
+    if (!current) {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      const index = columnTasks(data?.tasks ?? [], task.status).findIndex((item) => item.id === task.id);
+      updateDrag({ id: task.id, status: task.status, index, mode: "keyboard" });
+      setDragAnnouncement(`Picked up ${task.title}. Use arrow keys to move, space or enter to drop, and escape to cancel.`);
+      return;
+    }
+    if (current.id !== task.id || current.mode !== "keyboard") return;
+    if (event.key === "Escape") {
+      event.preventDefault(); updateDrag(null); setDragAnnouncement(`Cancelled moving ${task.title}.`); return;
+    }
+    if (event.key === " " || event.key === "Enter") { event.preventDefault(); finishDrag(); return; }
+    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    let status = current.status;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const columnIndex = boardStatuses.findIndex((item) => item.id === status);
+      const next = boardStatuses[columnIndex + (event.key === "ArrowRight" ? 1 : -1)];
+      if (!next) return;
+      if (task.runState === "running" && next.id !== task.status) {
+        setDragAnnouncement("Stop the task before moving it to another column.");
+        return;
+      }
+      status = next.id;
+      setCollapsedColumns((current) => {
+        if (!current.has(status)) return current;
+        const expanded = new Set(current);
+        expanded.delete(status);
+        return expanded;
+      });
+    }
+    const count = columnTasks(data?.tasks ?? [], status).filter((item) => item.id !== task.id).length;
+    const index = Math.max(0, Math.min(count, current.index + (event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0)));
+    updateDrag({ ...current, status, index });
+    setDragAnnouncement(`${boardStatuses.find((item) => item.id === status)?.label}, position ${index + 1} of ${count + 1}.`);
+  }
+  async function showTranscript(id: string) {
+    const request = ++transcriptRequest.current;
+    setError("");
+    try {
+      const result = await boardRequest<{ text: string }>(`${taskUrl(id)}/transcript${query}`);
+      if (mounted.current && request === transcriptRequest.current) setTranscript(result.text);
+    } catch (failure) {
+      if (mounted.current && request === transcriptRequest.current) setError(failure instanceof Error ? failure.message : "Could not load transcript");
+    }
+  }
+
+  useEffect(() => {
+    if (drag?.mode !== "pointer") return;
+    let frame: number;
+    const scroll = () => {
+      const point = pointerPoint.current;
+      const columns = columnsRef.current;
+      const task = data?.tasks.find((item) => item.id === dragRef.current?.id);
+      if (point && columns && task) {
+        const bounds = columns.getBoundingClientRect();
+        if (point.y >= bounds.top && point.y <= bounds.bottom) {
+          const edge = 50;
+          const amount = point.x < bounds.left + edge ? -12 : point.x > bounds.right - edge ? 12 : 0;
+          if (amount) {
+            columns.scrollLeft += amount;
+            pointerTarget(point, task);
+          }
+        }
+      }
+      frame = requestAnimationFrame(scroll);
+    };
+    frame = requestAnimationFrame(scroll);
+    return () => cancelAnimationFrame(frame);
+  }, [drag?.mode, data]);
+
+  return <main className="main board-main">
+    <header><NavLink to={botHref(bot.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink><strong>{bot.name} board</strong></header>
+    <div className="board-page">
+      <div className="board-heading">
+        <div><p className="board-eyebrow">WORKSPACE / BOARD</p><h1>{bot.name} board</h1><p className="board-subtitle">A little space for big ideas.</p></div>
+        {data && <button type="button" className={`board-queue-toggle${data.queue.paused ? " is-paused" : ""}`} role="switch" aria-label="Queue" aria-checked={!data.queue.paused} disabled={busy} onClick={() => {
+          const paused = !data.queue.paused;
+          void mutate("/api/board/queue", "PUT", { paused }).then((ok) => {
+            if (ok) setData((current) => current && { ...current, queue: { ...current.queue, paused } });
+          });
+        }}><span className="board-queue-label">Queue <strong>{data.queue.paused ? "paused" : "active"}</strong></span><span className="board-switch-track" aria-hidden="true"><span /></span></button>}
+      </div>
+      {loadError && <div className="error" role="alert">Could not refresh board: {loadError}</div>}
+      {error && <div className="error" role="alert">{error}<button type="button" onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
+      {!data ? <p className="muted">{loadError ? "Waiting to retry…" : "Loading board…"}</p> : <>
+        <div className="board-toolbar"><details className="board-settings">
+          <summary>Queue and board instructions</summary>
+          <p>Queue settings apply globally. Pausing prevents new tasks from starting; running tasks continue until finished or stopped. Instructions apply to {bot.name}.</p>
+          {queueValues && <form className="board-form board-queue-form" onSubmit={(event) => {
+            event.preventDefault();
+            const values = { concurrency: Number(queueValues.concurrency), maxContinuations: Number(queueValues.maxContinuations), timeoutHours: Number(queueValues.timeoutHours) };
+            if (Object.values(values).some((value) => !Number.isFinite(value))) { setError("Enter valid queue settings."); return; }
+            void mutate("/api/board/queue", "PUT", values).then((ok) => {
+              if (ok) { setData((current) => current && { ...current, queue: { ...current.queue, ...values } }); setQueueDraft(null); }
+            });
+          }}>
+            {([["concurrency", "Concurrency"], ["maxContinuations", "Maximum continuations"], ["timeoutHours", "Timeout (hours)"]] as const).map(([field, label]) =>
+              <label key={field}>{label}<input type="number" step={field === "timeoutHours" ? "any" : "1"} min="0" required disabled={busy} value={queueValues[field]} onChange={(event) => setQueueDraft({ ...queueValues, [field]: event.target.value })} /></label>)}
+            <button type="submit" disabled={busy || queueDraft === null}>Save queue settings</button>
+          </form>}
+          <form className="board-form" onSubmit={(event) => {
+            event.preventDefault();
+            const value = instructions ?? data.instructions;
+            void mutate(`/api/board/instructions${query}`, "PUT", { instructions: value }).then((ok) => {
+              if (ok) { setData((current) => current && { ...current, instructions: value }); setInstructions(null); }
+            });
+          }}>
+            <label>Instructions<textarea rows={4} disabled={busy} value={instructions ?? data.instructions} onChange={(event) => setInstructions(event.target.value)} /></label>
+            <button type="submit" disabled={busy || instructions === null}>Save instructions</button>
+          </form>
+        </details>
+        <button type="button" disabled={busy} onClick={(event) => {
+          taskPanelTrigger.current = event.currentTarget;
+          setEditing(null);
+          setNewTaskOpen(true);
+        }}>New task</button></div>
+        <p className="board-hint">Drag tasks to move and prioritize them. Runnable tasks start automatically.</p>
+        <div className="board-sr-only" role="status" aria-live="polite">{dragAnnouncement}</div>
+        <div className="board-columns" ref={columnsRef} style={{ gridTemplateColumns: boardStatuses.map((status) => collapsedColumns.has(status.id) ? "60px" : "minmax(var(--board-column-width), 1fr)").join(" ") }}>
+          {boardStatuses.map((status) => {
+            const tasks = columnTasks(data.tasks, status.id);
+            const visibleTasks = tasks.filter((task) => task.id !== drag?.id);
+            const marker = drag?.status === status.id ? drag.index : -1;
+            const collapsed = collapsedColumns.has(status.id);
+            return <section className={`board-column board-column-${status.id}${collapsed ? " is-collapsed" : ""}${marker >= 0 ? " is-drop-target" : ""}`} key={status.id} aria-label={`${status.label} tasks`} data-board-column={status.id}>
+              <h2><button type="button" className="board-column-toggle" aria-expanded={!collapsed} aria-controls={`board-column-${status.id}`} aria-label={`${collapsed ? "Expand" : "Collapse"} ${status.label}, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`} disabled={!!drag} onClick={() => setCollapsedColumns((current) => {
+                const next = new Set(current);
+                if (next.has(status.id)) next.delete(status.id); else next.add(status.id);
+                return next;
+              })}><span className="board-column-dot" /><span className="board-column-name">{status.label}</span><span className="board-count">{tasks.length}</span><ChevronDown className="board-column-chevron" size={15} /></button></h2>
+              <div className="board-card-list" id={`board-column-${status.id}`} hidden={collapsed}>
+              {tasks.map((task, index) => <React.Fragment key={task.id}>
+                {task.id !== drag?.id && marker === tasks.slice(0, index).filter((item) => item.id !== drag?.id).length && <div className="board-drop-marker" />}
+                <article className={`board-card${editing?.id === task.id ? " is-selected" : ""}${drag?.id === task.id ? " is-dragging" : ""}`} data-board-task={task.id}>
+                <div className="board-card-top"><button type="button" className="board-task-title" disabled={busy} onClick={(event) => openTask(task, event.currentTarget)}>{task.title}</button>
+                <button type="button" className="board-drag-handle" disabled={busy} aria-label={`Move ${task.title}`} aria-describedby="board-drag-help" aria-pressed={drag?.id === task.id && drag.mode === "keyboard"} onKeyDown={(event) => dragKeyDown(event, task)}
+                  onBlur={() => {
+                    if (dragRef.current?.id === task.id && dragRef.current.mode === "keyboard") {
+                      updateDrag(null); setDragAnnouncement(`Cancelled moving ${task.title}.`);
+                    }
+                  }}
+                  onPointerDown={(event) => {
+                    if (event.button !== 0 || dragRef.current) return;
+                    pointerStart.current = { id: task.id, x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+                    pointerPoint.current = { x: event.clientX, y: event.clientY };
+                    pointerValid.current = false;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  }}
+                  onPointerMove={(event) => {
+                    const start = pointerStart.current;
+                    if (!start || start.id !== task.id || start.pointerId !== event.pointerId) return;
+                    if (!dragRef.current && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) return;
+                    pointerPoint.current = { x: event.clientX, y: event.clientY };
+                    pointerTarget(pointerPoint.current, task);
+                  }}
+                  onPointerUp={(event) => {
+                    if (pointerStart.current?.pointerId !== event.pointerId) return;
+                    pointerStart.current = null;
+                    pointerPoint.current = null;
+                    if (dragRef.current?.mode === "pointer") {
+                      if (pointerValid.current) finishDrag();
+                      else { updateDrag(null); setDragAnnouncement(`Cancelled moving ${task.title}.`); }
+                    }
+                  }}
+                  onPointerCancel={() => { pointerStart.current = null; pointerPoint.current = null; updateDrag(null); setDragAnnouncement(`Cancelled moving ${task.title}.`); }}
+                  onLostPointerCapture={() => {
+                    if (pointerStart.current?.id === task.id) {
+                      pointerStart.current = null; pointerPoint.current = null; updateDrag(null); setDragAnnouncement(`Cancelled moving ${task.title}.`);
+                    }
+                  }}>
+                  <GripVertical size={17} />
+                </button></div>
+                {task.description && <p className="board-card-description">{task.description}</p>}
+                <div className="board-card-footer"><span className={`board-run-state board-run-state-${task.runState}`}><span />{task.runState.replace("_", " ")}</span>
+                  {task.comments.length > 0 && <span className="board-comment-count" aria-label={`${task.comments.length} comments`}><MessageCircle size={13} />{task.comments.length}</span>}</div>
+                {task.error && <p className="board-task-error">{task.error}</p>}
+                {(task.runState === "running" || task.runState === "needs_input" || task.runState === "interrupted") && <div className="board-actions">
+                  {task.runState === "running" && <button type="button" disabled={busy} onClick={() => void mutate(`${taskUrl(task.id)}/stop${query}`, "POST")}>Stop</button>}
+                  {(task.runState === "needs_input" || task.runState === "interrupted") && <button type="button" disabled={busy} onClick={() => void mutate(`${taskUrl(task.id)}/resume${query}`, "POST")}>Resume</button>}
+                </div>}
+              </article></React.Fragment>)}
+              {marker === visibleTasks.length && <div className="board-drop-marker" />}
+              {!tasks.length && marker < 0 && <p className="board-empty">No tasks yet</p>}
+              </div>
+            </section>;
+          })}
+        </div>
+        <p id="board-drag-help" className="board-sr-only">Press space or enter to pick up a task, use arrow keys to move it, then press space or enter to drop. Press escape to cancel.</p>
+        {taskPanelOpen && <div className="board-task-panel-backdrop" onClick={(event) => {
+          if (event.target === event.currentTarget) closeTaskPanel();
+        }}>
+          <section className="board-detail board-task-panel" role="dialog" aria-modal="true" aria-labelledby="board-task-panel-title" ref={taskPanelRef}>
+            <div className="board-detail-heading"><h2 id="board-task-panel-title">{editing ? "Task details" : "New task"}</h2><button type="button" disabled={busy} onClick={closeTaskPanel}>Close</button></div>
+            {newTaskOpen && <form className="board-form" onSubmit={(event) => {
+              event.preventDefault();
+              void mutate(`/api/board/tasks${query}`, "POST", { title: newTitle, description: newDescription, status: newStatus }).then((ok) => {
+                if (ok) { setNewTitle(""); setNewDescription(""); setNewStatus("ideas"); }
+              });
+            }}>
+              <label>Title<input autoFocus required disabled={busy} value={newTitle} onChange={(event) => setNewTitle(event.target.value)} /></label>
+              <label>Description<textarea rows={3} disabled={busy} value={newDescription} onChange={(event) => setNewDescription(event.target.value)} /></label>
+              <label>Status<select value={newStatus} disabled={busy} onChange={(event) => setNewStatus(event.target.value as BoardStatus)}>{boardStatuses.map((status) => <option key={status.id} value={status.id}>{status.label}</option>)}</select></label>
+              <button type="submit" disabled={busy || !newTitle.trim()}>Create task</button>
+            </form>}
+            {editing && <>
+              {!selected && <p role="alert">This task is no longer on the board. Your draft is preserved below.</p>}
+              <form className="board-form" onSubmit={(event) => {
+                event.preventDefault();
+                void mutate(`${taskUrl(editing.id)}${query}`, "PUT", { title: editing.title, description: editing.description });
+              }}>
+                <label>Title<input autoFocus required disabled={busy} value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} /></label>
+                <label>Description<textarea rows={5} disabled={busy} value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} /></label>
+                <div className="board-actions"><button type="submit" disabled={busy || !selected || !editing.title.trim()}>Save task</button>
+                  <button type="button" disabled={busy || !selected} onClick={() => { if (window.confirm(`Delete "${selected?.title}"?`)) void mutate(`${taskUrl(editing.id)}${query}`, "DELETE").then((ok) => { if (ok) dismissTaskPanel(); }); }}>Delete task</button>
+                  <button type="button" disabled={busy || !selected} onClick={() => void showTranscript(editing.id)}>View transcript</button></div>
+              </form>
+              {transcript !== null && <pre className="board-transcript">{transcript || "No transcript yet."}</pre>}
+              <h3>Comments</h3>
+              {!selected?.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{selected.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><p>{item.body}</p></li>)}</ul>}
+              <form className="board-form" onSubmit={(event) => {
+                event.preventDefault();
+                void mutate(`${taskUrl(editing.id)}/comments${query}`, "POST", { body: comment }).then((ok) => { if (ok) setComment(""); });
+              }}>
+                <label>Add comment<textarea rows={3} disabled={busy} value={comment} onChange={(event) => setComment(event.target.value)} /></label>
+                <button type="submit" disabled={busy || !selected || !comment.trim()}>Post comment</button>
+              </form>
+            </>}
+          </section>
+        </div>}
+      </>}
+    </div>
+  </main>;
+}
 
 /**
  * Which workspace the file browser shows. An agent's own working directory, or the shared workspace
@@ -660,7 +1108,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     botIdRef.current = next;
     setBotId(next);
     const currentRoute = parseRoute(location.pathname, location.search);
-    if (currentRoute.page !== "files" || (named !== null && !list.bots.some((bot) => bot.slug === named))) {
+    if ((currentRoute.page !== "files" && !(currentRoute.page === "board" && named !== null && list.bots.some((bot) => bot.slug === named))) || (named !== null && !list.bots.some((bot) => bot.slug === named))) {
       navigate(botHref(list.bots.find((bot) => bot.id === next)?.slug), true);
     }
   }, [setBotId]);
@@ -936,7 +1384,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     const slug = route.botSlug;
     if (slug === null || !bots.length) return;
     const named = bots.find((bot) => bot.slug === slug);
-    if (named && named.id !== botIdRef.current) chooseBot(named.id, page !== "files");
+    if (named && named.id !== botIdRef.current) chooseBot(named.id, page !== "files" && page !== "board");
     // chooseBot reads state through refs and the bots list above, so it is safe to omit here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.botSlug, bots, page]);
@@ -1388,6 +1836,13 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               ariaLabel="Routines"
               pressed={page === "routines"}
             ><CalendarClock size={16} /></NavLink>
+            {botSlug && <NavLink
+              to={botHref(botSlug, "board")}
+              className="header-icon"
+              title="Board"
+              ariaLabel="Board"
+              pressed={page === "board"}
+            ><Columns3 size={16} /></NavLink>}
             <button
               type="button"
               className="header-icon"
@@ -1502,6 +1957,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           </div>}
         </div>
       </main>}
+      {page === "board" && activeBot && activeBot.slug === route.botSlug && <Board key={activeBot.id} bot={activeBot} />}
       {page === "files" && <FilesBrowser
         scope={fileScope}
         botName={activeBot?.name}

@@ -10,6 +10,8 @@ import { PluginManager } from "./plugins.js";
 import { closePluginControl, openPluginControl } from "./plugin-control.js";
 import { initializeStartupFailure, readStartupFailure } from "./startup-failure.js";
 import { RoutineManager } from "./routines.js";
+import { BoardManager } from "./board.js";
+import { closeBoardControl, openBoardControl } from "./board-control.js";
 
 const config = readConfig();
 const auth = new Auth(config.dataDir);
@@ -17,7 +19,11 @@ const bots = new BotStore(config.dataDir);
 const bot = bots.ensureDefault();
 const botPaths = bots.paths(bot);
 const routines = await RoutineManager.open(config.dataDir, bots);
-const harness = await openHarness(config, bot, botPaths, { routines });
+const harness = await openHarness(config, bot, botPaths, { routines, deferResume: true });
+const board = new BoardManager(config.dataDir, bots, harness);
+const boardControl = await openBoardControl(config.dataDir, board, bots);
+await board.start();
+harness.resume();
 routines.attachHarness(harness);
 routines.start();
 const plugins = new PluginManager(config.dataDir, config.port, bots);
@@ -34,6 +40,7 @@ const { server, sockets, pluginSockets, broadcastSessions, broadcastStartupFailu
   allowedHosts: config.allowedHosts,
   plugins,
   routines,
+  board,
   getStartupFailure,
   onRoutineRun: (botId) => { void broadcastSessions(bots.get(botId) ?? bot); },
   retryStartup: () => {
@@ -85,6 +92,8 @@ async function shutdown() {
   server.close();
   for (const close of [
     () => startup,
+    () => closeBoardControl(boardControl, config.dataDir),
+    () => board.close(),
     () => closePluginControl(control, config.dataDir),
     () => plugins.shutdown(),
     () => harness.close(BACKGROUND_CONTEXT),

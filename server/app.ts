@@ -14,12 +14,14 @@ import { FileError, listWorkspace, readWorkspaceFile, saveUpload, unsafeRelative
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 import type { PluginManager } from "./plugins.js";
 import type { RoutineManager } from "./routines.js";
-import { sharedWorkspace, type BotStore } from "./bots.js";
+import { DEFAULT_BOT_SLUG, sharedWorkspace, type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
 import { GitCredentialStore, gitTarget, type GitTarget } from "./git-credentials.js";
 import { configure } from "@earendil-works/pi-durable";
 import { codeModeExtensionFor, ModelSettingsError, modelSettingsFor } from "./model-settings.js";
 import { NotificationSettingsStore } from "./notification-settings.js";
+import { botInstructions } from "./conversation-instructions.js";
+import type { BoardManager } from "./board.js";
 
 /** The longest reply a notification carries, so a long answer stays a summary. */
 const NOTIFICATION_BODY_LIMIT = 400;
@@ -53,18 +55,6 @@ function message(error: unknown): string {
 function parseId(value: string): ConversationId {
   if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Error("Invalid chat ID");
   return Number(value) as ConversationId;
-}
-
-async function botInstructions(bot: Bot, dataDir: string, bots: BotStore): Promise<string> {
-  const paths = bots.paths(bot);
-  const soul = await readSoul(paths.directory);
-  return [
-    `You are ${bot.name}, a personal assistant running in a Docker container.
-Your bot name is "${bot.name}" and your bot slug is "${bot.slug}". Always use both identity fields correctly.
-Your working directory is ${paths.workspace}. Name that exact directory when explaining where you work.
-Shared projects live in ${sharedWorkspace(dataDir)}. Use shared work only when the user asks for it.`,
-    soul ? `# Soul\n${soul}` : "",
-  ].filter(Boolean).join("\n\n").trim();
 }
 
 function validImage(value: unknown): value is ImageAttachment {
@@ -113,6 +103,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
   llmConfigured?: boolean;
   plugins?: PluginManager;
   routines?: RoutineManager;
+  board?: BoardManager;
   onRoutineRun?: (botId: number) => void;
   getStartupFailure?: () => Promise<string | null>;
   retryStartup?: () => void | Promise<void>;
@@ -151,7 +142,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
     } while (cursor);
     return ids.reverse().flatMap((id) => {
       const metadata = chatMetadata.get(id);
-      if (!metadata || metadata.botId !== bot.id) return [];
+      if (!metadata || metadata.botId !== bot.id || metadata.isTask) return [];
       return [{ id, botId: bot.id, createdAt: metadata.createdAt, title: metadata.title, isRoutine: metadata.isRoutine }];
     });
   };
@@ -505,7 +496,10 @@ export function createApp(harness: Harness, staticDir: string, options: {
     const bot = resolvePathBot(req.params.id);
     if (!bot) { res.status(404).json({ error: "Bot not found" }); return; }
     try {
+      if (bot.slug === DEFAULT_BOT_SLUG) throw new Error("The default bot cannot be deleted");
+      options.board?.assertCanDeleteBot(bot.id);
       options.bots.delete(bot.id, { chatMetadata, routines: options.routines });
+      options.board?.store.deleteBot(bot.id);
       modelSettings.remove(bot.id);
       // The bot's apps live in its directory, which is about to be removed: stop them and let the
       // supervisor drop them from the registry. Best-effort, like the directory removal below.
@@ -544,6 +538,53 @@ export function createApp(harness: Harness, staticDir: string, options: {
       return undefined;
     }
   };
+
+  const boardOperation = (handler: (req: express.Request, bot: Bot) => unknown | Promise<unknown>) =>
+    async (req: express.Request, res: express.Response) => {
+      const bot = botOf(req, res);
+      if (!bot) return;
+      if (!options.board) { res.status(503).json({ error: "Board is unavailable" }); return; }
+      try { res.json(await handler(req, bot)); }
+      catch (error) { res.status(400).json({ error: message(error) }); }
+    };
+  const boardId = (req: express.Request): string => {
+    const id = req.params.id;
+    if (typeof id !== "string" || !id) throw new Error("Invalid task ID");
+    return id;
+  };
+
+  app.get("/api/board", boardOperation((_req, bot) => ({
+    tasks: options.board!.store.list(bot.id),
+    instructions: options.board!.store.instructions(bot.id),
+    queue: options.board!.store.queue(),
+  })));
+  app.post("/api/board/tasks", boardOperation((req, bot) => {
+    const task = options.board!.store.create(bot.id, record(req.body));
+    options.board!.kick();
+    return task;
+  }));
+  app.put("/api/board/tasks/:id", boardOperation((req, bot) => {
+    const task = options.board!.store.update(bot.id, boardId(req), record(req.body));
+    options.board!.kick();
+    return task;
+  }));
+  app.delete("/api/board/tasks/:id", boardOperation((req, bot) => {
+    options.board!.store.delete(bot.id, boardId(req));
+    return { ok: true };
+  }));
+  app.post("/api/board/tasks/:id/comments", boardOperation((req, bot) =>
+    options.board!.store.comment(bot.id, boardId(req), record(req.body).body)));
+  app.post("/api/board/tasks/:id/stop", boardOperation((req, bot) => options.board!.stop(bot.id, boardId(req))));
+  app.post("/api/board/tasks/:id/resume", boardOperation((req, bot) => options.board!.resume(bot.id, boardId(req))));
+  app.get("/api/board/tasks/:id/transcript", boardOperation(async (req, bot) =>
+    ({ text: await options.board!.transcript(bot.id, boardId(req)) })));
+  app.put("/api/board/instructions", boardOperation((req, bot) =>
+    ({ instructions: options.board!.store.setInstructions(bot.id, record(req.body).instructions) })));
+  app.put("/api/board/queue", boardOperation((req) => {
+    const settings = options.board!.store.setQueue(record(req.body));
+    options.board!.kick();
+    return settings;
+  }));
   /** A bot named in a path. An unusable id is a missing bot, not a server error. */
   const resolvePathBot = (value: string | undefined): Bot | undefined => options.bots.resolve(value);
   /**

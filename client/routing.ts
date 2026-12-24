@@ -8,7 +8,7 @@ import React, { useEffect, useState, type MouseEvent, type ReactNode } from "rea
  */
 
 /** The pages the app can show. */
-export type Page = "chat" | "files" | "plugin" | "routines" | "global-settings" | "bot-settings";
+export type Page = "chat" | "files" | "plugin" | "routines" | "board" | "global-settings" | "bot-settings";
 
 export interface Route {
   page: Page;
@@ -67,6 +67,8 @@ export function parseRoute(pathname: string, search = ""): Route {
       return { page: "bot-settings", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "routines":
       return { page: "routines", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
+    case "board":
+      return { page: "board", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "plugins":
       return { page: "plugin", botSlug, chat: null, plugin: rest[1] ?? null, fileScope: "agent", filePath: null };
     case "files": {
@@ -109,6 +111,8 @@ export function routeHref(route: Route): string {
       return route.plugin ? `/plugins/${encodeURIComponent(route.plugin)}` : "/plugins";
     case "routines":
       return botHref(route.botSlug, "routines");
+    case "board":
+      return botHref(route.botSlug, "board");
     case "global-settings":
       return "/settings";
     case "bot-settings":
@@ -122,10 +126,11 @@ export function routeHref(route: Route): string {
  * The address of a bot's page. Without a `section` it is the bot's chat — optionally naming one
  * chat with `?chat=`, so each conversation switch is its own history entry under the same bot.
  */
-export function botHref(slug: string | null | undefined, section?: "settings" | "routines" | "plugins"): string {
+export function botHref(slug: string | null | undefined, section?: "settings" | "routines" | "plugins" | "board"): string {
   const base = slug ? `/${encodeURIComponent(slug)}` : "/";
   if (section === "settings") return `${base === "/" ? "" : base}/settings`;
   if (section === "routines") return `${base === "/" ? "" : base}/routines`;
+  if (section === "board") return `${base === "/" ? "" : base}/board`;
   if (section === "plugins") return `${base === "/" ? "" : base}/plugins`;
   return base;
 }

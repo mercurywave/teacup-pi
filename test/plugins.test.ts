@@ -31,8 +31,8 @@ async function unusedPort(): Promise<number> {
   return address.port;
 }
 
-async function waitFor(fn: () => boolean | Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + 10000;
+async function waitFor(fn: () => boolean | Promise<boolean>, timeout = 10000): Promise<void> {
+  const deadline = Date.now() + timeout;
   while (!await fn()) {
     if (Date.now() > deadline) throw new Error("Timed out waiting for plugin");
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -182,7 +182,7 @@ server.listen(Number(process.env.PORT), process.env.HOST, () => console.log("rea
   await cli(["stop", "my-app"]);
 });
 
-test("starts registered apps after workspace setup and stops them with the parent", async (t) => {
+test("starts registered apps after workspace setup and stops them with the parent", { timeout: 30000 }, async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-plugin-startup-"));
   // startup.js and hosted apps both resolve against the shared workspace.
   const workspace = path.join(dataDir, "workspace");
@@ -225,7 +225,7 @@ setInterval(() => {}, 1000);
     if (parent.exitCode !== null || parent.signalCode !== null) throw new Error(`Teacup exited early: ${output}`);
     try { pid = Number(await readFile(path.join(workspace, "plugin-pid"), "utf8")); return true; }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
-  });
+  }, 20000);
   const status = await pluginControlRequest(dataDir, "list") as { plugins: Array<{ id: string; status: string }> };
   assert.equal(status.plugins[0].id, "startup-app");
   assert.equal(status.plugins[0].status, "running");

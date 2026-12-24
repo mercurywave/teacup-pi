@@ -8,6 +8,7 @@ export interface ChatMetadata {
   title: string;
   createdAt: string;
   isRoutine: boolean;
+  isTask: boolean;
 }
 
 export function formatChatTitle(createdAt: string): string {
@@ -28,6 +29,7 @@ interface ChatRow {
   title: string;
   created_at: string;
   is_routine: number;
+  is_task: number;
 }
 
 function rowMetadata(row: ChatRow): ChatMetadata {
@@ -37,6 +39,7 @@ function rowMetadata(row: ChatRow): ChatMetadata {
     title: row.title,
     createdAt: row.created_at,
     isRoutine: row.is_routine === 1,
+    isTask: row.is_task === 1,
   };
 }
 
@@ -69,6 +72,9 @@ export class ChatMetadataStore {
     if (!columns.some((column) => column.name === "bot_id")) {
       this.db.exec("ALTER TABLE chat_metadata ADD COLUMN bot_id INTEGER NOT NULL DEFAULT 1");
     }
+    if (!columns.some((column) => column.name === "is_task")) {
+      this.db.exec("ALTER TABLE chat_metadata ADD COLUMN is_task INTEGER NOT NULL DEFAULT 0");
+    }
     this.db.exec("CREATE INDEX IF NOT EXISTS chat_metadata_bot ON chat_metadata (bot_id)");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS child_conversation_bots (
@@ -91,12 +97,12 @@ export class ChatMetadataStore {
       INSERT INTO chat_metadata (conversation_id, bot_id, title, created_at, updated_at, is_routine)
       VALUES (?, ?, ?, ?, ?, 0)
     `).run(conversationId, botId, title, timestamp, timestamp);
-    return { conversationId, botId, title, createdAt: timestamp, isRoutine: false };
+    return { conversationId, botId, title, createdAt: timestamp, isRoutine: false, isTask: false };
   }
 
   get(conversationId: number): ChatMetadata | undefined {
     const row = this.db.prepare(
-      "SELECT conversation_id, bot_id, title, created_at, is_routine FROM chat_metadata WHERE conversation_id = ?",
+      "SELECT conversation_id, bot_id, title, created_at, is_routine, is_task FROM chat_metadata WHERE conversation_id = ?",
     ).get(conversationId) as ChatRow | undefined;
     return row ? rowMetadata(row) : undefined;
   }
@@ -121,7 +127,7 @@ export class ChatMetadataStore {
   /** Chats of one bot, newest first. */
   list(botId: number): ChatMetadata[] {
     const rows = this.db.prepare(
-      "SELECT conversation_id, bot_id, title, created_at, is_routine FROM chat_metadata WHERE bot_id = ? ORDER BY conversation_id DESC",
+      "SELECT conversation_id, bot_id, title, created_at, is_routine, is_task FROM chat_metadata WHERE bot_id = ? ORDER BY conversation_id DESC",
     ).all(botId) as unknown as ChatRow[];
     return rows.map(rowMetadata);
   }
@@ -135,6 +141,13 @@ export class ChatMetadataStore {
       WHERE conversation_id = ?
     `).run(now, conversationId);
     return { ...metadata, isRoutine: true };
+  }
+
+  markTask(conversationId: number, botId: number): ChatMetadata {
+    const metadata = this.ensure(conversationId, botId);
+    this.db.prepare("UPDATE chat_metadata SET is_task = 1, updated_at = ? WHERE conversation_id = ?")
+      .run(new Date().toISOString(), conversationId);
+    return { ...metadata, isTask: true };
   }
 
   setTitle(conversationId: number, title: string): ChatMetadata {
@@ -167,7 +180,7 @@ export class ChatMetadataStore {
   /** Chats per bot, for the bot list counts. */
   counts(): Map<number, number> {
     const counts = new Map<number, number>();
-    for (const row of this.db.prepare("SELECT bot_id, COUNT(*) AS count FROM chat_metadata GROUP BY bot_id").all() as Array<{ bot_id: number; count: number }>) {
+    for (const row of this.db.prepare("SELECT bot_id, COUNT(*) AS count FROM chat_metadata WHERE is_task = 0 GROUP BY bot_id").all() as Array<{ bot_id: number; count: number }>) {
       counts.set(row.bot_id, row.count);
     }
     return counts;

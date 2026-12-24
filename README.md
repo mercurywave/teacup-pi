@@ -123,6 +123,16 @@ The agent can manage scheduled routines through the `list_routines` and `manage_
 
 Schedules use cron syntax and IANA timezone names. The agent can create, update, enable, disable, or delete routines; direct SQLite edits are not required. Open **Routines** in the sidebar to review them or delete them manually. The management page does not create routines.
 
+### Kanban boards
+
+Each bot has a **Board** next to its workspace and routines. Create tasks with a title and optional description, drag their handles to move them between Ideas, Staging, Runnable, Review, and Done or reorder them within a column, and use comments for questions and progress. Columns can be collapsed; Staging and Done start collapsed. Drop onto a collapsed column to add a task to its end. With a keyboard, focus a task's move handle, press Space or Enter to pick it up, use the arrow keys to choose a position, and press Space or Enter to drop it (Escape cancels). Only Runnable tasks start automatically. A task that needs input or was interrupted stays on the board until you resume it; adding a comment alone does not start it. Running tasks must be stopped before they can be moved to another column or deleted.
+
+The queue is shared across all bots. Its settings and active/paused toggle are available from any board and persist across restarts. Pausing prevents new tasks from starting indefinitely; it does not stop work already running. Stop an individual running task from its card. The default concurrency is one task globally, and manual chats and routines are not coordinated with this queue.
+
+Board settings also include instructions specific to that bot's task runs. Task chats use the bot's workspace, model settings, soul, and tools, but are hidden from the normal chat dropdown. Open a task's transcript to inspect its conversation. A task run reports a review-ready result or a question in the comments. If the agent stops without reporting an outcome, Teacup continues the same conversation up to the configured number of times (one by default). A run that exceeds its timeout (six hours by default) is stopped and continued once; a second timeout needs manual attention. After a server restart, Teacup stops recovered task conversations and marks them interrupted for manual review. Durable work may briefly resume while it is being stopped, so inspect the transcript and workspace before continuing.
+
+The bundled `kanban` skill explains `teacup-board`, the bot-scoped CLI for listing, creating, updating, moving, commenting on, and deleting tasks. It also supports stopping and resuming tasks and editing board instructions. Run `teacup-board` without arguments for usage. Do not edit the board database directly: the running server coordinates queue changes. Board data is stored in `/data/config/board.sqlite` and follows the normal volume backup and bot-deletion behavior.
+
 ### Foreground sub-agents
 
 Teacup provides a `subagent` tool for focused, foreground work. The tool accepts an optional

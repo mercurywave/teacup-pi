@@ -1,0 +1,227 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export const boardStatuses = ["ideas", "staging", "runnable", "review", "done"] as const;
+export type BoardStatus = typeof boardStatuses[number];
+export type RunState = "idle" | "running" | "needs_input" | "interrupted";
+
+interface TaskRow {
+  id: string; bot_id: number; title: string; description: string; status: BoardStatus;
+  position: number; run_state: RunState; error: string | null; created_at: string;
+  updated_at: string; run_chat_id: number | null; revision: number;
+}
+
+export interface BoardTask {
+  id: string; botId: number; title: string; description: string; status: BoardStatus;
+  position: number; runState: RunState; error: string | null; createdAt: string;
+  updatedAt: string; runChatId: number | null; revision: number;
+  comments: Array<{ id: string; author: string; body: string; createdAt: string }>;
+}
+
+export interface QueueSettings {
+  paused: boolean;
+  concurrency: number;
+  maxContinuations: number;
+  timeoutHours: number;
+}
+
+function text(value: unknown, name: string, max: number, required = false): string {
+  if (typeof value !== "string" || value.length > max || (required && !value.trim())) {
+    throw new Error(`${name} must be ${required ? "nonempty text" : "text"} of at most ${max} characters`);
+  }
+  return value;
+}
+
+function status(value: unknown): BoardStatus {
+  if (typeof value !== "string" || !(boardStatuses as readonly string[]).includes(value)) throw new Error("Invalid task status");
+  return value as BoardStatus;
+}
+
+export class BoardStore {
+  private readonly db: DatabaseSync;
+
+  constructor(dataDir: string) {
+    mkdirSync(path.join(dataDir, "config"), { recursive: true });
+    this.db = new DatabaseSync(path.join(dataDir, "config", "board.sqlite"));
+    this.db.exec(`
+      PRAGMA busy_timeout = 5000;
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY, bot_id INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+        status TEXT NOT NULL, position REAL NOT NULL, run_state TEXT NOT NULL DEFAULT 'idle',
+        error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, run_chat_id INTEGER,
+        revision INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS tasks_bot ON tasks(bot_id, status, position);
+      CREATE TABLE IF NOT EXISTS task_comments (
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS task_comments_task ON task_comments(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS board_instructions (bot_id INTEGER PRIMARY KEY, instructions TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS board_queue (
+        id INTEGER PRIMARY KEY CHECK(id = 1), paused INTEGER NOT NULL, concurrency INTEGER NOT NULL,
+        max_continuations INTEGER NOT NULL, timeout_hours REAL NOT NULL
+      );
+      INSERT OR IGNORE INTO board_queue VALUES (1, 0, 1, 1, 6);
+    `);
+  }
+
+  private fromRow(row: TaskRow): BoardTask {
+    const comments = this.db.prepare("SELECT id, author, body, created_at AS createdAt FROM task_comments WHERE task_id = ? ORDER BY rowid")
+      .all(row.id) as unknown as BoardTask["comments"];
+    return {
+      id: row.id, botId: row.bot_id, title: row.title, description: row.description,
+      status: row.status, position: row.position, runState: row.run_state, error: row.error,
+      createdAt: row.created_at, updatedAt: row.updated_at, runChatId: row.run_chat_id,
+      revision: row.revision, comments,
+    };
+  }
+
+  get(botId: number, id: string): BoardTask {
+    const row = this.db.prepare("SELECT * FROM tasks WHERE bot_id = ? AND id = ?").get(botId, id) as unknown as TaskRow | undefined;
+    if (!row) throw new Error("Task not found");
+    return this.fromRow(row);
+  }
+
+  list(botId: number): BoardTask[] {
+    return (this.db.prepare("SELECT * FROM tasks WHERE bot_id = ? ORDER BY position, created_at, id")
+      .all(botId) as unknown as TaskRow[]).map((row) => this.fromRow(row));
+  }
+
+  create(botId: number, input: Record<string, unknown>): BoardTask {
+    const id = randomUUID();
+    const title = text(input.title, "Title", 200, true).trim();
+    const description = text(input.description ?? "", "Description", 100000);
+    const column = status(input.status ?? "ideas");
+    const now = new Date().toISOString();
+    const row = this.db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS position FROM tasks WHERE bot_id = ? AND status = ?")
+      .get(botId, column) as { position: number };
+    this.db.prepare("INSERT INTO tasks (id, bot_id, title, description, status, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, botId, title, description, column, row.position, now, now);
+    return this.get(botId, id);
+  }
+
+  update(botId: number, id: string, patch: Record<string, unknown>): BoardTask {
+    const task = this.get(botId, id);
+    const title = patch.title === undefined ? task.title : text(patch.title, "Title", 200, true).trim();
+    const description = patch.description === undefined ? task.description : text(patch.description, "Description", 100000);
+    const column = patch.status === undefined ? task.status : status(patch.status);
+    if (task.runState === "running" && column !== task.status) throw new Error("Stop the task before moving it");
+    let position = task.position;
+    let order: string[] | undefined;
+    if (patch.position !== undefined) {
+      if (typeof patch.position !== "number" || !Number.isFinite(patch.position)) throw new Error("Position must be a number");
+      position = patch.position;
+      const rows = this.db.prepare("SELECT id, position FROM tasks WHERE bot_id = ? AND status = ? AND id != ? ORDER BY position, created_at, id")
+        .all(botId, column, id) as unknown as Array<{ id: string; position: number }>;
+      const after = column === task.status && position > task.position;
+      const index = rows.findIndex((row) => after ? row.position > position : row.position >= position);
+      order = rows.map((row) => row.id);
+      order.splice(index < 0 ? order.length : index, 0, id);
+    } else if (column !== task.status) {
+      const row = this.db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS position FROM tasks WHERE bot_id = ? AND status = ?")
+        .get(botId, column) as { position: number };
+      position = row.position;
+    }
+    const state = column !== task.status ? "idle" : task.runState;
+    const revision = task.revision + (title !== task.title || description !== task.description ? 1 : 0);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare(`UPDATE tasks SET title = ?, description = ?, status = ?, position = ?, run_state = ?,
+        error = ?, updated_at = ?, revision = ? WHERE id = ?`)
+        .run(title, description, column, position, state, column !== task.status ? null : task.error, new Date().toISOString(), revision, id);
+      if (order) {
+        const reorder = this.db.prepare("UPDATE tasks SET position = ? WHERE id = ?");
+        order.forEach((taskId, index) => reorder.run(index + 1, taskId));
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return this.get(botId, id);
+  }
+
+  comment(botId: number, id: string, body: unknown, author = "user"): BoardTask {
+    this.get(botId, id);
+    const content = text(body, "Comment", 100000, true);
+    this.db.prepare("INSERT INTO task_comments VALUES (?, ?, ?, ?, ?)").run(randomUUID(), id, author, content, new Date().toISOString());
+    return this.get(botId, id);
+  }
+
+  delete(botId: number, id: string): void {
+    if (this.get(botId, id).runState === "running") throw new Error("Stop the task before deleting it");
+    this.db.prepare("DELETE FROM task_comments WHERE task_id = ?").run(id);
+    this.db.prepare("DELETE FROM tasks WHERE bot_id = ? AND id = ?").run(botId, id);
+  }
+
+  deleteBot(botId: number): void {
+    this.db.prepare("DELETE FROM task_comments WHERE task_id IN (SELECT id FROM tasks WHERE bot_id = ?)").run(botId);
+    this.db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(botId);
+    this.db.prepare("DELETE FROM board_instructions WHERE bot_id = ?").run(botId);
+  }
+
+  instructions(botId: number): string {
+    const row = this.db.prepare("SELECT instructions FROM board_instructions WHERE bot_id = ?").get(botId) as { instructions: string } | undefined;
+    return row?.instructions ?? "";
+  }
+
+  setInstructions(botId: number, value: unknown): string {
+    const instructions = text(value, "Instructions", 100000);
+    this.db.prepare("INSERT INTO board_instructions VALUES (?, ?) ON CONFLICT(bot_id) DO UPDATE SET instructions = excluded.instructions")
+      .run(botId, instructions);
+    return instructions;
+  }
+
+  queue(): QueueSettings {
+    const row = this.db.prepare("SELECT * FROM board_queue WHERE id = 1").get() as {
+      paused: number; concurrency: number; max_continuations: number; timeout_hours: number;
+    };
+    return { paused: row.paused === 1, concurrency: row.concurrency, maxContinuations: row.max_continuations, timeoutHours: row.timeout_hours };
+  }
+
+  setQueue(patch: Record<string, unknown>): QueueSettings {
+    const current = this.queue();
+    const paused = patch.paused ?? current.paused;
+    const concurrency = patch.concurrency ?? current.concurrency;
+    const maxContinuations = patch.maxContinuations ?? current.maxContinuations;
+    const timeoutHours = patch.timeoutHours ?? current.timeoutHours;
+    if (typeof paused !== "boolean") throw new Error("Paused must be true or false");
+    if (!Number.isSafeInteger(concurrency) || typeof concurrency !== "number" || concurrency < 1 || concurrency > 16) throw new Error("Concurrency must be between 1 and 16");
+    if (!Number.isSafeInteger(maxContinuations) || typeof maxContinuations !== "number" || maxContinuations < 0 || maxContinuations > 10) throw new Error("Continuations must be between 0 and 10");
+    if (typeof timeoutHours !== "number" || !Number.isFinite(timeoutHours) || timeoutHours < 0.0001 || timeoutHours > 168) throw new Error("Timeout must be between 0.0001 and 168 hours");
+    this.db.prepare("UPDATE board_queue SET paused = ?, concurrency = ?, max_continuations = ?, timeout_hours = ? WHERE id = 1")
+      .run(paused ? 1 : 0, concurrency, maxContinuations, timeoutHours);
+    return this.queue();
+  }
+
+  next(): BoardTask | undefined {
+    const row = this.db.prepare("SELECT * FROM tasks WHERE status = 'runnable' AND run_state = 'idle' ORDER BY position, created_at, id LIMIT 1")
+      .get() as unknown as TaskRow | undefined;
+    return row ? this.fromRow(row) : undefined;
+  }
+
+  running(): BoardTask[] {
+    return (this.db.prepare("SELECT * FROM tasks WHERE run_state = 'running'").all() as unknown as TaskRow[]).map((row) => this.fromRow(row));
+  }
+
+  setRun(botId: number, id: string, state: RunState, error: string | null, chatId?: number): BoardTask {
+    this.get(botId, id);
+    this.db.prepare("UPDATE tasks SET run_state = ?, error = ?, run_chat_id = COALESCE(?, run_chat_id), updated_at = ? WHERE id = ?")
+      .run(state, error, chatId ?? null, new Date().toISOString(), id);
+    return this.get(botId, id);
+  }
+
+  finish(botId: number, id: string, revision: number, summary: string): BoardTask {
+    const task = this.get(botId, id);
+    this.comment(botId, id, summary, "agent");
+    if (task.revision !== revision) return this.setRun(botId, id, "needs_input", "Task changed during the run; review the result before moving it.");
+    this.db.prepare(`UPDATE tasks SET status = 'review', run_state = 'idle', error = NULL, updated_at = ?,
+      position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE bot_id = ? AND status = 'review') WHERE id = ?`)
+      .run(new Date().toISOString(), botId, id);
+    return this.get(botId, id);
+  }
+
+  close(): void { this.db.close(); }
+}

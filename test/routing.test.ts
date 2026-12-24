@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseRoute, routeHref } from "../client/routing.js";
+import { botHref, parseRoute, routeHref } from "../client/routing.js";
+
+test("board routes preserve the bot and ignore chat selection", () => {
+  const route = { page: "board", botSlug: "research-helper", chat: null, plugin: null, fileScope: "agent", filePath: null } as const;
+  assert.equal(botHref(route.botSlug, "board"), "/research-helper/board");
+  assert.equal(routeHref(route), "/research-helper/board");
+  assert.deepEqual(parseRoute("/research-helper/board", "?chat=42"), route);
+});
 
 test("bot app routes preserve the bot and app IDs in their URL", () => {
   const href = routeHref({
