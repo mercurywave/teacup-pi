@@ -165,6 +165,7 @@ test("advertises built-in skills and lets the agent read a skill and screenshot"
   assert.match(system, /install-dependencies/);
   assert.match(system, /host-apps/);
   assert.match(system, /browser/);
+  assert.match(system, /ticket/);
   assert.ok(system.includes(JSON.stringify(skillFile).slice(1, -1)));
   const result = JSON.stringify(bodies[1].messages.filter((message) => message.role === "tool"));
   assert.match(result, /startup\.js/);
