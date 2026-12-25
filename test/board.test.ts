@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { BoardStore } from "../server/board-store.js";
 import { BoardManager } from "../server/board.js";
@@ -16,6 +17,7 @@ import { BotStore } from "../server/bots.js";
 import { ChatMetadataStore } from "../server/chat-metadata.js";
 import { readConfig } from "../server/config.js";
 import { openDefaultHarness } from "./helpers.js";
+import { modelSettingsFor } from "../server/model-settings.js";
 
 test("board tasks and queue settings persist, stay bot-scoped, and support ordering", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-store-"));
@@ -37,6 +39,46 @@ test("board tasks and queue settings persist, stay bot-scoped, and support order
   assert.equal(store.instructions(2), "");
   assert.equal(store.get(1, first.id).comments[0].body, "A decision");
   assert.throws(() => store.setQueue({ concurrency: 0 }), /Concurrency/);
+});
+
+test("profiles persist per bot, validate references, and clear assignments when deleted", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-profiles-"));
+  let store = new BoardStore(dataDir);
+  t.after(async () => { store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const queue = store.saveProfile(1, null, { name: "Queue", model: "queue-model", thinkingLevel: "high" });
+  const taskProfile = store.saveProfile(1, null, { name: "Task", model: null, thinkingLevel: null });
+  assert.throws(() => store.saveProfile(1, null, { name: "Bad", model: null, thinkingLevel: "invalid" }), /thinking/);
+  assert.throws(() => store.setQueueProfile(2, queue.id), /Profile/);
+  assert.throws(() => store.create(2, { title: "Wrong bot", profileId: queue.id }), /Profile/);
+  store.setQueueProfile(1, queue.id);
+  const task = store.create(1, { title: "Task", profileId: taskProfile.id });
+  assert.equal(store.taskProfile(task)?.id, taskProfile.id);
+  store.close();
+  store = new BoardStore(dataDir);
+  assert.equal(store.queueProfile(1), queue.id);
+  assert.equal(store.get(1, task.id).profileId, taskProfile.id);
+  assert.equal(store.taskProfile(store.update(1, task.id, { profileId: null }))?.id, queue.id);
+  store.update(1, task.id, { profileId: taskProfile.id });
+  store.deleteProfile(1, taskProfile.id);
+  assert.equal(store.get(1, task.id).profileId, null);
+  assert.equal(store.taskProfile(store.get(1, task.id))?.id, queue.id);
+  store.deleteProfile(1, queue.id);
+  assert.equal(store.queueProfile(1), null);
+});
+
+test("existing boards migrate without changing tasks", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-migration-"));
+  const store = new BoardStore(dataDir);
+  const task = store.create(1, { title: "Existing" });
+  store.close();
+  const db = new DatabaseSync(path.join(dataDir, "config", "board.sqlite"));
+  db.exec("ALTER TABLE tasks DROP COLUMN profile_id");
+  db.close();
+  const migrated = new BoardStore(dataDir);
+  t.after(async () => { migrated.close(); await rm(dataDir, { recursive: true, force: true }); });
+  assert.equal(migrated.get(1, task.id).profileId, null);
+  assert.equal(migrated.queueProfile(1), null);
+  assert.deepEqual(migrated.profiles(1), []);
 });
 
 test("user comments resume only tasks needing input and resubmission is atomic", async (t) => {
@@ -123,6 +165,11 @@ test("global queue pauses across bots and continues an incomplete task in the sa
   const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LLM_MODEL: "mock" });
   const opened = await openDefaultHarness(config, undefined, { bots });
   const board = new BoardManager(dataDir, bots, opened.harness);
+  const modelSettings = modelSettingsFor(opened.harness);
+  modelSettings.set(firstBot.id, { model: null, contextWindow: null, maxTokens: null, thinkingLevel: "low", compactionPreset: null, codeModeEnabled: null }, [firstBot.id, secondBot.id]);
+  const queueProfile = board.store.saveProfile(firstBot.id, null, { name: "Queue", model: "queue-model", thinkingLevel: "high" });
+  const taskProfile = board.store.saveProfile(firstBot.id, null, { name: "Task", model: "task-model", thinkingLevel: null });
+  board.store.setQueueProfile(firstBot.id, queueProfile.id);
   t.after(async () => {
     await board.close();
     await opened.harness.close(BACKGROUND_CONTEXT);
@@ -131,7 +178,7 @@ test("global queue pauses across bots and continues an incomplete task in the sa
     await rm(dataDir, { recursive: true, force: true });
   });
   board.store.setQueue({ paused: true });
-  const first = board.store.create(firstBot.id, { title: "First task", status: "runnable" });
+  const first = board.store.create(firstBot.id, { title: "First task", status: "runnable", profileId: taskProfile.id });
   const second = board.store.create(secondBot.id, { title: "Second task", status: "runnable" });
   await board.start();
   await new Promise((resolve) => setTimeout(resolve, 100));
@@ -146,6 +193,9 @@ test("global queue pauses across bots and continues an incomplete task in the sa
   assert.equal(board.store.get(secondBot.id, second.id).status, "review");
   assert.equal(requests, 3);
   assert.equal(maxActive, 1);
+  assert.equal(JSON.parse(bodies[0]).model, "task-model");
+  assert.equal(JSON.parse(bodies[0]).reasoning_effort, "low");
+  assert.equal(JSON.parse(bodies[2]).model, "mock");
   assert.match(bodies[1], /Still working/);
   const completed = board.store.get(firstBot.id, first.id);
   assert.equal(completed.comments[0].body, "Finished and checked.");
@@ -163,13 +213,20 @@ test("global queue pauses across bots and continues an incomplete task in the sa
   assert.equal(board.store.get(firstBot.id, third.id).status, "review");
   assert.equal(board.store.get(secondBot.id, fourth.id).status, "review");
   assert.equal(maxActive, 2);
-  const fifth = board.store.create(firstBot.id, { title: "Needs an answer", status: "runnable" });
+  assert.ok(bodies.slice(3, 5).some((body) => {
+    const request = JSON.parse(body);
+    return request.model === "queue-model" && request.reasoning_effort === "high";
+  }));
+  const inheritProfile = board.store.saveProfile(firstBot.id, null, { name: "Inherited model", model: null, thinkingLevel: "max" });
+  const fifth = board.store.create(firstBot.id, { title: "Needs an answer", status: "runnable", profileId: inheritProfile.id });
   board.kick();
   const inputDeadline = Date.now() + 8000;
   while (board.store.get(firstBot.id, fifth.id).runState !== "needs_input" && Date.now() < inputDeadline) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   assert.equal(board.store.get(firstBot.id, fifth.id).runState, "needs_input");
+  assert.equal(JSON.parse(bodies[5]).model, "mock");
+  assert.equal(JSON.parse(bodies[5]).reasoning_effort, "max");
   board.comment(firstBot.id, fifth.id, "Use approach A", false);
   const resumeDeadline = Date.now() + 8000;
   while (board.store.get(firstBot.id, fifth.id).status !== "review" && Date.now() < resumeDeadline) {
@@ -249,15 +306,38 @@ test("the board HTTP and CLI control surfaces share bot-scoped tasks and hide ta
   const cookie = paired.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie);
   const headers = { Origin: base, Cookie: cookie, "Content-Type": "application/json" };
+  const createdProfile = await fetch(`${base}/api/board/profiles?bot=${opened.bot.id}`, {
+    method: "POST", headers, body: JSON.stringify({ name: "Careful", model: "model-a", thinkingLevel: "high" }),
+  });
+  assert.equal(createdProfile.status, 200);
+  const profile = await createdProfile.json() as { id: string };
+  const listedProfiles = await fetch(`${base}/api/board/profiles?bot=${opened.bot.id}`, { headers });
+  assert.deepEqual((await listedProfiles.json() as { profiles: Array<{ id: string }> }).profiles.map((item) => item.id), [profile.id]);
+  const otherProfiles = await fetch(`${base}/api/board/profiles?bot=${other.id}`, { headers });
+  assert.deepEqual(await otherProfiles.json(), { profiles: [] });
+  const defaultProfile = await fetch(`${base}/api/board/queue-profile?bot=${opened.bot.id}`, {
+    method: "PUT", headers, body: JSON.stringify({ profileId: profile.id }),
+  });
+  assert.equal(defaultProfile.status, 200);
+  const wrongProfile = await fetch(`${base}/api/board/queue-profile?bot=${other.id}`, {
+    method: "PUT", headers, body: JSON.stringify({ profileId: profile.id }),
+  });
+  assert.equal(wrongProfile.status, 400);
   const task = await boardControlRequest(dataDir, { botId: opened.bot.id, action: "create", title: "From CLI" }) as { id: string };
   const moved = await fetch(`${base}/api/board/tasks/${task.id}?bot=${opened.bot.id}`, {
-    method: "PUT", headers, body: JSON.stringify({ status: "runnable" }),
+    method: "PUT", headers, body: JSON.stringify({ status: "runnable", profileId: profile.id }),
   });
   assert.equal(moved.status, 200);
   const listed = await fetch(`${base}/api/board?bot=${opened.bot.id}`, { headers });
-  const data = await listed.json() as { tasks: Array<{ id: string; status: string }>; queue: { paused: boolean } };
+  const data = await listed.json() as { tasks: Array<{ id: string; status: string; profileId: string }>; queue: { paused: boolean }; queueProfileId: string; profiles: Array<{ id: string }> };
   assert.equal(data.tasks[0].status, "runnable");
+  assert.equal(data.tasks[0].profileId, profile.id);
+  assert.equal(data.queueProfileId, profile.id);
+  assert.equal(data.profiles[0].id, profile.id);
   assert.equal(data.queue.paused, true);
+  const deletedProfile = await fetch(`${base}/api/board/profiles/${profile.id}?bot=${opened.bot.id}`, { method: "DELETE", headers });
+  assert.equal(deletedProfile.status, 200);
+  assert.equal(board.store.get(opened.bot.id, task.id).profileId, null);
   board.store.setRun(opened.bot.id, task.id, "needs_input", "Question");
   const comment = await fetch(`${base}/api/board/tasks/${task.id}/comments?bot=${opened.bot.id}`, {
     method: "POST", headers, body: JSON.stringify({ body: "Answer" }),

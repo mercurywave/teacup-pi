@@ -29,6 +29,7 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
       : url.pathname === "/api/startup-failure" ? { failure: null } : {};
     await route.fulfill({ json: body });
   });
+
   await page.addInitScript({ content: `
     const bots = [
       { id: 1, slug: "bot", name: "Default", chatCount: 0, routineCount: 0 },
@@ -86,4 +87,108 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   await page.goto(`${base}/other?chat=999`, { waitUntil: "commit" });
   await page.getByRole("button", { name: "Newest chat" }).waitFor();
   await page.waitForURL(`${base}/other`);
+});
+
+test("bot settings manage profiles that the board can select", { skip: !browserPath, timeout: 30000 }, async (t) => {
+  const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
+  await server.listen();
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  t.after(async () => { await browser?.close(); await server.close(); });
+  const address = server.httpServer?.address();
+  assert.ok(address && typeof address !== "string");
+  browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const profiles: Array<{ id: string; name: string; model: string | null; thinkingLevel: string | null }> = [
+    { id: "profile-default", name: "Defaults", model: null, thinkingLevel: null },
+  ];
+  let queueProfileId: string | null = null;
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    let body: unknown = {};
+    if (url.pathname === "/api/board/profiles" && method === "GET") body = { profiles };
+    else if (url.pathname === "/api/board/profiles" && method === "POST") {
+      const input = route.request().postDataJSON() as { name: string; model: string | null; thinkingLevel: string | null };
+      const profile = { id: "profile-1", ...input };
+      profiles.push(profile);
+      body = profile;
+    } else if (url.pathname === "/api/board/queue-profile" && method === "PUT") {
+      queueProfileId = (route.request().postDataJSON() as { profileId: string | null }).profileId;
+      body = { profileId: queueProfileId };
+    } else if (url.pathname === "/api/board") {
+      body = { tasks: [], instructions: "", profiles, queueProfileId, queue: { paused: true, concurrency: 1, maxContinuations: 1, timeoutHours: 6 } };
+    } else if (url.pathname === "/api/models") body = { models: ["example-model"] };
+    else if (url.pathname === "/api/model-settings") body = {
+      settings: { model: null, contextWindow: null, maxTokens: null, thinkingLevel: null, compactionPreset: null, codeModeEnabled: null },
+      effective: { model: null, contextWindow: 10000, maxTokens: 1000, thinkingLevel: "off", compactionPreset: "balanced", codeModeEnabled: true, compaction: { reserveTokens: 3000, keepRecentTokens: 2000, backgroundTokens: 1000 } },
+    };
+    else if (url.pathname === "/api/plugins") body = { plugins: [] };
+    else if (url.pathname === "/api/startup-failure") body = { failure: null };
+    else if (url.pathname === "/api/git-credentials") body = { credentials: [] };
+    else if (url.pathname === "/api/notification-settings") body = { settings: { global: "on", bots: {} }, effective: "on" };
+    await route.fulfill({ json: body });
+  });
+  await page.addInitScript({ content: `
+    class FakeSocket {
+      static OPEN = 1;
+      readyState = 0;
+      constructor() {
+        setTimeout(() => {
+          this.readyState = 1;
+          this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ type: "bots", bots: {
+            bots: [{ id: 1, slug: "bot", name: "Bot", chatCount: 0, routineCount: 0 }], activeBotId: 1
+          } }) });
+        }, 0);
+      }
+      send() {}
+      close() { this.readyState = 3; this.onclose?.(); }
+    }
+    Object.defineProperty(window, "WebSocket", { value: FakeSocket });
+  ` });
+  const base = `http://127.0.0.1:${address.port}`;
+  await page.goto(`${base}/bot/settings`, { waitUntil: "commit" });
+  const list = page.getByRole("list", { name: "Model profiles" });
+  const defaults = list.getByRole("listitem").filter({ hasText: "Defaults" });
+  await defaults.getByText("Model: Bot default").waitFor();
+  await defaults.getByText("Thinking: Bot default").waitFor();
+  await page.getByLabel("Profile name").fill("Careful");
+  await page.getByLabel("Profile model").selectOption("example-model");
+  await page.getByLabel("Profile thinking").selectOption("high");
+  await page.getByRole("button", { name: "Create profile" }).click();
+  await page.getByText("Careful", { exact: true }).waitFor();
+  const careful = list.getByRole("listitem").filter({ hasText: "Careful" });
+  await careful.getByText("Model: example-model").waitFor();
+  await careful.getByText("Thinking: high").waitFor();
+  assert.equal(await list.getByRole("listitem").count(), 2);
+  assert.deepEqual(profiles[1], { id: "profile-1", name: "Careful", model: "example-model", thinkingLevel: "high" });
+  await careful.getByRole("button", { name: "Edit Careful" }).click();
+  assert.equal(await page.getByLabel("Profile name").inputValue(), "Careful");
+  await page.getByRole("button", { name: "Cancel edit" }).click();
+  await page.goto(`${base}/bot/board`, { waitUntil: "commit" });
+  await page.getByText("Queue and board instructions").click();
+  const select = page.getByLabel("Default queue profile for Bot");
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    const styles = await page.evaluate(() => {
+      const input = document.querySelector(".board-queue-form input");
+      const profile = document.querySelector(".board-settings select");
+      if (!input || !profile) throw new Error("Queue fields not found");
+      const inputStyle = getComputedStyle(input);
+      const profileStyle = getComputedStyle(profile);
+      return {
+        input: [inputStyle.backgroundColor, inputStyle.borderColor, inputStyle.color, inputStyle.padding, inputStyle.borderRadius],
+        profile: [profileStyle.backgroundColor, profileStyle.borderColor, profileStyle.color, profileStyle.padding, profileStyle.borderRadius],
+      };
+    });
+    assert.deepEqual(styles.profile, styles.input);
+  }
+  const saved = page.waitForResponse((response) => response.url().includes("/api/board/queue-profile") && response.request().method() === "PUT");
+  await select.selectOption("profile-1");
+  await saved;
+  assert.equal(queueProfileId, "profile-1");
+  assert.equal(await page.getByRole("button", { name: "Create profile" }).count(), 0);
+  await page.getByRole("link", { name: "bot settings" }).click();
+  await page.getByText("Careful", { exact: true }).waitFor();
 });

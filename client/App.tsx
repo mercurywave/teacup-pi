@@ -146,14 +146,16 @@ interface BoardTask {
   updatedAt: string;
   comments: { id: string; author: string; body: string; createdAt: string }[];
   runChatId: number | null;
+  profileId: string | null;
 }
+interface BoardProfile { id: string; name: string; model: string | null; thinkingLevel: ModelSettings["thinkingLevel"] }
 interface BoardQueue {
   paused: boolean;
   concurrency: number;
   maxContinuations: number;
   timeoutHours: number;
 }
-interface BoardData { tasks: BoardTask[]; instructions: string; queue: BoardQueue }
+interface BoardData { tasks: BoardTask[]; instructions: string; queue: BoardQueue; profiles: BoardProfile[]; queueProfileId: string | null }
 const boardStatuses: { id: BoardStatus; label: string }[] = [
   { id: "ideas", label: "Ideas" }, { id: "staging", label: "Staging" },
   { id: "runnable", label: "Runnable" }, { id: "review", label: "Review" }, { id: "done", label: "Done" },
@@ -364,8 +366,9 @@ function Board({ bot }: { bot: BotSummary }) {
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [newStatus, setNewStatus] = useState<BoardStatus>("ideas");
+  const [newProfileId, setNewProfileId] = useState("");
   const [newTaskOpen, setNewTaskOpen] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; title: string; description: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; title: string; description: string; profileId: string } | null>(null);
   const [comment, setComment] = useState("");
   const [transcript, setTranscript] = useState<string | null>(null);
   const transcriptRequest = useRef(0);
@@ -446,19 +449,19 @@ function Board({ bot }: { bot: BotSummary }) {
   }
   function closeTaskPanel() {
     if (busy) return;
-    if (editing && (editing.title !== selected?.title || editing.description !== selected?.description || comment.trim()) &&
+    if (editing && (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || comment.trim()) &&
         !window.confirm("Discard your task draft and comment?")) return;
     dismissTaskPanel();
   }
   const openTask = (task: BoardTask, trigger: HTMLButtonElement) => {
     if (editing?.id === task.id) return;
     if (editing && editing.id !== task.id &&
-        (editing.title !== selected?.title || editing.description !== selected?.description || comment.trim()) &&
+        (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || comment.trim()) &&
         !window.confirm("Discard your task draft and comment?")) return;
     taskPanelTrigger.current = trigger;
     transcriptRequest.current++;
     setNewTaskOpen(false);
-    setEditing({ id: task.id, title: task.title, description: task.description });
+    setEditing({ id: task.id, title: task.title, description: task.description, profileId: task.profileId ?? "" });
     setComment("");
     setTranscript(null);
   };
@@ -600,7 +603,7 @@ function Board({ bot }: { bot: BotSummary }) {
       {!data ? <p className="muted">{loadError ? "Waiting to retry…" : "Loading board…"}</p> : <>
         <div className="board-toolbar"><details className="board-settings">
           <summary>Queue and board instructions</summary>
-          <p>Queue settings apply globally. Pausing prevents new tasks from starting; running tasks continue until finished or stopped. Instructions apply to {bot.name}.</p>
+          <p>Queue scheduling settings apply globally. Pausing prevents new tasks from starting; running tasks continue until finished or stopped. Profiles and instructions apply to {bot.name}.</p>
           {queueValues && <form className="board-form board-queue-form" onSubmit={(event) => {
             event.preventDefault();
             const values = { concurrency: Number(queueValues.concurrency), maxContinuations: Number(queueValues.maxContinuations), timeoutHours: Number(queueValues.timeoutHours) };
@@ -613,6 +616,18 @@ function Board({ bot }: { bot: BotSummary }) {
               <label key={field}>{label}<input type="number" step={field === "timeoutHours" ? "any" : "1"} min="0" required disabled={busy} value={queueValues[field]} onChange={(event) => setQueueDraft({ ...queueValues, [field]: event.target.value })} /></label>)}
             <button type="submit" disabled={busy || queueDraft === null}>Save queue settings</button>
           </form>}
+          <div className="board-form"><label>Default queue profile for {bot.name}
+            <select disabled={busy} value={data.queueProfileId ?? ""} onChange={(event) => {
+              const profileId = event.target.value || null;
+              void mutate(`/api/board/queue-profile${query}`, "PUT", { profileId }).then((ok) => {
+                if (ok) setData((current) => current && { ...current, queueProfileId: profileId });
+              });
+            }}>
+              <option value="">Use bot defaults</option>
+              {(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+            </select>
+          </label></div>
+          <p>Manage profiles in <NavLink to={botHref(bot.slug, "settings")} className="board-settings-link">bot settings</NavLink>. A task profile replaces the queue profile.</p>
           <form className="board-form" onSubmit={(event) => {
             event.preventDefault();
             const value = instructions ?? data.instructions;
@@ -703,6 +718,7 @@ function Board({ bot }: { bot: BotSummary }) {
                   <GripVertical size={17} />
                 </button></div>
                 {task.description && <p className="board-card-description">{task.description}</p>}
+                {task.profileId && <p className="board-card-description">Profile: {(data.profiles ?? []).find((profile) => profile.id === task.profileId)?.name ?? "Unavailable"}</p>}
                 <div className="board-card-footer"><span className={`board-run-state board-run-state-${task.runState}`}><span />{task.runState.replace("_", " ")}</span>
                   {task.comments.length > 0 && <span className="board-comment-count" aria-label={`${task.comments.length} comments`}><MessageCircle size={13} />{task.comments.length}</span>}</div>
                 {task.error && <p className="board-task-error">{task.error}</p>}
@@ -725,28 +741,30 @@ function Board({ bot }: { bot: BotSummary }) {
             <div className="board-detail-heading"><h2 id="board-task-panel-title">{editing ? "Task details" : "New task"}</h2><button type="button" disabled={busy} onClick={closeTaskPanel}>Close</button></div>
             {newTaskOpen && <form className="board-form" onSubmit={(event) => {
               event.preventDefault();
-              void mutate(`/api/board/tasks${query}`, "POST", { title: newTitle, description: newDescription, status: newStatus }).then((ok) => {
-                if (ok) { setNewTitle(""); setNewDescription(""); setNewStatus("ideas"); }
+              void mutate(`/api/board/tasks${query}`, "POST", { title: newTitle, description: newDescription, status: newStatus, profileId: newProfileId || null }).then((ok) => {
+                if (ok) { setNewTitle(""); setNewDescription(""); setNewStatus("ideas"); setNewProfileId(""); }
               });
             }}>
               <label>Title<input autoFocus required disabled={busy} value={newTitle} onChange={(event) => setNewTitle(event.target.value)} /></label>
               <label>Description<textarea rows={3} disabled={busy} value={newDescription} onChange={(event) => setNewDescription(event.target.value)} /></label>
               <label>Status<select value={newStatus} disabled={busy} onChange={(event) => setNewStatus(event.target.value as BoardStatus)}>{boardStatuses.map((status) => <option key={status.id} value={status.id}>{status.label}</option>)}</select></label>
+              <label>Profile<select value={newProfileId} disabled={busy} onChange={(event) => setNewProfileId(event.target.value)}><option value="">Use queue profile</option>{(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
               <button type="submit" disabled={busy || !newTitle.trim()}>Create task</button>
             </form>}
             {editing && <>
               {!selected && <p role="alert">This task is no longer on the board. Your draft is preserved below.</p>}
               <form className="board-form" onSubmit={(event) => {
                 event.preventDefault();
-                void mutate(`${taskUrl(editing.id)}${query}`, "PUT", { title: editing.title, description: editing.description });
+                void mutate(`${taskUrl(editing.id)}${query}`, "PUT", { title: editing.title, description: editing.description, profileId: editing.profileId || null });
               }}>
                 <label>Title<input autoFocus required disabled={busy} value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} /></label>
                 <label>Description<textarea rows={5} disabled={busy} value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} /></label>
+                <label>Profile<select value={editing.profileId} disabled={busy} onChange={(event) => setEditing({ ...editing, profileId: event.target.value })}><option value="">Use queue profile</option>{(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
                 <div className="board-actions"><button type="submit" disabled={busy || !selected || !editing.title.trim()}>Save task</button>
                   <button type="button" disabled={busy || !selected} onClick={() => { if (window.confirm(`Delete "${selected?.title}"?`)) void mutate(`${taskUrl(editing.id)}${query}`, "DELETE").then((ok) => { if (ok) dismissTaskPanel(); }); }}>Delete task</button>
                   <button type="button" disabled={busy || !selected} onClick={() => void showTranscript(editing.id)}>View transcript</button>
                   {selected?.status === "review" && <button type="button" disabled={busy} onClick={() => {
-                    if ((editing.title !== selected.title || editing.description !== selected.description || comment.trim()) &&
+                    if ((editing.title !== selected.title || editing.description !== selected.description || editing.profileId !== (selected.profileId ?? "") || comment.trim()) &&
                         !window.confirm("Discard your task draft and comment?")) return;
                     const tasks = columnTasks(data.tasks, "review");
                     const next = tasks[tasks.findIndex((task) => task.id === selected.id) + 1];
@@ -754,7 +772,7 @@ function Board({ bot }: { bot: BotSummary }) {
                       if (!ok) return;
                       if (!next) { dismissTaskPanel(); return; }
                       transcriptRequest.current++;
-                      setEditing({ id: next.id, title: next.title, description: next.description });
+                      setEditing({ id: next.id, title: next.title, description: next.description, profileId: next.profileId ?? "" });
                       setComment("");
                       setTranscript(null);
                     });
@@ -2491,6 +2509,92 @@ function ModelSettingsSection({ scope }: { scope: string }) {
         <p className="muted">Lets the model run sandboxed JavaScript to call its tools. Scripts can use enabled tools, including bash.</p>
         <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save model settings"}</button>
       </form>}
+    {scope !== "0" && <ProfileSettings botId={scope} models={models} />}
+  </section>;
+}
+
+function ProfileSettings({ botId, models }: { botId: string; models: string[] | null }) {
+  const [profiles, setProfiles] = useState<BoardProfile[] | null>(null);
+  const [draft, setDraft] = useState<{ id: string | null; name: string; model: string; thinkingLevel: string }>({ id: null, name: "", model: "", thinkingLevel: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const query = `?bot=${encodeURIComponent(botId)}`;
+
+  useEffect(() => {
+    let active = true;
+    void boardRequest<{ profiles: BoardProfile[] }>(`/api/board/profiles?bot=${encodeURIComponent(botId)}`)
+      .then((result) => { if (active) setProfiles(result.profiles); })
+      .catch((failure: unknown) => { if (active) setError(failure instanceof Error ? failure.message : "Could not load profiles"); });
+    return () => { active = false; };
+  }, [botId]);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const url = draft.id ? `/api/board/profiles/${encodeURIComponent(draft.id)}${query}` : `/api/board/profiles${query}`;
+      const profile = await boardRequest<BoardProfile>(url, draft.id ? "PUT" : "POST", {
+        name: draft.name, model: draft.model.trim() || null, thinkingLevel: draft.thinkingLevel || null,
+      });
+      setProfiles((current) => [...(current ?? []).filter((item) => item.id !== profile.id), profile].sort((a, b) => a.name.localeCompare(b.name)));
+      setDraft({ id: null, name: "", model: "", thinkingLevel: "" });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not save profile");
+    } finally { setBusy(false); }
+  }
+
+  async function remove(profile: BoardProfile) {
+    if (!window.confirm(`Delete profile "${profile.name}"? Tasks and queue using it will inherit their defaults.`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await boardRequest(`/api/board/profiles/${encodeURIComponent(profile.id)}${query}`, "DELETE");
+      setProfiles((current) => current?.filter((item) => item.id !== profile.id) ?? null);
+      if (draft.id === profile.id) setDraft({ id: null, name: "", model: "", thinkingLevel: "" });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not delete profile");
+    } finally { setBusy(false); }
+  }
+
+  return <section>
+    <h2>Model profiles</h2>
+    <p>Use profiles for queued tasks. Blank fields use the bot defaults. Changes apply when a task next starts or resumes.</p>
+    {error && <div className="error" role="alert">{error}</div>}
+    {profiles === null ? <p>{error ? "Profiles could not be loaded." : "Loading profiles…"}</p> : <>
+      {profiles.length === 0 ? <p>No model profiles yet.</p> :
+        <ul className="routine-list profile-list" aria-label="Model profiles">
+          {profiles.map((profile) => <li className="routine-card credential-row" key={profile.id}>
+            <div className="profile-details">
+              <strong>{profile.name}</strong>
+              <small>Model: {profile.model ?? "Bot default"}</small>
+              <small>Thinking: {profile.thinkingLevel ?? "Bot default"}</small>
+            </div>
+            <div className="credential-actions">
+              <button type="button" aria-label={`Edit ${profile.name}`} disabled={busy} onClick={() => setDraft({ id: profile.id, name: profile.name, model: profile.model ?? "", thinkingLevel: profile.thinkingLevel ?? "" })}>Edit</button>
+              <button type="button" className="routine-delete" aria-label={`Delete ${profile.name}`} disabled={busy} onClick={() => void remove(profile)}><Trash2 size={14} /> Delete</button>
+            </div>
+          </li>)}
+        </ul>}
+      <h3 className="profile-form-heading">{draft.id ? "Edit model profile" : "Create model profile"}</h3>
+      <form className="credential-form" onSubmit={(event) => void save(event)}>
+        <label htmlFor="profile-name">Profile name</label>
+        <input id="profile-name" required maxLength={100} disabled={busy} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+        <label htmlFor="profile-model">Profile model</label>
+        {models ? <select id="profile-model" disabled={busy} value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })}>
+          <option value="">Use bot default</option>
+          {draft.model && !models.includes(draft.model) && <option value={draft.model}>{draft.model} (not advertised)</option>}
+          {models.map((model) => <option key={model} value={model}>{model}</option>)}
+        </select> : <input id="profile-model" disabled={busy} maxLength={512} placeholder="Use bot default" value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })} />}
+        <label htmlFor="profile-thinking">Profile thinking</label>
+        <select id="profile-thinking" disabled={busy} value={draft.thinkingLevel} onChange={(event) => setDraft({ ...draft, thinkingLevel: event.target.value })}>
+          <option value="">Use bot default</option>
+          {["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((level) => <option key={level} value={level}>{level}</option>)}
+        </select>
+        <div className="board-actions"><button type="submit" className="primary" disabled={busy || !draft.name.trim()}>{draft.id ? "Save model profile" : "Create profile"}</button>
+          {draft.id && <button type="button" disabled={busy} onClick={() => setDraft({ id: null, name: "", model: "", thinkingLevel: "" })}>Cancel edit</button>}</div>
+      </form>
+    </>}
   </section>;
 }
 

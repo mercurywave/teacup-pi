@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { configure, type ConversationId, type Harness } from "@earendil-works/pi-durable";
-import { BoardStore, type BoardTask } from "./board-store.js";
+import { BoardStore, type BoardProfile, type BoardTask } from "./board-store.js";
 import { type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
 import { botInstructions } from "./conversation-instructions.js";
@@ -73,10 +73,11 @@ export class BoardManager {
     while (this.active.size < settings.concurrency) {
       const task = this.store.next([...this.active.keys()]);
       if (!task) break;
+      const profile = this.store.taskProfile(task);
       const active: Active = { stopRequested: false };
       this.active.set(task.id, active);
       this.store.setRun(task.botId, task.id, "running", null);
-      void this.execute(task, active).catch((error: unknown) => {
+      void this.execute(task, active, profile).catch((error: unknown) => {
         const detail = error instanceof Error ? error.message : String(error);
         console.error(`Board task ${task.id} failed:`, error);
         try { this.store.setRun(task.botId, task.id, "needs_input", detail); }
@@ -128,7 +129,7 @@ export class BoardManager {
     }
   }
 
-  private async execute(task: BoardTask, active: Active): Promise<void> {
+  private async execute(task: BoardTask, active: Active, profile: BoardProfile | undefined): Promise<void> {
     const bot = this.bots.get(task.botId);
     if (!bot) throw new Error("Task bot no longer exists");
     const paths = this.bots.paths(bot);
@@ -146,9 +147,9 @@ export class BoardManager {
     }
     const effective = settings.effective(bot.id);
     await this.harness.commit(async (tx) => configure(tx, chat!.id, {
-      model: await settings.resolve(bot.id),
+      model: await settings.resolve(bot.id, profile?.model),
       cwd: paths.workspace,
-      thinkingLevel: effective.thinkingLevel,
+      thinkingLevel: profile?.thinkingLevel ?? effective.thinkingLevel,
       compaction: effective.compaction,
       extensions: effective.codeModeEnabled ? null : { remove: [codeModeExtensionFor(this.harness)] },
       instructions: `${await botInstructions(bot, this.dataDir, this.bots)}\n\n# Board instructions\n${this.store.instructions(bot.id)}`,

@@ -212,9 +212,9 @@ export class ModelSettingsService {
     throw new Error(`Could not discover models (${failures.join("; ")}). Enter a model name manually.`);
   }
 
-  reference(scope: number): { provider: string; modelId: string } | undefined {
+  reference(scope: number, modelOverride?: string | null): { provider: string; modelId: string } | undefined {
     const settings = this.effective(scope);
-    const model = settings.model ?? this.discoveredDefault;
+    const model = modelOverride ?? settings.model ?? this.discoveredDefault;
     if (!this.config.baseUrl || !model) return undefined;
     const identity = JSON.stringify([scope, model, settings.contextWindow, settings.maxTokens]);
     const provider = `configured-${createHash("sha256").update(identity).digest("hex")}`;
@@ -243,11 +243,11 @@ export class ModelSettingsService {
     }));
   }
 
-  async resolve(scope: number): Promise<{ provider: string; modelId: string }> {
-    let ref = this.reference(scope);
+  async resolve(scope: number, modelOverride?: string | null): Promise<{ provider: string; modelId: string }> {
+    let ref = this.reference(scope, modelOverride);
     if (!ref && this.config.baseUrl) {
       await this.discover();
-      ref = this.reference(scope);
+      ref = this.reference(scope, modelOverride);
     }
     if (!ref) throw new Error("LLM is not configured. Set LLM_BASE_URL and choose a model.");
     return ref;

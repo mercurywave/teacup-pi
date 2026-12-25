@@ -1482,6 +1482,22 @@ a.header-icon:hover {
     padding: 7px 9px
 }
 
+.profile-list {
+    margin: 0;
+    padding: 0;
+    list-style: none
+}
+
+.profile-details {
+    min-width: 0;
+    overflow-wrap: anywhere
+}
+
+.profile-form-heading {
+    margin: 24px 0 0;
+    font-size: 14px
+}
+
 .routine-list {
     display: grid;
     gap: 12px

@@ -557,7 +557,21 @@ export function createApp(harness: Harness, staticDir: string, options: {
     tasks: options.board!.store.list(bot.id),
     instructions: options.board!.store.instructions(bot.id),
     queue: options.board!.store.queue(),
+    profiles: options.board!.store.profiles(bot.id),
+    queueProfileId: options.board!.store.queueProfile(bot.id),
   })));
+  app.get("/api/board/profiles", boardOperation((_req, bot) =>
+    ({ profiles: options.board!.store.profiles(bot.id) })));
+  app.post("/api/board/profiles", boardOperation((req, bot) =>
+    options.board!.store.saveProfile(bot.id, null, record(req.body))));
+  app.put("/api/board/profiles/:id", boardOperation((req, bot) =>
+    options.board!.store.saveProfile(bot.id, boardId(req), record(req.body))));
+  app.delete("/api/board/profiles/:id", boardOperation((req, bot) => {
+    options.board!.store.deleteProfile(bot.id, boardId(req));
+    return { ok: true };
+  }));
+  app.put("/api/board/queue-profile", boardOperation((req, bot) =>
+    ({ profileId: options.board!.store.setQueueProfile(bot.id, record(req.body).profileId) })));
   app.post("/api/board/tasks", boardOperation((req, bot) => {
     const task = options.board!.store.create(bot.id, record(req.body));
     options.board!.kick();

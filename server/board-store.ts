@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { ModelSettings } from "../shared/protocol.js";
 
 export const boardStatuses = ["ideas", "staging", "runnable", "review", "done"] as const;
 export type BoardStatus = typeof boardStatuses[number];
@@ -10,13 +11,17 @@ export type RunState = "idle" | "running" | "needs_input" | "interrupted";
 interface TaskRow {
   id: string; bot_id: number; title: string; description: string; status: BoardStatus;
   position: number; run_state: RunState; error: string | null; created_at: string;
-  updated_at: string; run_chat_id: number | null; revision: number;
+  updated_at: string; run_chat_id: number | null; revision: number; profile_id: string | null;
+}
+
+export interface BoardProfile {
+  id: string; name: string; model: string | null; thinkingLevel: ModelSettings["thinkingLevel"];
 }
 
 export interface BoardTask {
   id: string; botId: number; title: string; description: string; status: BoardStatus;
   position: number; runState: RunState; error: string | null; createdAt: string;
-  updatedAt: string; runChatId: number | null; revision: number;
+  updatedAt: string; runChatId: number | null; revision: number; profileId: string | null;
   comments: Array<{ id: string; author: string; body: string; createdAt: string }>;
 }
 
@@ -64,7 +69,13 @@ export class BoardStore {
         max_continuations INTEGER NOT NULL, timeout_hours REAL NOT NULL
       );
       INSERT OR IGNORE INTO board_queue VALUES (1, 0, 1, 1, 6);
+      CREATE TABLE IF NOT EXISTS board_profiles (
+        id TEXT PRIMARY KEY, bot_id INTEGER NOT NULL, name TEXT NOT NULL, model TEXT, thinking_level TEXT
+      );
+      CREATE TABLE IF NOT EXISTS board_queue_profiles (bot_id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL);
     `);
+    const columns = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "profile_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN profile_id TEXT");
   }
 
   private fromRow(row: TaskRow): BoardTask {
@@ -74,7 +85,7 @@ export class BoardStore {
       id: row.id, botId: row.bot_id, title: row.title, description: row.description,
       status: row.status, position: row.position, runState: row.run_state, error: row.error,
       createdAt: row.created_at, updatedAt: row.updated_at, runChatId: row.run_chat_id,
-      revision: row.revision, comments,
+      revision: row.revision, profileId: row.profile_id, comments,
     };
   }
 
@@ -94,11 +105,12 @@ export class BoardStore {
     const title = text(input.title, "Title", 200, true).trim();
     const description = text(input.description ?? "", "Description", 100000);
     const column = status(input.status ?? "ideas");
+    const profileId = this.validateProfileId(botId, input.profileId ?? null);
     const now = new Date().toISOString();
     const row = this.db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS position FROM tasks WHERE bot_id = ? AND status = ?")
       .get(botId, column) as { position: number };
-    this.db.prepare("INSERT INTO tasks (id, bot_id, title, description, status, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, botId, title, description, column, row.position, now, now);
+    this.db.prepare("INSERT INTO tasks (id, bot_id, title, description, status, position, created_at, updated_at, profile_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, botId, title, description, column, row.position, now, now, profileId);
     return this.get(botId, id);
   }
 
@@ -107,6 +119,7 @@ export class BoardStore {
     const title = patch.title === undefined ? task.title : text(patch.title, "Title", 200, true).trim();
     const description = patch.description === undefined ? task.description : text(patch.description, "Description", 100000);
     const column = patch.status === undefined ? task.status : status(patch.status);
+    const profileId = patch.profileId === undefined ? task.profileId : this.validateProfileId(botId, patch.profileId);
     if (task.runState === "running" && column !== task.status) throw new Error("Stop the task before moving it");
     let position = task.position;
     let order: string[] | undefined;
@@ -125,12 +138,12 @@ export class BoardStore {
       position = row.position;
     }
     const state = column !== task.status ? "idle" : task.runState;
-    const revision = task.revision + (title !== task.title || description !== task.description ? 1 : 0);
+    const revision = task.revision + (title !== task.title || description !== task.description || profileId !== task.profileId ? 1 : 0);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare(`UPDATE tasks SET title = ?, description = ?, status = ?, position = ?, run_state = ?,
-        error = ?, updated_at = ?, revision = ? WHERE id = ?`)
-        .run(title, description, column, position, state, column !== task.status ? null : task.error, new Date().toISOString(), revision, id);
+        error = ?, updated_at = ?, revision = ?, profile_id = ? WHERE id = ?`)
+        .run(title, description, column, position, state, column !== task.status ? null : task.error, new Date().toISOString(), revision, profileId, id);
       if (order) {
         const reorder = this.db.prepare("UPDATE tasks SET position = ? WHERE id = ?");
         order.forEach((taskId, index) => reorder.run(index + 1, taskId));
@@ -207,6 +220,70 @@ export class BoardStore {
     this.db.prepare("DELETE FROM task_comments WHERE task_id IN (SELECT id FROM tasks WHERE bot_id = ?)").run(botId);
     this.db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(botId);
     this.db.prepare("DELETE FROM board_instructions WHERE bot_id = ?").run(botId);
+    this.db.prepare("DELETE FROM board_queue_profiles WHERE bot_id = ?").run(botId);
+    this.db.prepare("DELETE FROM board_profiles WHERE bot_id = ?").run(botId);
+  }
+
+  profiles(botId: number): BoardProfile[] {
+    return this.db.prepare("SELECT id, name, model, thinking_level AS thinkingLevel FROM board_profiles WHERE bot_id = ? ORDER BY name, id")
+      .all(botId) as unknown as BoardProfile[];
+  }
+
+  private validateProfileId(botId: number, value: unknown): string | null {
+    if (value === null) return null;
+    if (typeof value !== "string" || !this.db.prepare("SELECT 1 FROM board_profiles WHERE bot_id = ? AND id = ?").get(botId, value)) {
+      throw new Error("Profile not found for this bot");
+    }
+    return value;
+  }
+
+  saveProfile(botId: number, id: string | null, input: Record<string, unknown>): BoardProfile {
+    if (id !== null) this.validateProfileId(botId, id);
+    const name = text(input.name, "Profile name", 100, true).trim();
+    const model = input.model === null || input.model === "" ? null : text(input.model, "Model", 512, true).trim();
+    const thinking = input.thinkingLevel;
+    if (thinking !== null && (typeof thinking !== "string" || !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(thinking))) {
+      throw new Error("Invalid thinking level");
+    }
+    const profileId = id ?? randomUUID();
+    this.db.prepare(`INSERT INTO board_profiles (id, bot_id, name, model, thinking_level) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET name = excluded.name, model = excluded.model, thinking_level = excluded.thinking_level`)
+      .run(profileId, botId, name, model, thinking as string | null);
+    return this.profiles(botId).find((profile) => profile.id === profileId)!;
+  }
+
+  deleteProfile(botId: number, id: string): void {
+    this.validateProfileId(botId, id);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("UPDATE tasks SET profile_id = NULL, revision = revision + 1 WHERE bot_id = ? AND profile_id = ?").run(botId, id);
+      this.db.prepare("DELETE FROM board_queue_profiles WHERE bot_id = ? AND profile_id = ?").run(botId, id);
+      this.db.prepare("DELETE FROM board_profiles WHERE bot_id = ? AND id = ?").run(botId, id);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  queueProfile(botId: number): string | null {
+    const row = this.db.prepare("SELECT profile_id FROM board_queue_profiles WHERE bot_id = ?").get(botId) as { profile_id: string } | undefined;
+    return row?.profile_id ?? null;
+  }
+
+  setQueueProfile(botId: number, value: unknown): string | null {
+    const id = this.validateProfileId(botId, value);
+    if (id === null) this.db.prepare("DELETE FROM board_queue_profiles WHERE bot_id = ?").run(botId);
+    else this.db.prepare("INSERT INTO board_queue_profiles VALUES (?, ?) ON CONFLICT(bot_id) DO UPDATE SET profile_id = excluded.profile_id").run(botId, id);
+    return id;
+  }
+
+  taskProfile(task: BoardTask): BoardProfile | undefined {
+    const id = task.profileId ?? this.queueProfile(task.botId);
+    if (id === null) return undefined;
+    const profile = this.profiles(task.botId).find((item) => item.id === id);
+    if (!profile) throw new Error("Assigned profile not found for this bot");
+    return profile;
   }
 
   instructions(botId: number): string {
