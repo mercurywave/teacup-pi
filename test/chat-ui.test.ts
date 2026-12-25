@@ -192,3 +192,102 @@ test("bot settings manage profiles that the board can select", { skip: !browserP
   await page.getByRole("link", { name: "bot settings" }).click();
   await page.getByText("Careful", { exact: true }).waitFor();
 });
+
+test("chat profile selection follows the selected chat and survives reload", { skip: !browserPath, timeout: 60000 }, async (t) => {
+  const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
+  await server.listen();
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  t.after(async () => { await browser?.close(); await server.close(); });
+  const address = server.httpServer?.address();
+  assert.ok(address && typeof address !== "string");
+  browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  page.on("pageerror", (error) => console.error("Browser error:", error));
+  const selections = new Map<number, string | null>();
+  const profiles = [{ id: "p1", name: "Careful", model: "model-a", thinkingLevel: "high" }];
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const match = url.pathname.match(/^\/api\/sessions\/(\d+)\/profile$/);
+    if (match) {
+      const id = Number(match[1]);
+      if (route.request().method() === "PUT") {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const { profileId } = route.request().postDataJSON() as { profileId: string | null };
+        selections.set(id, profileId);
+        await route.fulfill({ json: { profileId } });
+      } else {
+        await route.fulfill({ json: { profiles, profileId: selections.get(id) ?? null } });
+      }
+      return;
+    }
+    const body = url.pathname === "/api/plugins" ? { plugins: [] }
+      : url.pathname === "/api/startup-failure" ? { failure: null } : {};
+    await route.fulfill({ json: body });
+  });
+  await page.addInitScript({ content: `
+    const bots = [{ id: 1, slug: "bot", name: "Bot", chatCount: 2, routineCount: 0 }];
+    const sessions = [
+      { id: 20, botId: 1, title: "First chat", createdAt: null, isRoutine: false },
+      { id: 21, botId: 1, title: "Second chat", createdAt: null, isRoutine: false }
+    ];
+    class FakeSocket {
+      static OPEN = 1; readyState = 0;
+      constructor() {
+        setTimeout(() => {
+          this.readyState = 1; this.onopen?.();
+          this.emit({ type: "bots", bots: { bots, activeBotId: 1 } });
+          this.emit({ type: "sessions", botId: 1, ids: sessions });
+        }, 0);
+      }
+      emit(value) { setTimeout(() => this.onmessage?.({ data: JSON.stringify(value) }), 0); }
+      send(data) {
+        const command = JSON.parse(data);
+        if (command.open === 0) this.emit({ type: "sessions", botId: 1, ids: sessions });
+        else this.emit({ type: "view", id: command.open, botId: 1, view: { entries: [], docs: {} } });
+      }
+      close() { this.readyState = 3; this.onclose?.(); }
+    }
+    Object.defineProperty(window, "WebSocket", { value: FakeSocket });
+  ` });
+  const base = `http://127.0.0.1:${address.port}`;
+  await page.goto(`${base}/bot?chat=20`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "First chat" }).waitFor();
+  const select = page.getByLabel("Chat model profile");
+  await page.waitForFunction(() => (document.querySelector('[aria-label="Chat model profile"]') as HTMLSelectElement | null)?.disabled === false);
+  assert.equal(await select.locator('option[value=""]').textContent(), "Default");
+  const defaultColors: string[] = [];
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    const style = await select.evaluate((element) => {
+      const computed = getComputedStyle(element);
+      return { color: computed.color, border: computed.borderLeftWidth, padding: computed.paddingLeft };
+    });
+    assert.equal(style.border, "0px");
+    assert.equal(style.padding, "14px");
+    defaultColors.push(style.color);
+  }
+  const saved = page.waitForResponse((response) => response.url().includes("/api/sessions/20/profile") && response.request().method() === "PUT");
+  await select.selectOption("p1");
+  await page.getByLabel("Message").fill("Hello");
+  assert.equal(await page.getByRole("button", { name: "Send", exact: true }).isDisabled(), true);
+  await saved;
+  await page.waitForFunction(() => (document.querySelector('[aria-label="Chat model profile"]') as HTMLSelectElement | null)?.value === "p1");
+  for (const [index, theme] of ["light", "dark"].entries()) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    const color = await select.evaluate((element) => getComputedStyle(element).color);
+    assert.notEqual(color, defaultColors[index]);
+  }
+  await page.getByRole("button", { name: "First chat" }).click();
+  await page.getByRole("menuitem", { name: "Second chat" }).click();
+  await page.waitForURL(`${base}/bot?chat=21`);
+  await select.waitFor();
+  await page.waitForFunction(() => (document.querySelector('[aria-label="Chat model profile"]') as HTMLSelectElement | null)?.disabled === false);
+  assert.equal(await select.inputValue(), "");
+  await page.getByRole("button", { name: "Second chat" }).click();
+  await page.getByRole("menuitem", { name: "First chat" }).click();
+  await page.waitForURL(`${base}/bot?chat=20`);
+  await page.waitForFunction(() => (document.querySelector('[aria-label="Chat model profile"]') as HTMLSelectElement | null)?.value === "p1");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => (document.querySelector('[aria-label="Chat model profile"]') as HTMLSelectElement | null)?.value === "p1");
+});

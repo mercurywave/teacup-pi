@@ -71,6 +71,7 @@ export interface ChatSummary {
 export type ServerEvent =
   | { type: "bots"; bots: BotList }
   | { type: "sessions"; ids: ChatSummary[]; botId: number }
+  | { type: "profiles-changed"; botId: number }
   | { type: "startup-failure"; failure: string | null }
   | { type: "view"; id: number; botId: number; view: ConversationView }
   /**

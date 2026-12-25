@@ -18,6 +18,7 @@ import { ChatMetadataStore } from "../server/chat-metadata.js";
 import { readConfig } from "../server/config.js";
 import { openDefaultHarness } from "./helpers.js";
 import { modelSettingsFor } from "../server/model-settings.js";
+import { openHarness } from "../server/harness.js";
 
 test("board tasks and queue settings persist, stay bot-scoped, and support ordering", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-store-"));
@@ -79,6 +80,34 @@ test("existing boards migrate without changing tasks", async (t) => {
   assert.equal(migrated.get(1, task.id).profileId, null);
   assert.equal(migrated.queueProfile(1), null);
   assert.deepEqual(migrated.profiles(1), []);
+});
+
+test("chat profiles are restored when the harness reopens", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-chat-profile-"));
+  const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: "http://127.0.0.1:12345/v1", LLM_MODEL: "default-model" });
+  const opened = await openDefaultHarness(config);
+  let harness = opened.harness;
+  const store = new BoardStore(dataDir);
+  const metadata = new ChatMetadataStore(dataDir);
+  t.after(async () => {
+    metadata.close();
+    store.close();
+    await harness.close(BACKGROUND_CONTEXT);
+    opened.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const chat = await harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
+  metadata.ensure(chat.id, opened.bot.id);
+  const profile = store.saveProfile(opened.bot.id, null, { name: "Careful", model: "profile-model", thinkingLevel: "high" });
+  store.setChatProfile(opened.bot.id, chat.id, profile.id);
+  await harness.close(BACKGROUND_CONTEXT);
+  harness = await openHarness(config, opened.bot, opened.bots.paths(opened.bot));
+  const restored = await harness.conversation(chat.id, BACKGROUND_CONTEXT);
+  const agent = await restored?.agent(BACKGROUND_CONTEXT);
+  assert.equal(agent?.model?.modelId, "profile-model");
+  assert.equal(agent?.thinkingLevel, "high");
+  store.deleteProfile(opened.bot.id, profile.id);
+  assert.equal(store.chatProfile(opened.bot.id, chat.id), undefined);
 });
 
 test("user comments resume only tasks needing input and resubmission is atomic", async (t) => {

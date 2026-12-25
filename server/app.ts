@@ -156,7 +156,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
     const settings = modelSettings.effective(bot.id);
     await harness.commit(async (tx) => configure(tx, id, {
       cwd: options.bots.paths(bot).workspace,
-      thinkingLevel: settings.thinkingLevel,
+      ...(metadata.isRoutine || metadata.isTask ? { thinkingLevel: settings.thinkingLevel } : {}),
       compaction: settings.compaction,
       extensions: settings.codeModeEnabled ? null : { remove: [codeModeExtensionFor(harness)] },
       instructions: await botInstructions(bot, options.dataDir, options.bots),
@@ -178,6 +178,10 @@ export function createApp(harness: Harness, staticDir: string, options: {
   };
   const broadcastSessions = async (bot: Bot = defaultBot) => {
     const event: ServerEvent = { type: "sessions", ids: await list(bot), botId: bot.id };
+    for (const socket of sockets.clients) send(socket, event);
+  };
+  const broadcastProfiles = (botId: number) => {
+    const event: ServerEvent = { type: "profiles-changed", botId };
     for (const socket of sockets.clients) send(socket, event);
   };
   const broadcastStartupFailure = async () => {
@@ -562,12 +566,19 @@ export function createApp(harness: Harness, staticDir: string, options: {
   })));
   app.get("/api/board/profiles", boardOperation((_req, bot) =>
     ({ profiles: options.board!.store.profiles(bot.id) })));
-  app.post("/api/board/profiles", boardOperation((req, bot) =>
-    options.board!.store.saveProfile(bot.id, null, record(req.body))));
-  app.put("/api/board/profiles/:id", boardOperation((req, bot) =>
-    options.board!.store.saveProfile(bot.id, boardId(req), record(req.body))));
+  app.post("/api/board/profiles", boardOperation((req, bot) => {
+    const profile = options.board!.store.saveProfile(bot.id, null, record(req.body));
+    broadcastProfiles(bot.id);
+    return profile;
+  }));
+  app.put("/api/board/profiles/:id", boardOperation((req, bot) => {
+    const profile = options.board!.store.saveProfile(bot.id, boardId(req), record(req.body));
+    broadcastProfiles(bot.id);
+    return profile;
+  }));
   app.delete("/api/board/profiles/:id", boardOperation((req, bot) => {
     options.board!.store.deleteProfile(bot.id, boardId(req));
+    broadcastProfiles(bot.id);
     return { ok: true };
   }));
   app.put("/api/board/queue-profile", boardOperation((req, bot) =>
@@ -798,6 +809,32 @@ export function createApp(harness: Harness, staticDir: string, options: {
       next(error);
     }
   });
+  app.get("/api/sessions/:id/profile", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    if (!options.board) { res.status(503).json({ error: "Profiles are unavailable" }); return; }
+    try {
+      const id = parseId(req.params.id);
+      const metadata = chatMetadata.get(id);
+      if (!metadata || metadata.botId !== bot.id || metadata.isRoutine || metadata.isTask || !(await harness.conversation(id, context))) throw new Error("Chat not found");
+      res.json({ profiles: options.board.store.profiles(bot.id), profileId: options.board.store.chatProfile(bot.id, id)?.id ?? null });
+    } catch (error) { next(error); }
+  });
+  app.put("/api/sessions/:id/profile", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    if (!options.board) { res.status(503).json({ error: "Profiles are unavailable" }); return; }
+    try {
+      const id = parseId(req.params.id);
+      const metadata = chatMetadata.get(id);
+      if (!metadata || metadata.botId !== bot.id || metadata.isRoutine || metadata.isTask || !(await harness.conversation(id, context))) throw new Error("Chat not found");
+      let profileId: string | null;
+      try { profileId = options.board.store.setChatProfile(bot.id, id, record(req.body).profileId); }
+      catch (error) { res.status(400).json({ error: message(error) }); return; }
+      res.json({ profileId });
+      broadcastProfiles(bot.id);
+    } catch (error) { next(error); }
+  });
   app.post("/api/sessions", async (req, res, next) => {
     const bot = botOf(req, res);
     if (!bot) return;
@@ -873,10 +910,12 @@ export function createApp(harness: Harness, staticDir: string, options: {
     if (!bot) return;
     try {
       const conversation = await requireBotConversation(parseId(req.params.id), bot);
+      const metadata = chatMetadata.get(conversation.id);
+      const profile = metadata && !metadata.isRoutine && !metadata.isTask ? options.board?.store.chatProfile(bot.id, conversation.id) : undefined;
       let model;
-      try { model = await modelSettings.resolve(bot.id); }
+      try { model = await modelSettings.resolve(bot.id, profile?.model); }
       catch (error) { res.status(503).json({ error: message(error) }); return; }
-      await conversation.configure({ model }, context);
+      await conversation.configure({ model, thinkingLevel: profile?.thinkingLevel ?? modelSettings.effective(bot.id).thinkingLevel }, context);
       const input = images.length ? [...(content.trim() ? [{ type: "text" as const, text: content }] : []), ...images] : content;
       const submission = await conversation.submit({ type: "input", content: input, requestId, whenBusy: "steer" }, context);
       // A chat the user typed into may announce its finished reply; a routine's chat never does.

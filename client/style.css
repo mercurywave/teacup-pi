@@ -1641,7 +1641,8 @@ header strong {
     margin-left: auto;
     display: flex;
     align-items: center;
-    gap: 4px
+    gap: 4px;
+    min-width: 0
 }
 
 .chat-header-bot-wrap {
@@ -1649,7 +1650,8 @@ header strong {
     display: flex;
     align-items: center;
     gap: 4px;
-    margin-right: 8px
+    margin-right: 8px;
+    min-width: 0
 }
 
 .chat-header-bot {
@@ -1660,6 +1662,41 @@ header strong {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap
+}
+
+.chat-profile {
+    position: relative;
+    min-width: 0
+}
+
+.chat-profile select {
+    max-width: 160px;
+    padding: 6px 8px 6px 14px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #302f2a;
+    font: inherit;
+    font-size: 13px
+}
+
+.chat-profile select.is-default {
+    color: #74776d
+}
+
+.chat-profile-error {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 31;
+    width: max-content;
+    max-width: 240px;
+    padding: 8px;
+    border: 1px solid #d9b7a8;
+    border-radius: 7px;
+    background: #fffaf7;
+    color: #9a4f36;
+    font-size: 12px
 }
 
 .bot-menu {
@@ -2766,6 +2803,20 @@ a.theme-toggle {
     color: #aaafa4
 }
 
+:root[data-theme="dark"] .chat-profile select {
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .chat-profile select.is-default {
+    color: #aaafa4
+}
+
+:root[data-theme="dark"] .chat-profile-error {
+    background: #40271f;
+    border-color: #684234;
+    color: #edb5a2
+}
+
 :root[data-theme="dark"] .bot-menu {
     background: #20231f;
     border-color: #343933;
@@ -3056,6 +3107,14 @@ a.theme-toggle {
     .main header {
         padding: 15px;
         height: 66px
+    }
+
+    .chat-header-bot {
+        max-width: 65px
+    }
+
+    .chat-profile select {
+        max-width: 105px
     }
 
     .thread {

@@ -73,6 +73,7 @@ export class BoardStore {
         id TEXT PRIMARY KEY, bot_id INTEGER NOT NULL, name TEXT NOT NULL, model TEXT, thinking_level TEXT
       );
       CREATE TABLE IF NOT EXISTS board_queue_profiles (bot_id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat_profiles (conversation_id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL, profile_id TEXT NOT NULL);
     `);
     const columns = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "profile_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN profile_id TEXT");
@@ -221,6 +222,7 @@ export class BoardStore {
     this.db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(botId);
     this.db.prepare("DELETE FROM board_instructions WHERE bot_id = ?").run(botId);
     this.db.prepare("DELETE FROM board_queue_profiles WHERE bot_id = ?").run(botId);
+    this.db.prepare("DELETE FROM chat_profiles WHERE bot_id = ?").run(botId);
     this.db.prepare("DELETE FROM board_profiles WHERE bot_id = ?").run(botId);
   }
 
@@ -258,6 +260,7 @@ export class BoardStore {
     try {
       this.db.prepare("UPDATE tasks SET profile_id = NULL, revision = revision + 1 WHERE bot_id = ? AND profile_id = ?").run(botId, id);
       this.db.prepare("DELETE FROM board_queue_profiles WHERE bot_id = ? AND profile_id = ?").run(botId, id);
+      this.db.prepare("DELETE FROM chat_profiles WHERE bot_id = ? AND profile_id = ?").run(botId, id);
       this.db.prepare("DELETE FROM board_profiles WHERE bot_id = ? AND id = ?").run(botId, id);
       this.db.exec("COMMIT");
     } catch (error) {
@@ -275,6 +278,24 @@ export class BoardStore {
     const id = this.validateProfileId(botId, value);
     if (id === null) this.db.prepare("DELETE FROM board_queue_profiles WHERE bot_id = ?").run(botId);
     else this.db.prepare("INSERT INTO board_queue_profiles VALUES (?, ?) ON CONFLICT(bot_id) DO UPDATE SET profile_id = excluded.profile_id").run(botId, id);
+    return id;
+  }
+
+  chatProfile(botId: number, conversationId: number): BoardProfile | undefined {
+    const row = this.db.prepare("SELECT profile_id FROM chat_profiles WHERE bot_id = ? AND conversation_id = ?")
+      .get(botId, conversationId) as { profile_id: string } | undefined;
+    if (!row) return undefined;
+    const profile = this.profiles(botId).find((item) => item.id === row.profile_id);
+    if (!profile) throw new Error("Assigned profile not found for this bot");
+    return profile;
+  }
+
+  setChatProfile(botId: number, conversationId: number, value: unknown): string | null {
+    const id = this.validateProfileId(botId, value);
+    if (id === null) this.db.prepare("DELETE FROM chat_profiles WHERE bot_id = ? AND conversation_id = ?").run(botId, conversationId);
+    else this.db.prepare(`INSERT INTO chat_profiles (conversation_id, bot_id, profile_id) VALUES (?, ?, ?)
+      ON CONFLICT(conversation_id) DO UPDATE SET bot_id = excluded.bot_id, profile_id = excluded.profile_id`)
+      .run(conversationId, botId, id);
     return id;
   }
 

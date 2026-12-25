@@ -17,6 +17,7 @@ import { ChatMetadataStore } from "./chat-metadata.js";
 import { gitShellEnv } from "./git-credentials.js";
 import type { RoutineManager } from "./routines.js";
 import { attachModelSettings, ModelSettingsService } from "./model-settings.js";
+import { BoardStore } from "./board-store.js";
 
 export const BUILT_IN_SKILLS_DIR = fileURLToPath(new URL("../skills/", import.meta.url));
 
@@ -72,6 +73,7 @@ export async function openHarness(
   const model = modelSettings.reference(bot.id);
   const initialSettings = modelSettings.effective(bot.id);
   const chatMetadata = new ChatMetadataStore(config.dataDir);
+  const boardStore = new BoardStore(config.dataDir);
   const registry = createRegistry();
   const codeModeSandbox = new CodemodeSandbox();
   const codeModeExtension = createCodemodeExtension({ sandbox: codeModeSandbox });
@@ -116,6 +118,7 @@ export async function openHarness(
   } catch (error) {
     await codeModeSandbox.close();
     chatMetadata.close();
+    boardStore.close();
     modelSettings.close();
     throw error;
   }
@@ -127,6 +130,7 @@ export async function openHarness(
       console.error("Could not close Pi code mode sandbox:", error);
     } finally {
       chatMetadata.close();
+      boardStore.close();
       modelSettings.close();
     }
   });
@@ -138,12 +142,14 @@ export async function openHarness(
         const conversation = await harness.conversation(record.id, context);
         if (conversation) {
           const soul = await readSoul(paths.directory);
+          const metadata = chatMetadata.get(record.id);
           const botId = chatMetadata.botIdForConversation(record.id) ?? bot.id;
           const settings = modelSettings.effective(botId);
+          const profile = metadata && !metadata.isRoutine && !metadata.isTask ? boardStore.chatProfile(botId, record.id) : undefined;
           await conversation.configure({
-            model: modelSettings.reference(botId) ?? null,
+            model: modelSettings.reference(botId, profile?.model) ?? null,
             cwd: paths.workspace,
-            thinkingLevel: settings.thinkingLevel,
+            thinkingLevel: profile?.thinkingLevel ?? settings.thinkingLevel,
             compaction: settings.compaction,
             extensions: settings.codeModeEnabled ? null : { remove: [codeModeExtension] },
             instructions: `${baseInstructions(bot, shared)}${soul ? `\n\n# Soul\n${soul}` : ""}`,

@@ -17,6 +17,7 @@ import { openDefaultHarness } from "./helpers.js";
 import { ChatMetadataStore } from "../server/chat-metadata.js";
 import { GitCredentialStore, gitTarget } from "../server/git-credentials.js";
 import { ModelSettingsService, modelSettingsFor } from "../server/model-settings.js";
+import { BoardManager } from "../server/board.js";
 import type { ServerEvent } from "../shared/protocol.js";
 
 async function listen(server: Server): Promise<number> {
@@ -163,7 +164,7 @@ test("compaction uses the configured output limit and can be retried after incre
   assert.ok(entries.items.some((entry) => entry.kind === "pi.compaction"));
 });
 
-test("discovers models and applies persistent global and bot overrides to existing chats", async (t) => {
+test("discovers models and applies persistent global and bot overrides to existing chats", { timeout: 30000 }, async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-model-settings-"));
   const requests: Array<{ model: string; max_tokens?: number; max_completion_tokens?: number; reasoning_effort?: string }> = [];
   const discoveryPaths: string[] = [];
@@ -193,11 +194,13 @@ test("discovers models and applies persistent global and bot overrides to existi
   const opened = await openDefaultHarness(config);
   const { harness, bots } = opened;
   const other = bots.create({ name: "Other" });
-  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots, llmConfigured: true });
+  const board = new BoardManager(dataDir, bots, harness);
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots, board, llmConfigured: true });
   const port = await listen(app.server);
   const base = `http://127.0.0.1:${port}`;
   t.after(async () => {
     await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await board.close();
     await harness.close(BACKGROUND_CONTEXT);
     app.closeChatMetadata();
     app.closeNotificationSettings();
@@ -254,6 +257,46 @@ test("discovers models and applies persistent global and bot overrides to existi
   await send(opened.bot.id, first, "global");
   assert.equal(requests.at(-1)?.model, "global");
   assert.equal(requests.at(-1)?.max_tokens ?? requests.at(-1)?.max_completion_tokens, 1000);
+  assert.equal(requests.at(-1)?.reasoning_effort, "medium");
+  const profile = board.store.saveProfile(opened.bot.id, null, { name: "Careful", model: "profile-model", thinkingLevel: "high" });
+  const inherited = board.store.saveProfile(opened.bot.id, null, { name: "Inherited", model: null, thinkingLevel: "low" });
+  const chatProfile = (bot: number, id: number, profileId: unknown) => fetch(`${base}/api/sessions/${id}/profile?bot=${bot}`, {
+    method: "PUT", headers, body: JSON.stringify({ profileId }),
+  });
+  assert.equal((await chatProfile(other.id, second, profile.id)).status, 400);
+  assert.equal((await chatProfile(other.id, first, profile.id)).status, 404);
+  assert.equal((await chatProfile(opened.bot.id, first, profile.id)).status, 200);
+  const another = await create(opened.bot.id);
+  const anotherSelection = await (await fetch(`${base}/api/sessions/${another}/profile?bot=${opened.bot.id}`, { headers })).json() as { profileId: string | null };
+  assert.equal(anotherSelection.profileId, null);
+  await send(opened.bot.id, another, "independent-chat");
+  assert.equal(requests.at(-1)?.model, "global");
+  assert.equal(requests.at(-1)?.reasoning_effort, "medium");
+  const selection = await (await fetch(`${base}/api/sessions/${first}/profile?bot=${opened.bot.id}`, { headers })).json() as { profileId: string };
+  assert.equal(selection.profileId, profile.id);
+  await send(opened.bot.id, first, "profile");
+  assert.equal(requests.at(-1)?.model, "profile-model");
+  assert.equal(requests.at(-1)?.reasoning_effort, "high");
+  assert.equal((await fetch(`${base}/api/board/profiles/${profile.id}?bot=${opened.bot.id}`, {
+    method: "PUT", headers, body: JSON.stringify({ name: "Careful", model: "profile-model", thinkingLevel: "low" }),
+  })).status, 200);
+  assert.equal((await fetch(`${base}/api/sessions/${first}?bot=${opened.bot.id}`, {
+    method: "PUT", headers, body: JSON.stringify({ title: "Renamed" }),
+  })).status, 200);
+  assert.equal((await firstConversation?.agent(BACKGROUND_CONTEXT))?.thinkingLevel, "high");
+  await send(opened.bot.id, first, "profile-edited");
+  assert.equal(requests.at(-1)?.reasoning_effort, "low");
+  assert.equal((await chatProfile(opened.bot.id, first, inherited.id)).status, 200);
+  await send(opened.bot.id, first, "profile-inherits");
+  assert.equal(requests.at(-1)?.model, "global");
+  assert.equal(requests.at(-1)?.reasoning_effort, "low");
+  assert.equal((await chatProfile(opened.bot.id, first, null)).status, 200);
+  assert.equal(board.store.chatProfile(opened.bot.id, first), undefined);
+  assert.equal((await chatProfile(opened.bot.id, first, inherited.id)).status, 200);
+  assert.equal((await fetch(`${base}/api/board/profiles/${inherited.id}?bot=${opened.bot.id}`, { method: "DELETE", headers })).status, 200);
+  assert.equal(board.store.chatProfile(opened.bot.id, first), undefined);
+  await send(opened.bot.id, first, "profile-deleted");
+  assert.equal(requests.at(-1)?.model, "global");
   assert.equal(requests.at(-1)?.reasoning_effort, "medium");
   assert.ok(!(await firstConversation?.agent(BACKGROUND_CONTEXT))?.tools.some((tool) => tool.name === "codemode"));
   assert.deepEqual((await (await harness.conversation(first as ConversationId, BACKGROUND_CONTEXT))?.agent(BACKGROUND_CONTEXT))?.compaction, {

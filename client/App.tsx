@@ -149,6 +149,54 @@ interface BoardTask {
   profileId: string | null;
 }
 interface BoardProfile { id: string; name: string; model: string | null; thinkingLevel: ModelSettings["thinkingLevel"] }
+
+function ChatProfileSelector({ botId, chatId, disabled, revision, onSaving }: {
+  botId: number; chatId: number; disabled: boolean; revision: number;
+  onSaving: (botId: number, chatId: number, saving: boolean) => void;
+}) {
+  const [data, setData] = useState<{ profiles: BoardProfile[]; profileId: string | null } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const url = `/api/sessions/${chatId}/profile?bot=${botId}`;
+  useEffect(() => {
+    let active = true;
+    void request<{ profiles: BoardProfile[]; profileId: string | null }>(url)
+      .then((result) => {
+        if (!Array.isArray(result.profiles) || (result.profileId !== null && typeof result.profileId !== "string")) {
+          throw new Error("Invalid profile response");
+        }
+        if (active) { setData(result); setError(""); }
+      })
+      .catch((failure: unknown) => { if (active) setError(failure instanceof Error ? failure.message : "Could not load profiles"); });
+    return () => { active = false; };
+  }, [url, revision]);
+
+  async function change(profileId: string | null) {
+    setSaving(true);
+    onSaving(botId, chatId, true);
+    setError("");
+    try {
+      const result = await request<{ profileId: string | null }>(url, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profileId }),
+      });
+      setData((current) => current && { ...current, profileId: result.profileId });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not change profile");
+    } finally {
+      setSaving(false);
+      onSaving(botId, chatId, false);
+    }
+  }
+
+  return <span className="chat-profile">
+    <select aria-label="Chat model profile" title="Model profile for this chat" className={data?.profileId === null ? "is-default" : undefined} value={data?.profileId ?? ""}
+      disabled={!data || disabled || saving} onChange={(event) => void change(event.target.value || null)}>
+      <option value="">{data ? "Default" : error ? "Profiles unavailable" : "Loading profiles…"}</option>
+      {data?.profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+    </select>
+    {error && <span className="chat-profile-error" role="alert">{error}</span>}
+  </span>;
+}
 interface BoardQueue {
   paused: boolean;
   concurrency: number;
@@ -1003,6 +1051,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [chatsBotId, setChatsBotId] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
+  const [profilesRevision, setProfilesRevision] = useState(0);
+  const [profileSaving, setProfileSaving] = useState<Set<string>>(() => new Set());
   const [chatsOpen, setChatsOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [outputChat, setOutputChat] = useState<number | null>(null);
@@ -1381,6 +1431,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               if (value.ids.length) select(value.ids[0].id);
               else { selectedRef.current = null; setSelected(null); setSnapshot(null); }
             }
+          } else if (value.type === "profiles-changed") {
+            if (value.botId === botIdRef.current) setProfilesRevision((current) => current + 1);
           } else if (value.type === "reply-ready") {
             if (!("Notification" in window)) return;
             const focused = document.hasFocus();
@@ -1515,7 +1567,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (selected === null || (!draft.trim() && !images.length) || pending || sending || readingImages || !connected) return;
+    if (selected === null || (!draft.trim() && !images.length) || pending || sending || readingImages || !connected ||
+        profileSaving.has(`${botId}:${selected}`)) return;
     restoreComposerFocus.current = true;
     const id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     void sendMessage({ id, chatId: selected, content: draft, images });
@@ -2029,6 +2082,16 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             {activeBot && <span className="chat-header-bot-wrap">
               <BotAvatar bot={activeBot} />
               <span className="chat-header-bot">{activeBot.name}</span>
+              {page === "chat" && selected !== null && selectedChat && !selectedChat.isRoutine && <ChatProfileSelector
+                key={`${activeBot.id}-${selected}`} botId={activeBot.id} chatId={selected}
+                disabled={busy || sending || pending !== null || profileSaving.has(`${activeBot.id}:${selected}`)} revision={profilesRevision}
+                onSaving={(id, chatId, saving) => setProfileSaving((current) => {
+                  const next = new Set(current);
+                  if (saving) next.add(`${id}:${chatId}`);
+                  else next.delete(`${id}:${chatId}`);
+                  return next;
+                })}
+              />}
               {activeBot.slug !== "bot" && <button
                 type="button"
                 className="header-icon"
@@ -2115,7 +2178,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           <textarea ref={composerRef} aria-label="Message" value={draft} onChange={(event) => setDraft(event.target.value)} onPaste={pasteImages} placeholder="Ask anything, or describe a task…" rows={3} disabled={Boolean(pending)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
           {images.length > 0 && <div className="attachments">{images.map((image, index) => <div className="attachment" key={`${image.name}-${index}`}><img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} /><button type="button" aria-label={`Remove ${image.name}`} disabled={Boolean(pending) || readingImages} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={14} /></button></div>)}</div>}
           <input ref={imageInputRef} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden onChange={(event) => { void attachImages(event.target.files); event.target.value = ""; }} />
-          <div className="composer-actions"><div><button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button><span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span></div><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected}><span>Send</span><Send size={13} /></button>}</div></div>
+          <div className="composer-actions"><div><button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button><span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span></div><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected || profileSaving.has(`${botId}:${selected}`)}><span>Send</span><Send size={13} /></button>}</div></div>
         </form></div>}
       </main>
       {outputChat !== null && outputChat === selected && snapshot?.id === outputChat && <LiveOutputDialog
@@ -2545,7 +2608,7 @@ function ProfileSettings({ botId, models }: { botId: string; models: string[] | 
   }
 
   async function remove(profile: BoardProfile) {
-    if (!window.confirm(`Delete profile "${profile.name}"? Tasks and queue using it will inherit their defaults.`)) return;
+    if (!window.confirm(`Delete profile "${profile.name}"? Chats, tasks, and the queue using it will inherit their defaults.`)) return;
     setBusy(true);
     setError("");
     try {
@@ -2559,7 +2622,7 @@ function ProfileSettings({ botId, models }: { botId: string; models: string[] | 
 
   return <section>
     <h2>Model profiles</h2>
-    <p>Use profiles for queued tasks. Blank fields use the bot defaults. Changes apply when a task next starts or resumes.</p>
+    <p>Use profiles for chats and queued tasks. Blank fields use the bot defaults. Changes apply to subsequent chat messages or when a task next starts or resumes.</p>
     {error && <div className="error" role="alert">{error}</div>}
     {profiles === null ? <p>{error ? "Profiles could not be loaded." : "Loading profiles…"}</p> : <>
       {profiles.length === 0 ? <p>No model profiles yet.</p> :
