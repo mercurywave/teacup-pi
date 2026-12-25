@@ -10,7 +10,9 @@
 }
 
 body {
-    margin: 0
+    margin: 0;
+    height: 100dvh;
+    overflow: hidden
 }
 
 button,
@@ -73,7 +75,8 @@ button:disabled {
 
 .layout {
     display: flex;
-    height: 100dvh
+    height: 100dvh;
+    overflow: hidden
 }
 
 .startup-failure-banner {
@@ -685,7 +688,10 @@ a.header-icon:hover {
 }
 
 .board-page {
-    overflow: auto;
+    flex: 1;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: 32px 36px 48px;
     width: 100%
 }
@@ -859,6 +865,7 @@ a.header-icon:hover {
     display: grid;
     gap: 14px;
     overflow-x: auto;
+    overflow-y: hidden;
     align-items: stretch;
     padding-bottom: 12px
 }
@@ -1575,6 +1582,9 @@ a.header-icon:hover {
     display: flex;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
+    height: 100dvh;
+    overflow: hidden;
     flex: 1;
     background: #fbfbf9
 }

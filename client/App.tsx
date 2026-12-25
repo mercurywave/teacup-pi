@@ -209,8 +209,15 @@ const boardStatuses: { id: BoardStatus; label: string }[] = [
   { id: "runnable", label: "Runnable" }, { id: "review", label: "Review" }, { id: "done", label: "Done" },
 ];
 
-function BoardColumnMenu({ label, action, disabled, onAction }: {
-  label: string; action?: string; disabled: boolean; onAction: () => void;
+interface BoardColumnAction {
+  id: string;
+  label: string;
+  count: number;
+  confirm: boolean;
+}
+
+function BoardColumnMenu({ label, actions, disabled, onAction }: {
+  label: string; actions: BoardColumnAction[]; disabled: boolean; onAction: (action: BoardColumnAction) => void;
 }) {
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -242,7 +249,7 @@ function BoardColumnMenu({ label, action, disabled, onAction }: {
       setPosition(position ? null : { top: rect.bottom + 4, left: Math.max(8, Math.min(rect.left, window.innerWidth - 168)) });
     }}><MoreHorizontal size={16} /></button>
     {position && createPortal(<div ref={menu} className="board-column-menu" role="menu" tabIndex={-1} style={position}>
-      {action ? <button type="button" role="menuitem" disabled={disabled} onClick={() => { setPosition(null); trigger.current?.focus(); onAction(); }}>{action}</button>
+      {actions.length ? actions.map((action) => <button key={action.id} type="button" role="menuitem" disabled={disabled || action.count === 0} onClick={() => { setPosition(null); trigger.current?.focus(); onAction(action); }}>{action.label}</button>)
         : <span>No actions yet</span>}
     </div>, document.body)}
   </>;
@@ -706,10 +713,18 @@ function Board({ bot }: { bot: BotSummary }) {
             const visibleTasks = tasks.filter((task) => task.id !== drag?.id);
             const marker = drag?.status === status.id ? drag.index : -1;
             const collapsed = collapsedColumns.has(status.id);
-            const action = status.id === "staging" ? { id: "run-all", label: "Run All", count: tasks.filter((task) => task.runState !== "running").length }
-              : status.id === "review" ? { id: "resubmit-all", label: "Resubmit All", count: tasks.filter((task) => task.runState !== "running").length }
-              : status.id === "runnable" ? { id: "resume-all", label: "Resume All", count: tasks.filter((task) => task.runState === "needs_input" || task.runState === "interrupted").length }
-              : undefined;
+            const actions: BoardColumnAction[] = status.id === "ideas"
+              ? [{ id: "stage-all", label: "Stage All", count: tasks.filter((task) => task.runState !== "running").length, confirm: true }]
+              : status.id === "staging"
+                ? [{ id: "run-all", label: "Run All", count: tasks.filter((task) => task.runState !== "running").length, confirm: true }]
+                : status.id === "review"
+                  ? [
+                    { id: "resubmit-all", label: "Resubmit All", count: tasks.filter((task) => task.runState !== "running").length, confirm: true },
+                    { id: "complete-all", label: "Complete All", count: tasks.filter((task) => task.runState !== "running").length, confirm: true },
+                  ]
+                  : status.id === "runnable"
+                    ? [{ id: "resume-all", label: "Resume All", count: tasks.filter((task) => task.runState === "needs_input" || task.runState === "interrupted").length, confirm: true }]
+                    : [];
             return <section className={`board-column board-column-${status.id}${collapsed ? " is-collapsed" : ""}${marker >= 0 ? " is-drop-target" : ""}`} key={status.id} aria-label={`${status.label} tasks`} data-board-column={status.id}>
               <h2><button type="button" className="board-column-toggle" aria-expanded={!collapsed} aria-controls={`board-column-${status.id}`} aria-label={`${collapsed ? "Expand" : "Collapse"} ${status.label}, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`} disabled={!!drag} onClick={() => setCollapsedColumns((current) => {
                 const next = new Set(current);
@@ -717,8 +732,8 @@ function Board({ bot }: { bot: BotSummary }) {
                 return next;
               })}><span className="board-column-dot" /><span className="board-column-name">{status.label}</span><span className="board-count">{tasks.length}</span></button>
               <NavLink to={routeHref({ page: "board-status", botSlug: bot.slug, boardStatus: status.id, chat: null, plugin: null, fileScope: "agent", filePath: null })} className="board-column-expand" title={`Open ${status.label} page`} ariaLabel={`Open ${status.label} page`}><ExternalLink size={14} /></NavLink>
-              <BoardColumnMenu label={status.label} action={action?.label} disabled={busy || !!drag || !action?.count} onAction={() => {
-                if (action && window.confirm(`${action.label} for ${action.count} ${action.count === 1 ? "task" : "tasks"}?`)) {
+              <BoardColumnMenu label={status.label} actions={actions} disabled={busy || !!drag} onAction={(action) => {
+                if (!action.confirm || window.confirm(`${action.label} for ${action.count} ${action.count === 1 ? "task" : "tasks"}?`)) {
                   void mutate(`/api/board/actions${query}`, "POST", { action: action.id });
                 }
               }} />

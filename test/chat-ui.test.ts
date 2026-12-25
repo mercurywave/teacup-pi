@@ -102,6 +102,12 @@ test("bot settings manage profiles that the board can select", { skip: !browserP
   const profiles: Array<{ id: string; name: string; model: string | null; thinkingLevel: string | null }> = [
     { id: "profile-default", name: "Defaults", model: null, thinkingLevel: null },
   ];
+  const tasks = Array.from({ length: 20 }, (_, index) => ({
+    id: `task-${index}`, botId: 1, title: `Task ${index}`, description: "Long board task",
+    status: "done", position: index + 1, runState: "idle", error: null,
+    createdAt: "2026-12-25T00:00:00.000Z", updatedAt: "2026-12-25T00:00:00.000Z",
+    comments: [], runChatId: null, profileId: null,
+  }));
   let queueProfileId: string | null = null;
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
@@ -117,7 +123,7 @@ test("bot settings manage profiles that the board can select", { skip: !browserP
       queueProfileId = (route.request().postDataJSON() as { profileId: string | null }).profileId;
       body = { profileId: queueProfileId };
     } else if (url.pathname === "/api/board") {
-      body = { tasks: [], instructions: "", profiles, queueProfileId, queue: { paused: true, concurrency: 1, maxContinuations: 1, timeoutHours: 6 } };
+      body = { tasks, instructions: "", profiles, queueProfileId, queue: { paused: true, concurrency: 1, maxContinuations: 1, timeoutHours: 6 } };
     } else if (url.pathname === "/api/models") body = { models: ["example-model"] };
     else if (url.pathname === "/api/model-settings") body = {
       settings: { model: null, contextWindow: null, maxTokens: null, thinkingLevel: null, compactionPreset: null, codeModeEnabled: null },
@@ -168,6 +174,33 @@ test("bot settings manage profiles that the board can select", { skip: !browserP
   await page.getByRole("button", { name: "Cancel edit" }).click();
   await page.goto(`${base}/bot/board`, { waitUntil: "commit" });
   await page.getByText("Queue and board instructions").click();
+  const overflow = await page.evaluate(() => {
+    const board = document.querySelector<HTMLElement>(".board-page");
+    const columns = document.querySelector<HTMLElement>(".board-columns");
+    const main = document.querySelector<HTMLElement>(".main");
+    if (!board || !columns || !main) throw new Error("Board layout not found");
+    const boardStyle = getComputedStyle(board);
+    const columnsStyle = getComputedStyle(columns);
+    const mainStyle = getComputedStyle(main);
+    return {
+      bodyOverflow: getComputedStyle(document.body).overflow,
+      boardX: boardStyle.overflowX,
+      boardY: boardStyle.overflowY,
+      columnsY: columnsStyle.overflowY,
+      mainOverflow: mainStyle.overflow,
+      bodyFits: document.body.scrollHeight <= document.documentElement.clientHeight,
+      boardScrolls: board.scrollHeight > board.clientHeight,
+    };
+  });
+  assert.deepEqual(overflow, {
+    bodyOverflow: "hidden",
+    boardX: "hidden",
+    boardY: "auto",
+    columnsY: "hidden",
+    mainOverflow: "hidden",
+    bodyFits: true,
+    boardScrolls: true,
+  });
   const select = page.getByLabel("Default queue profile for Bot");
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);

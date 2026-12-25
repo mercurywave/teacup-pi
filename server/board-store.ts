@@ -189,8 +189,11 @@ export class BoardStore {
   }
 
   bulkAction(botId: number, action: unknown): number {
-    if (action !== "run-all" && action !== "resubmit-all" && action !== "resume-all") throw new Error("Invalid board action");
-    const source = action === "run-all" ? "staging" : action === "resubmit-all" ? "review" : "runnable";
+    if (action !== "run-all" && action !== "resubmit-all" && action !== "resume-all"
+      && action !== "stage-all" && action !== "complete-all") throw new Error("Invalid board action");
+    const source = action === "run-all" ? "staging"
+      : action === "resubmit-all" || action === "complete-all" ? "review"
+        : action === "stage-all" ? "ideas" : "runnable";
     const tasks = this.list(botId).filter((task) => task.status === source &&
       (action === "resume-all" ? task.runState === "needs_input" || task.runState === "interrupted" : task.runState !== "running"));
     this.db.exec("BEGIN IMMEDIATE");
@@ -199,8 +202,14 @@ export class BoardStore {
       const resume = this.db.prepare("UPDATE tasks SET run_state = 'idle', error = NULL, updated_at = ? WHERE id = ?");
       const move = this.db.prepare(`UPDATE tasks SET status = 'runnable', run_state = 'idle', error = NULL, updated_at = ?,
         position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE bot_id = ? AND status = 'runnable') WHERE id = ?`);
+      const stage = this.db.prepare(`UPDATE tasks SET status = 'staging', run_state = 'idle', error = NULL, updated_at = ?,
+        position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE bot_id = ? AND status = 'staging') WHERE id = ?`);
+      const complete = this.db.prepare(`UPDATE tasks SET status = 'done', run_state = 'idle', error = NULL, updated_at = ?,
+        position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE bot_id = ? AND status = 'done') WHERE id = ?`);
       for (const task of tasks) {
         if (action === "resume-all") resume.run(now, task.id);
+        else if (action === "stage-all") stage.run(now, botId, task.id);
+        else if (action === "complete-all") complete.run(now, botId, task.id);
         else move.run(now, botId, task.id);
       }
       this.db.exec("COMMIT");

@@ -145,15 +145,23 @@ test("bulk board actions are ordered, bot-scoped, and leave running tasks alone"
   store.setRun(1, running.id, "running", null);
   const first = store.create(1, { title: "First", status: "staging" });
   const second = store.create(1, { title: "Second", status: "staging" });
-  const review = store.create(1, { title: "Review", status: "review" });
+  const idea = store.create(1, { title: "Idea", status: "ideas" });
+  const reviewToComplete = store.create(1, { title: "Review to complete", status: "review" });
+  const secondReviewToComplete = store.create(1, { title: "Second review to complete", status: "review" });
   const other = store.create(2, { title: "Other", status: "staging" });
   assert.equal(store.bulkAction(1, "resume-all"), 2);
   assert.equal(store.get(1, running.id).runState, "running");
   assert.equal(store.get(1, interrupted.id).runState, "idle");
-  assert.equal(store.bulkAction(1, "run-all"), 2);
+  assert.equal(store.bulkAction(1, "stage-all"), 1);
+  assert.equal(store.get(1, idea.id).status, "staging");
+  assert.equal(store.bulkAction(1, "run-all"), 3);
+  assert.equal(store.bulkAction(1, "complete-all"), 2);
+  assert.equal(store.get(1, reviewToComplete.id).status, "done");
+  assert.equal(store.get(1, secondReviewToComplete.id).status, "done");
+  const reviewToResubmit = store.create(1, { title: "Review to resubmit", status: "review" });
   assert.equal(store.bulkAction(1, "resubmit-all"), 1);
   assert.deepEqual(store.list(1).filter((task) => task.status === "runnable").map((task) => task.id),
-    [queued.id, waiting.id, interrupted.id, running.id, first.id, second.id, review.id]);
+    [queued.id, waiting.id, interrupted.id, running.id, first.id, second.id, idea.id, reviewToResubmit.id]);
   assert.equal(store.get(2, other.id).status, "staging");
   assert.throws(() => store.bulkAction(1, "unknown"), /Invalid/);
 });
