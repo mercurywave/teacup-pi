@@ -983,6 +983,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   // Chats the user has seen or been notified about, so the sidebar dot means "unread reply".
   const readChats = useRef<Set<number>>(new Set());
   const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [chatsBotId, setChatsBotId] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [chatsOpen, setChatsOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -1290,13 +1291,15 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
    */
   useEffect(() => {
     const wanted = route.page === "chat" ? route.chat : null;
-    if (wanted === null || selectedRef.current === wanted) return;
+    if (wanted === null || chatsBotId !== botIdRef.current ||
+        bots.find((bot) => bot.slug === route.botSlug)?.id !== chatsBotId ||
+        selectedRef.current === wanted) return;
     if (!chats.some((chat) => chat.id === wanted)) {
       navigate(chatHref(bots.find((bot) => bot.id === botIdRef.current)?.slug, null), true);
       return;
     }
     select(wanted);
-  }, [route, chats, select, bots]);
+  }, [route, chats, chatsBotId, select, bots]);
 
   /**
    * Adopts the bot the server reports as active when the front end has no selection, or when the
@@ -1315,8 +1318,12 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     botIdRef.current = next;
     setBotId(next);
     const currentRoute = parseRoute(location.pathname, location.search);
-    if ((currentRoute.page !== "files" && !(["board", "board-status"].includes(currentRoute.page) && named !== null && list.bots.some((bot) => bot.slug === named))) || (named !== null && !list.bots.some((bot) => bot.slug === named))) {
+    if ((named === null && currentRoute.page !== "files") || (named !== null && !list.bots.some((bot) => bot.slug === named))) {
       navigate(botHref(list.bots.find((bot) => bot.id === next)?.slug), true);
+    }
+    const socket = socketRef.current;
+    if (next !== null && socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ open: 0, botId: next }));
     }
   }, [setBotId]);
 
@@ -1342,11 +1349,17 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           const value = JSON.parse(String(event.data)) as ServerEvent;
           if (value.type === "bots") adoptBot(value.bots);
           else if (value.type === "sessions") {
-            if (botIdRef.current !== null && value.botId !== botIdRef.current) return;
+            if (value.botId !== botIdRef.current) return;
             setChats(value.ids);
+            setChatsBotId(value.botId);
             // A bot generally has one active chat, so opening the bot loads its most recent chat.
             // A selection that belongs to the bot stays put; anything else falls back to the newest.
-            if (selectedRef.current === null || !value.ids.some((chat) => chat.id === selectedRef.current)) {
+            const currentRoute = parseRoute(location.pathname, location.search);
+            const wanted = currentRoute.page === "chat" && botsRef.current.find((bot) => bot.id === value.botId)?.slug === currentRoute.botSlug
+              ? currentRoute.chat : null;
+            if (wanted !== null && value.ids.some((chat) => chat.id === wanted)) {
+              if (selectedRef.current !== wanted) select(wanted);
+            } else if (selectedRef.current === null || !value.ids.some((chat) => chat.id === selectedRef.current)) {
               if (value.ids.length) select(value.ids[0].id);
               else { selectedRef.current = null; setSelected(null); setSnapshot(null); }
             }
@@ -1591,7 +1604,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     const slug = route.botSlug;
     if (slug === null || !bots.length) return;
     const named = bots.find((bot) => bot.slug === slug);
-    if (named && named.id !== botIdRef.current) chooseBot(named.id, page !== "files" && page !== "board" && page !== "board-status");
+    if (named && named.id !== botIdRef.current) chooseBot(named.id, false);
     // chooseBot reads state through refs and the bots list above, so it is safe to omit here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.botSlug, bots, page]);
@@ -1623,6 +1636,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     setSelected(null);
     setSnapshot(null);
     setChats([]);
+    setChatsBotId(null);
     setChatsOpen(false);
     setEditingTitle(false);
     // The slug the bot list carries is what the URL names; the id is not known yet on first load.
