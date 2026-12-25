@@ -71,7 +71,7 @@ export class BoardManager {
     const settings = this.store.queue();
     if (settings.paused) return;
     while (this.active.size < settings.concurrency) {
-      const task = this.store.next();
+      const task = this.store.next([...this.active.keys()]);
       if (!task) break;
       const active: Active = { stopRequested: false };
       this.active.set(task.id, active);
@@ -107,6 +107,19 @@ export class BoardManager {
     const result = this.store.setRun(botId, id, "idle", null);
     this.kick();
     return result;
+  }
+
+  comment(botId: number, id: string, body: unknown, resubmit: unknown): BoardTask {
+    if (resubmit !== undefined && typeof resubmit !== "boolean") throw new Error("Resubmit must be true or false");
+    const result = this.store.userComment(botId, id, body, resubmit === true);
+    this.kick();
+    return result;
+  }
+
+  bulkAction(botId: number, action: unknown): { count: number } {
+    const count = this.store.bulkAction(botId, action);
+    this.kick();
+    return { count };
   }
 
   assertCanDeleteBot(botId: number): void {

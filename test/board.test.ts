@@ -39,6 +39,54 @@ test("board tasks and queue settings persist, stay bot-scoped, and support order
   assert.throws(() => store.setQueue({ concurrency: 0 }), /Concurrency/);
 });
 
+test("user comments resume only tasks needing input and resubmission is atomic", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-comment-"));
+  const store = new BoardStore(dataDir);
+  t.after(async () => { store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const waiting = store.create(1, { title: "Waiting", status: "runnable" });
+  const interrupted = store.create(1, { title: "Interrupted", status: "runnable" });
+  const review = store.create(1, { title: "Review", status: "review" });
+  store.setRun(1, waiting.id, "needs_input", "Question");
+  store.setRun(1, interrupted.id, "interrupted", "Stopped");
+  assert.equal(store.userComment(1, waiting.id, "Answer", false).runState, "idle");
+  assert.equal(store.userComment(1, interrupted.id, "Note", false).runState, "interrupted");
+  assert.equal(store.userComment(1, review.id, "Feedback", false).status, "review");
+  assert.throws(() => store.userComment(1, review.id, " ", true), /Comment/);
+  assert.equal(store.get(1, review.id).comments.length, 1);
+  assert.throws(() => store.userComment(1, waiting.id, "Wrong status", true), /review/);
+  assert.equal(store.get(1, waiting.id).comments.length, 1);
+  const resubmitted = store.userComment(1, review.id, "Please revise", true);
+  assert.equal(resubmitted.status, "runnable");
+  assert.equal(resubmitted.comments.at(-1)?.body, "Please revise");
+  assert.equal(store.next([waiting.id])?.id, review.id);
+});
+
+test("bulk board actions are ordered, bot-scoped, and leave running tasks alone", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-bulk-"));
+  const store = new BoardStore(dataDir);
+  t.after(async () => { store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const queued = store.create(1, { title: "Queued", status: "runnable" });
+  const waiting = store.create(1, { title: "Waiting", status: "runnable" });
+  const interrupted = store.create(1, { title: "Interrupted", status: "runnable" });
+  const running = store.create(1, { title: "Running", status: "runnable" });
+  store.setRun(1, waiting.id, "needs_input", "Question");
+  store.setRun(1, interrupted.id, "interrupted", "Stopped");
+  store.setRun(1, running.id, "running", null);
+  const first = store.create(1, { title: "First", status: "staging" });
+  const second = store.create(1, { title: "Second", status: "staging" });
+  const review = store.create(1, { title: "Review", status: "review" });
+  const other = store.create(2, { title: "Other", status: "staging" });
+  assert.equal(store.bulkAction(1, "resume-all"), 2);
+  assert.equal(store.get(1, running.id).runState, "running");
+  assert.equal(store.get(1, interrupted.id).runState, "idle");
+  assert.equal(store.bulkAction(1, "run-all"), 2);
+  assert.equal(store.bulkAction(1, "resubmit-all"), 1);
+  assert.deepEqual(store.list(1).filter((task) => task.status === "runnable").map((task) => task.id),
+    [queued.id, waiting.id, interrupted.id, running.id, first.id, second.id, review.id]);
+  assert.equal(store.get(2, other.id).status, "staging");
+  assert.throws(() => store.bulkAction(1, "unknown"), /Invalid/);
+});
+
 test("global queue pauses across bots and continues an incomplete task in the same conversation", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-run-"));
   let requests = 0;
@@ -54,7 +102,9 @@ test("global queue pauses across bots and continues an incomplete task in the sa
     active++;
     maxActive = Math.max(active, maxActive);
     await new Promise((resolve) => setTimeout(resolve, 40));
-    const content = request === 1 ? "Still working." : 'TEACUP_TASK_OUTCOME: {"status":"review","summary":"Finished and checked."}';
+    const content = request === 1 ? "Still working." : request === 6
+      ? 'TEACUP_TASK_OUTCOME: {"status":"needs_input","summary":"Which approach?"}'
+      : 'TEACUP_TASK_OUTCOME: {"status":"review","summary":"Finished and checked."}';
     const base = { id: "board", object: "chat.completion.chunk", created: 1, model: "mock" };
     const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
     res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -113,6 +163,20 @@ test("global queue pauses across bots and continues an incomplete task in the sa
   assert.equal(board.store.get(firstBot.id, third.id).status, "review");
   assert.equal(board.store.get(secondBot.id, fourth.id).status, "review");
   assert.equal(maxActive, 2);
+  const fifth = board.store.create(firstBot.id, { title: "Needs an answer", status: "runnable" });
+  board.kick();
+  const inputDeadline = Date.now() + 8000;
+  while (board.store.get(firstBot.id, fifth.id).runState !== "needs_input" && Date.now() < inputDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(board.store.get(firstBot.id, fifth.id).runState, "needs_input");
+  board.comment(firstBot.id, fifth.id, "Use approach A", false);
+  const resumeDeadline = Date.now() + 8000;
+  while (board.store.get(firstBot.id, fifth.id).status !== "review" && Date.now() < resumeDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(board.store.get(firstBot.id, fifth.id).status, "review");
+  assert.match(bodies[6], /Use approach A/);
 });
 
 test("a timed-out run is continued once and then requires attention", async (t) => {
@@ -194,6 +258,24 @@ test("the board HTTP and CLI control surfaces share bot-scoped tasks and hide ta
   const data = await listed.json() as { tasks: Array<{ id: string; status: string }>; queue: { paused: boolean } };
   assert.equal(data.tasks[0].status, "runnable");
   assert.equal(data.queue.paused, true);
+  board.store.setRun(opened.bot.id, task.id, "needs_input", "Question");
+  const comment = await fetch(`${base}/api/board/tasks/${task.id}/comments?bot=${opened.bot.id}`, {
+    method: "POST", headers, body: JSON.stringify({ body: "Answer" }),
+  });
+  assert.equal(comment.status, 200);
+  assert.equal(board.store.get(opened.bot.id, task.id).runState, "idle");
+  const review = board.store.create(opened.bot.id, { title: "Review", status: "review" });
+  const resubmitted = await fetch(`${base}/api/board/tasks/${review.id}/comments?bot=${opened.bot.id}`, {
+    method: "POST", headers, body: JSON.stringify({ body: "Revise", resubmit: true }),
+  });
+  assert.equal(resubmitted.status, 200);
+  assert.equal(board.store.get(opened.bot.id, review.id).status, "runnable");
+  const staged = board.store.create(opened.bot.id, { title: "Staged", status: "staging" });
+  const bulk = await fetch(`${base}/api/board/actions?bot=${opened.bot.id}`, {
+    method: "POST", headers, body: JSON.stringify({ action: "run-all" }),
+  });
+  assert.deepEqual(await bulk.json(), { count: 1 });
+  assert.equal(board.store.get(opened.bot.id, staged.id).status, "runnable");
   const wrongBot = await fetch(`${base}/api/board/tasks/${task.id}?bot=${other.id}`, {
     method: "PUT", headers, body: JSON.stringify({ title: "Wrong bot" }),
   });

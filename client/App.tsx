@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import ReactMarkdown from "react-markdown";
 import { ChevronRight, File as FileIcon } from "lucide-react";
@@ -158,6 +159,45 @@ const boardStatuses: { id: BoardStatus; label: string }[] = [
   { id: "runnable", label: "Runnable" }, { id: "review", label: "Review" }, { id: "done", label: "Done" },
 ];
 
+function BoardColumnMenu({ label, action, disabled, onAction }: {
+  label: string; action?: string; disabled: boolean; onAction: () => void;
+}) {
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!position) return;
+    (menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? menu.current)?.focus();
+    const close = (event: MouseEvent) => {
+      if (!menu.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setPosition(null);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setPosition(null); trigger.current?.focus(); }
+    };
+    const dismiss = () => setPosition(null);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
+  }, [position]);
+  return <>
+    <button ref={trigger} type="button" className="board-column-menu-trigger" aria-label={`${label} actions`} aria-expanded={!!position} aria-haspopup="menu" onClick={(event) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      setPosition(position ? null : { top: rect.bottom + 4, left: Math.max(8, Math.min(rect.left, window.innerWidth - 168)) });
+    }}><MoreHorizontal size={16} /></button>
+    {position && createPortal(<div ref={menu} className="board-column-menu" role="menu" tabIndex={-1} style={position}>
+      {action ? <button type="button" role="menuitem" disabled={disabled} onClick={() => { setPosition(null); trigger.current?.focus(); onAction(); }}>{action}</button>
+        : <span>No actions yet</span>}
+    </div>, document.body)}
+  </>;
+}
+
 async function boardRequest<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, {
     method,
@@ -181,6 +221,7 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
   const [busy, setBusy] = useState(false);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [transcripts, setTranscripts] = useState<Record<string, string>>({});
+  const [nextReview, setNextReview] = useState<string | null>(null);
   const pageSize = 20;
   const requestedPage = Math.max(1, Number(new URLSearchParams(location.search).get("page") ?? "1") || 1);
 
@@ -213,8 +254,10 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
     try {
       await boardRequest(url, method, body);
       await load();
+      return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Board request failed");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -233,6 +276,11 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
   const pageCount = Math.max(1, Math.ceil(tasks.length / pageSize));
   const page = Math.min(requestedPage, pageCount);
   const visibleTasks = paginatedColumnTasks(data?.tasks ?? [], status, page, pageSize);
+  useEffect(() => {
+    if (!nextReview) return;
+    const card = document.getElementById(`board-status-task-${nextReview}`);
+    if (card) { card.focus(); card.scrollIntoView({ block: "start" }); setNextReview(null); }
+  }, [nextReview, data, page]);
   const setPage = (next: number) => {
     const url = `${location.pathname}${next === 1 ? "" : `?page=${next}`}`;
     navigate(url);
@@ -247,7 +295,7 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
       {error && <div className="error" role="alert">{error}<button type="button" onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
       {!data ? <p className="muted">Loading tasks…</p> : <>
         <div className="board-status-list">
-          {visibleTasks.map((task) => <article className="board-detail board-status-card" key={task.id}>
+          {visibleTasks.map((task) => <article className="board-detail board-status-card" key={task.id} id={`board-status-task-${task.id}`} tabIndex={-1}>
             <div className="board-status-card-heading">
               <div><h2>{task.title}</h2><p className="muted">{task.description || "No description."}</p></div>
               <label>Status
@@ -265,7 +313,17 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
             {task.error && <p className="board-task-error">{task.error}</p>}
             {task.runState === "running" && <button type="button" disabled={busy} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/stop${query}`, "POST")}>Stop</button>}
             {(task.runState === "needs_input" || task.runState === "interrupted") && <button type="button" disabled={busy} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/resume${query}`, "POST")}>Resume</button>}
-            <div className="board-status-card-actions"><button type="button" disabled={busy} onClick={() => void showTranscript(task)}>View transcript</button></div>
+            <div className="board-status-card-actions"><button type="button" disabled={busy} onClick={() => void showTranscript(task)}>View transcript</button>
+              {status === "review" && <button type="button" disabled={busy} onClick={() => {
+                if ((commentDrafts[task.id] ?? "").trim() && !window.confirm("Discard your comment draft?")) return;
+                const index = tasks.findIndex((item) => item.id === task.id);
+                const next = tasks[index + 1];
+                void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: "done" }).then((ok) => {
+                  if (!ok) return;
+                  setCommentDrafts((current) => ({ ...current, [task.id]: "" }));
+                  if (next) { setNextReview(next.id); setPage(Math.floor(index / pageSize) + 1); }
+                });
+              }}>Done and Next</button>}</div>
             {transcripts[task.id] !== undefined && <pre className="board-transcript">{transcripts[task.id]}</pre>}
             <h3>Comments</h3>
             {!task.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{task.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><p>{item.body}</p></li>)}</ul>}
@@ -273,10 +331,13 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
               event.preventDefault();
               const body = commentDrafts[task.id] ?? "";
               if (!body.trim()) return;
-              void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/comments${query}`, "POST", { body }).then(() => setCommentDrafts((current) => ({ ...current, [task.id]: "" })));
+              const submitter = (event.nativeEvent as SubmitEvent).submitter;
+              const resubmit = submitter instanceof HTMLButtonElement && submitter.value === "resubmit";
+              void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/comments${query}`, "POST", { body, resubmit }).then((ok) => { if (ok) setCommentDrafts((current) => ({ ...current, [task.id]: "" })); });
             }}>
               <label>Add comment<textarea rows={3} disabled={busy} value={commentDrafts[task.id] ?? ""} onChange={(event) => setCommentDrafts((current) => ({ ...current, [task.id]: event.target.value }))} /></label>
-              <button type="submit" disabled={busy || !(commentDrafts[task.id] ?? "").trim()}>Post comment</button>
+              <div className="board-actions"><button type="submit" disabled={busy || !(commentDrafts[task.id] ?? "").trim()}>Post comment</button>
+                {task.status === "review" && <button type="submit" value="resubmit" disabled={busy || !(commentDrafts[task.id] ?? "").trim()}>Post comment and resubmit</button>}</div>
             </form>
           </article>)}
           {!visibleTasks.length && <p className="muted">No tasks in this bucket.</p>}
@@ -582,6 +643,10 @@ function Board({ bot }: { bot: BotSummary }) {
             const visibleTasks = tasks.filter((task) => task.id !== drag?.id);
             const marker = drag?.status === status.id ? drag.index : -1;
             const collapsed = collapsedColumns.has(status.id);
+            const action = status.id === "staging" ? { id: "run-all", label: "Run All", count: tasks.filter((task) => task.runState !== "running").length }
+              : status.id === "review" ? { id: "resubmit-all", label: "Resubmit All", count: tasks.filter((task) => task.runState !== "running").length }
+              : status.id === "runnable" ? { id: "resume-all", label: "Resume All", count: tasks.filter((task) => task.runState === "needs_input" || task.runState === "interrupted").length }
+              : undefined;
             return <section className={`board-column board-column-${status.id}${collapsed ? " is-collapsed" : ""}${marker >= 0 ? " is-drop-target" : ""}`} key={status.id} aria-label={`${status.label} tasks`} data-board-column={status.id}>
               <h2><button type="button" className="board-column-toggle" aria-expanded={!collapsed} aria-controls={`board-column-${status.id}`} aria-label={`${collapsed ? "Expand" : "Collapse"} ${status.label}, ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`} disabled={!!drag} onClick={() => setCollapsedColumns((current) => {
                 const next = new Set(current);
@@ -589,6 +654,11 @@ function Board({ bot }: { bot: BotSummary }) {
                 return next;
               })}><span className="board-column-dot" /><span className="board-column-name">{status.label}</span><span className="board-count">{tasks.length}</span></button>
               <NavLink to={routeHref({ page: "board-status", botSlug: bot.slug, boardStatus: status.id, chat: null, plugin: null, fileScope: "agent", filePath: null })} className="board-column-expand" title={`Open ${status.label} page`} ariaLabel={`Open ${status.label} page`}><ExternalLink size={14} /></NavLink>
+              <BoardColumnMenu label={status.label} action={action?.label} disabled={busy || !!drag || !action?.count} onAction={() => {
+                if (action && window.confirm(`${action.label} for ${action.count} ${action.count === 1 ? "task" : "tasks"}?`)) {
+                  void mutate(`/api/board/actions${query}`, "POST", { action: action.id });
+                }
+              }} />
               <ChevronDown className="board-column-chevron" size={15} /></h2>
               <div className="board-card-list" id={`board-column-${status.id}`} hidden={collapsed}>
               {displayedTasks.map((task, index) => <React.Fragment key={task.id}>
@@ -674,17 +744,34 @@ function Board({ bot }: { bot: BotSummary }) {
                 <label>Description<textarea rows={5} disabled={busy} value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} /></label>
                 <div className="board-actions"><button type="submit" disabled={busy || !selected || !editing.title.trim()}>Save task</button>
                   <button type="button" disabled={busy || !selected} onClick={() => { if (window.confirm(`Delete "${selected?.title}"?`)) void mutate(`${taskUrl(editing.id)}${query}`, "DELETE").then((ok) => { if (ok) dismissTaskPanel(); }); }}>Delete task</button>
-                  <button type="button" disabled={busy || !selected} onClick={() => void showTranscript(editing.id)}>View transcript</button></div>
+                  <button type="button" disabled={busy || !selected} onClick={() => void showTranscript(editing.id)}>View transcript</button>
+                  {selected?.status === "review" && <button type="button" disabled={busy} onClick={() => {
+                    if ((editing.title !== selected.title || editing.description !== selected.description || comment.trim()) &&
+                        !window.confirm("Discard your task draft and comment?")) return;
+                    const tasks = columnTasks(data.tasks, "review");
+                    const next = tasks[tasks.findIndex((task) => task.id === selected.id) + 1];
+                    void mutate(`${taskUrl(editing.id)}${query}`, "PUT", { status: "done" }).then((ok) => {
+                      if (!ok) return;
+                      if (!next) { dismissTaskPanel(); return; }
+                      transcriptRequest.current++;
+                      setEditing({ id: next.id, title: next.title, description: next.description });
+                      setComment("");
+                      setTranscript(null);
+                    });
+                  }}>Done and Next</button>}</div>
               </form>
               {transcript !== null && <pre className="board-transcript">{transcript || "No transcript yet."}</pre>}
               <h3>Comments</h3>
               {!selected?.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{selected.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><p>{item.body}</p></li>)}</ul>}
               <form className="board-form" onSubmit={(event) => {
                 event.preventDefault();
-                void mutate(`${taskUrl(editing.id)}/comments${query}`, "POST", { body: comment }).then((ok) => { if (ok) setComment(""); });
+                const submitter = (event.nativeEvent as SubmitEvent).submitter;
+                const resubmit = submitter instanceof HTMLButtonElement && submitter.value === "resubmit";
+                void mutate(`${taskUrl(editing.id)}/comments${query}`, "POST", { body: comment, resubmit }).then((ok) => { if (ok) setComment(""); });
               }}>
                 <label>Add comment<textarea rows={3} disabled={busy} value={comment} onChange={(event) => setComment(event.target.value)} /></label>
-                <button type="submit" disabled={busy || !selected || !comment.trim()}>Post comment</button>
+                <div className="board-actions"><button type="submit" disabled={busy || !selected || !comment.trim()}>Post comment</button>
+                  {selected?.status === "review" && <button type="submit" value="resubmit" disabled={busy || !comment.trim()}>Post comment and resubmit</button>}</div>
               </form>
             </>}
           </section>

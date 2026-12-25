@@ -573,7 +573,9 @@ export function createApp(harness: Harness, staticDir: string, options: {
     return { ok: true };
   }));
   app.post("/api/board/tasks/:id/comments", boardOperation((req, bot) =>
-    options.board!.store.comment(bot.id, boardId(req), record(req.body).body)));
+    options.board!.comment(bot.id, boardId(req), record(req.body).body, record(req.body).resubmit)));
+  app.post("/api/board/actions", boardOperation((req, bot) =>
+    options.board!.bulkAction(bot.id, record(req.body).action)));
   app.post("/api/board/tasks/:id/stop", boardOperation((req, bot) => options.board!.stop(bot.id, boardId(req))));
   app.post("/api/board/tasks/:id/resume", boardOperation((req, bot) => options.board!.resume(bot.id, boardId(req))));
   app.get("/api/board/tasks/:id/transcript", boardOperation(async (req, bot) =>

@@ -150,6 +150,53 @@ export class BoardStore {
     return this.get(botId, id);
   }
 
+  userComment(botId: number, id: string, body: unknown, resubmit: boolean): BoardTask {
+    const task = this.get(botId, id);
+    const content = text(body, "Comment", 100000, true);
+    if (resubmit && task.status !== "review") throw new Error("Only review tasks can be resubmitted");
+    if (resubmit && task.runState === "running") throw new Error("Stop the task before moving it");
+    const now = new Date().toISOString();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("INSERT INTO task_comments VALUES (?, ?, ?, ?, ?)").run(randomUUID(), id, "user", content, now);
+      if (resubmit) {
+        this.db.prepare(`UPDATE tasks SET status = 'runnable', run_state = 'idle', error = NULL, updated_at = ?,
+          position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE bot_id = ? AND status = 'runnable') WHERE id = ?`)
+          .run(now, botId, id);
+      } else if (task.status === "runnable" && task.runState === "needs_input") {
+        this.db.prepare("UPDATE tasks SET run_state = 'idle', error = NULL, updated_at = ? WHERE id = ?").run(now, id);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return this.get(botId, id);
+  }
+
+  bulkAction(botId: number, action: unknown): number {
+    if (action !== "run-all" && action !== "resubmit-all" && action !== "resume-all") throw new Error("Invalid board action");
+    const source = action === "run-all" ? "staging" : action === "resubmit-all" ? "review" : "runnable";
+    const tasks = this.list(botId).filter((task) => task.status === source &&
+      (action === "resume-all" ? task.runState === "needs_input" || task.runState === "interrupted" : task.runState !== "running"));
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = new Date().toISOString();
+      const resume = this.db.prepare("UPDATE tasks SET run_state = 'idle', error = NULL, updated_at = ? WHERE id = ?");
+      const move = this.db.prepare(`UPDATE tasks SET status = 'runnable', run_state = 'idle', error = NULL, updated_at = ?,
+        position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE bot_id = ? AND status = 'runnable') WHERE id = ?`);
+      for (const task of tasks) {
+        if (action === "resume-all") resume.run(now, task.id);
+        else move.run(now, botId, task.id);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return tasks.length;
+  }
+
   delete(botId: number, id: string): void {
     if (this.get(botId, id).runState === "running") throw new Error("Stop the task before deleting it");
     this.db.prepare("DELETE FROM task_comments WHERE task_id = ?").run(id);
@@ -196,9 +243,10 @@ export class BoardStore {
     return this.queue();
   }
 
-  next(): BoardTask | undefined {
-    const row = this.db.prepare("SELECT * FROM tasks WHERE status = 'runnable' AND run_state = 'idle' ORDER BY position, created_at, id LIMIT 1")
-      .get() as unknown as TaskRow | undefined;
+  next(excludedIds: readonly string[] = []): BoardTask | undefined {
+    const rows = this.db.prepare("SELECT * FROM tasks WHERE status = 'runnable' AND run_state = 'idle' ORDER BY position, created_at, id")
+      .all() as unknown as TaskRow[];
+    const row = rows.find((item) => !excludedIds.includes(item.id));
     return row ? this.fromRow(row) : undefined;
   }
 
