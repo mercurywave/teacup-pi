@@ -242,12 +242,52 @@ export function createApp(harness: Harness, staticDir: string, options: {
     res.setHeader("Set-Cookie", options.auth.cookie(result.token, result.expires, req.headers.origin?.startsWith("https:") === true));
     res.json({ ok: true });
   });
+  app.post("/api/auth/pair-requests", (req, res) => {
+    const request = options.auth.createPairRequest(req.body?.label);
+    res.json(request);
+  });
+  app.post("/api/auth/pair-requests/:id/status", (req, res) => {
+    const result = options.auth.pairRequestStatus(req.params.id, req.body?.secret);
+    if (result === "invalid") {
+      res.status(401).json({ error: "Invalid pairing request." });
+      return;
+    }
+    if (result === "expired") {
+      res.status(404).json({ error: "Pairing request expired." });
+      return;
+    }
+    if (result === "pending") {
+      res.json({ status: "pending" });
+      return;
+    }
+    res.setHeader("Set-Cookie", options.auth.cookie(result.token, result.expires, req.headers.origin?.startsWith("https:") === true));
+    res.json({ status: "approved" });
+  });
   app.use("/api", (req, res, next) => {
     if (!options.auth.session(req)) {
       res.status(401).json({ error: "Pair this browser to continue." });
       return;
     }
     next();
+  });
+  app.get("/api/auth/pair-requests", (_req, res) => {
+    res.json({ requests: options.auth.pendingPairRequests() });
+  });
+  app.post("/api/auth/pair-requests/:id/approve", (req, res) => {
+    const result = options.auth.approvePairRequest(req.params.id);
+    if (result === "invalid") {
+      res.status(404).json({ error: "Pairing request expired or unavailable." });
+      return;
+    }
+    res.json({ ok: true });
+  });
+  app.post("/api/auth/pair-requests/:id/reject", (req, res) => {
+    const result = options.auth.rejectPairRequest(req.params.id);
+    if (result === "invalid") {
+      res.status(404).json({ error: "Pairing request unavailable." });
+      return;
+    }
+    res.json({ ok: true });
   });
   app.get("/api/auth/session", (_req, res) => res.json({ ok: true }));
   // The "notify when a reply is ready" preference. Scope 0 is the global default; a bot's scope

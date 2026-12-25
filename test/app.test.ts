@@ -444,6 +444,27 @@ test("manages global and bot Git credentials through the authenticated settings 
   })).status, 403);
 });
 
+test("approves temporary five-digit device pairing requests", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-device-pairing-"));
+  t.after(async () => { await rm(dataDir, { recursive: true, force: true }); });
+  const auth = new Auth(dataDir);
+  const request = auth.createPairRequest("Chrome on Android");
+  assert.match(request.pin, /^\d{5}$/);
+  assert.equal(auth.pendingPairRequests().length, 1);
+  assert.equal(auth.pendingPairRequests()[0]?.label, "Chrome on Android");
+  assert.equal(auth.pairRequestStatus(request.id, "wrong"), "invalid");
+  assert.equal(auth.pairRequestStatus(request.id, request.secret), "pending");
+  assert.equal(auth.approvePairRequest(request.id), "approved");
+  const paired = auth.pairRequestStatus(request.id, request.secret);
+  assert.notEqual(paired, "pending");
+  assert.notEqual(paired, "expired");
+  assert.notEqual(paired, "invalid");
+  if (typeof paired === "object") {
+    assert.ok(auth.session({ headers: { cookie: `teacup_session=${paired.token}` } } as import("node:http").IncomingMessage));
+  }
+  assert.equal(auth.pendingPairRequests().length, 0);
+});
+
 test("pairs once, protects HTTP and WebSockets, and persists and revokes sessions", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-auth-"));
   const { harness, bots } = await openDefaultHarness(readConfig({ DATA_DIR: dataDir }));

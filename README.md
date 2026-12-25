@@ -9,6 +9,8 @@ A standalone, single-user development agent with a React web interface and a Pi 
 3. Run `docker compose up -d --build` and open <http://localhost:3000>.
 4. Run `docker compose logs teacup` and enter the latest one-time pairing code in the browser.
 
+New devices can instead choose **Pair with another device** on the pairing screen. A trusted, already-paired browser can approve the displayed five-digit PIN from **Global settings** under **Device pairing**. PIN requests expire after 90 seconds and approval requires an active session.
+
 For access from other machines, see [Network access](#network-access).
 
 Each successful pairing invalidates that code and prints a new one for the next browser. The browser retains a 30-day session across restarts; use **Sign out** to revoke it. Pairing codes and hashed session credentials persist in `/data/config/auth.json`. To revoke all sessions and reset pairing, stop the service, remove that file from the volume, and restart it. Treat Docker logs and the config file as secrets.

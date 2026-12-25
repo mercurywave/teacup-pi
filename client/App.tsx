@@ -998,6 +998,9 @@ export function App() {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(true);
+  const [pairMode, setPairMode] = useState<"code" | "device">("code");
+  const [deviceRequest, setDeviceRequest] = useState<{ id: string; pin: string; secret: string; expires: number } | null>(null);
+  const [deviceStatus, setDeviceStatus] = useState<"pending" | "approved" | "expired">("pending");
 
   const checkSession = useCallback(async () => {
     setChecking(true);
@@ -1036,17 +1039,72 @@ export function App() {
     } finally { setChecking(false); }
   }
 
+  async function startDevicePair() {
+    setChecking(true);
+    setError("");
+    try {
+      const label = /Mobile|Android|iPhone|iPad/i.test(navigator.userAgent) ? "Mobile device" : "New device";
+      const request = await post<{ id: string; pin: string; secret: string; expires: number }>("/api/auth/pair-requests", { label });
+      setDeviceRequest(request);
+      setDeviceStatus("pending");
+      setPairMode("device");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not start device pairing");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!deviceRequest || deviceStatus !== "pending") return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const result = await post<{ status: "pending" | "approved" }>(
+          `/api/auth/pair-requests/${encodeURIComponent(deviceRequest.id)}/status`,
+          { secret: deviceRequest.secret },
+        );
+        if (!active) return;
+        if (result.status === "approved") {
+          setDeviceStatus("approved");
+          setAuthenticated(true);
+        }
+      } catch (failure) {
+        if (!active) return;
+        if (failure instanceof Error && failure.message.includes("expired")) setDeviceStatus("expired");
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 1500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [deviceRequest, deviceStatus]);
+
   if (authenticated) return <Chat theme={theme} setTheme={setTheme} botId={botId} setBotId={setBotId} onUnauthorized={onUnauthorized} />;
   return <main className="pair-page"><div className="pair-card">
     <img className="brand-icon" src="/teacup.svg" alt="" />
     <h1>Welcome to Teacup</h1>
     {authenticated === false ? <>
-      <p>Enter the one-time pairing code from the server console.</p>
-      <form onSubmit={(event) => void pair(event)}>
-        <label htmlFor="pair-code">Pairing code</label>
-        <input id="pair-code" value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" autoFocus />
-        <button className="primary" disabled={checking || !code.trim()}>Pair browser</button>
-      </form>
+      {pairMode === "device" && deviceRequest ? <>
+        <p>Enter this code on an already-paired device, or ask a trusted device to approve it below.</p>
+        <div className="pairing-pin" aria-label={`Pairing PIN ${deviceRequest.pin}`}>{deviceRequest.pin}</div>
+        {deviceStatus === "pending" && <p className="pairing-status" role="status">Waiting for approval…</p>}
+        {deviceStatus === "approved" && <p className="pairing-status" role="status">Approved. Connecting…</p>}
+        {deviceStatus === "expired" && <p className="pairing-status" role="alert">This code expired. Start again to create a new one.</p>}
+        <button type="button" className="secondary" onClick={() => { setPairMode("code"); setDeviceRequest(null); setDeviceStatus("pending"); }}>Use server code instead</button>
+        {deviceStatus === "expired" && <button type="button" className="primary" onClick={() => void startDevicePair()}>Try again</button>}
+      </> : <>
+        <p>Enter the one-time pairing code from the server console, or pair with another device.</p>
+        <button type="button" className="primary" disabled={checking} onClick={() => void startDevicePair()}>Pair with another device</button>
+        <div className="pair-divider"><span>or</span></div>
+        <form onSubmit={(event) => void pair(event)}>
+          <label htmlFor="pair-code">Server pairing code</label>
+          <input id="pair-code" value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" />
+          <button className="secondary" disabled={checking || !code.trim()}>Pair browser</button>
+        </form>
+      </>}
     </> : checking ? <p>Checking session…</p> : <button className="primary" onClick={() => void checkSession()}>Retry</button>}
     {error && <div className="error" role="alert">{error}</div>}
   </div></main>;
@@ -2256,6 +2314,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           <NotificationSettingsSection botId={null} />
           <ModelSettingsSection scope="0" />
           <GitCredentialSection scope="0" />
+          <DevicePairingSection />
         </div>
       </main>}
       {page === "routines" && <main className="main routines-main">
@@ -2409,6 +2468,66 @@ function credentialUrl(credential: GitCredentialMetadata): string {
  * setting. Only chats the user typed into ever announce a reply, and a notification shows only
  * while no Teacup tab has focus.
  */
+interface PendingPairRequest {
+  id: string;
+  pin: string;
+  label: string;
+  created: number;
+  expires: number;
+}
+
+function DevicePairingSection() {
+  const [requests, setRequests] = useState<PendingPairRequest[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const result = await request<{ requests: PendingPairRequest[] }>("/api/auth/pair-requests");
+        if (active) setRequests(result.requests);
+      } catch (failure) {
+        if (active) setError(failure instanceof Error ? failure.message : "Could not load pairing requests");
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  async function decide(id: string, action: "approve" | "reject") {
+    setBusy(`${action}-${id}`);
+    setError("");
+    try {
+      await post(`/api/auth/pair-requests/${encodeURIComponent(id)}/${action}`);
+      setRequests((current) => current.filter((request) => request.id !== id));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : `Could not ${action} pairing request`);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return <section>
+    <h2>Device pairing</h2>
+    <p>Approve a device within 90 seconds after it requests another-device pairing.</p>
+    {error && <div className="error" role="alert">{error}</div>}
+    {!requests.length ? <p className="muted">No pending device requests.</p> : <div className="pair-request-list">
+      {requests.map((request) => <article className="pair-request" key={request.id}>
+        <div><strong className="pair-request-pin">{request.pin}</strong><span>{request.label}</span></div>
+        <div className="pair-request-actions">
+          <button type="button" disabled={Boolean(busy)} onClick={() => void decide(request.id, "reject")}>Reject</button>
+          <button type="button" className="primary" disabled={Boolean(busy)} onClick={() => void decide(request.id, "approve")}>Approve</button>
+        </div>
+      </article>)}
+    </div>}
+  </section>;
+}
+
 function NotificationSettingsSection({ botId, botName }: { botId: number | null; botName?: string }) {
   const scope = botId === null ? "0" : String(botId);
   const [value, setValue] = useState<NotifyOnFinish | null>(null);

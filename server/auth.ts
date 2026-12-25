@@ -7,9 +7,34 @@ const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
 const cookieName = "teacup_session";
 interface Session { hash: string; expires: number }
 interface AuthState { code: string; sessions: Session[] }
+interface PairRequest {
+  id: string;
+  pin: string;
+  secret: string;
+  label: string;
+  status: "pending" | "approved";
+  created: number;
+  expires: number;
+}
+export interface PendingPairRequest {
+  id: string;
+  pin: string;
+  label: string;
+  created: number;
+  expires: number;
+}
 
 function secret() {
   return randomBytes(24).toString("base64url");
+}
+
+function cryptoNumber(maxExclusive: number) {
+  const limit = 0x100000000 - (0x100000000 % maxExclusive);
+  let value: number;
+  do {
+    value = randomBytes(4).readUInt32BE(0);
+  } while (value >= limit);
+  return value % maxExclusive;
 }
 
 function hash(value: string) {
@@ -30,6 +55,7 @@ export class Auth {
   private state: AuthState;
   private failures = 0;
   private retryAfter = 0;
+  private readonly pairRequests = new Map<string, PairRequest>();
 
   constructor(dataDir: string) {
     const dir = path.join(dataDir, "config");
@@ -78,6 +104,80 @@ export class Auth {
     this.failures = 0;
     this.printCode();
     return { token, expires };
+  }
+
+  createPairRequest(label: unknown): { id: string; pin: string; secret: string; expires: number } {
+    const now = Date.now();
+    this.cleanPairRequests(now);
+    const usedPins = new Set([...this.pairRequests.values()].map((request) => request.pin));
+    let pin = "";
+    do {
+      pin = String(cryptoNumber(100_000)).padStart(5, "0");
+    } while (usedPins.has(pin));
+    const request: PairRequest = {
+      id: secret(),
+      pin,
+      secret: secret(),
+      label: typeof label === "string" ? label.trim().slice(0, 80) || "New device" : "New device",
+      status: "pending",
+      created: now,
+      expires: now + 90_000,
+    };
+    this.pairRequests.set(request.id, request);
+    return { id: request.id, pin: request.pin, secret: request.secret, expires: request.expires };
+  }
+
+  pendingPairRequests(): PendingPairRequest[] {
+    this.cleanPairRequests(Date.now());
+    return [...this.pairRequests.values()]
+      .filter((request) => request.status === "pending")
+      .sort((left, right) => left.created - right.created)
+      .map(({ id, pin, label, created, expires }) => ({ id, pin, label, created, expires }));
+  }
+
+  approvePairRequest(id: unknown): "approved" | "invalid" {
+    if (typeof id !== "string") return "invalid";
+    const request = this.pairRequests.get(id);
+    if (!request || request.expires <= Date.now()) {
+      if (request) this.pairRequests.delete(id);
+      return "invalid";
+    }
+    if (request.status !== "pending") return "invalid";
+    request.status = "approved";
+    return "approved";
+  }
+
+  rejectPairRequest(id: unknown): "rejected" | "invalid" {
+    if (typeof id !== "string" || !this.pairRequests.has(id)) return "invalid";
+    this.pairRequests.delete(id);
+    return "rejected";
+  }
+
+  pairRequestStatus(id: unknown, secretValue: unknown): "pending" | "expired" | "invalid" | { token: string; expires: number } {
+    if (typeof id !== "string" || typeof secretValue !== "string") return "invalid";
+    const request = this.pairRequests.get(id);
+    if (!request) return "expired";
+    if (request.expires <= Date.now()) {
+      this.pairRequests.delete(id);
+      return "expired";
+    }
+    if (secretValue.length !== request.secret.length
+      || !timingSafeEqual(Buffer.from(secretValue), Buffer.from(request.secret))) return "invalid";
+    if (request.status === "pending") return "pending";
+    this.pairRequests.delete(id);
+    const token = secret();
+    const expires = Date.now() + sessionLifetime;
+    this.save({
+      ...this.state,
+      sessions: [...this.state.sessions.filter((session) => session.expires > Date.now()), { hash: hash(token), expires }],
+    });
+    return { token, expires };
+  }
+
+  private cleanPairRequests(now: number) {
+    for (const [id, request] of this.pairRequests) {
+      if (request.expires <= now) this.pairRequests.delete(id);
+    }
   }
 
   session(req: IncomingMessage): Session | undefined {

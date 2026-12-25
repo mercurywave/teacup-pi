@@ -64,6 +64,79 @@ textarea {
     margin: 15px 0 0
 }
 
+.pair-card .primary,
+.pair-card .secondary {
+    width: 100%
+}
+
+.pair-card .secondary {
+    margin-top: 8px
+}
+
+.pair-divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 18px 0 14px;
+    color: #74776d;
+    font-size: 12px
+}
+
+.pair-divider::before,
+.pair-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: #e4e3db
+}
+
+.pairing-pin,
+.pair-request-pin {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .18em
+}
+
+.pairing-pin {
+    margin: 18px 0 14px;
+    font-size: 48px;
+    font-weight: 700;
+    text-align: center
+}
+
+.pairing-status {
+    text-align: center
+}
+
+.pair-request-list {
+    display: grid;
+    gap: 10px
+}
+
+.pair-request {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border: 1px solid #e4e3db;
+    border-radius: 8px;
+    padding: 12px
+}
+
+.pair-request > div:first-child {
+    display: flex;
+    flex-direction: column;
+    gap: 4px
+}
+
+.pair-request-pin {
+    font-size: 24px
+}
+
+.pair-request-actions {
+    display: flex;
+    gap: 8px
+}
+
 button {
     cursor: pointer
 }
