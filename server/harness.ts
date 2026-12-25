@@ -78,7 +78,7 @@ export async function openHarness(
   registry.install(CodingTools);
   registry.install(codeModeExtension);
   registry.install(createSubagentExtension(paths.workspace, (parent, child) => chatMetadata.associateChild(parent, child), codeModeExtension));
-  if (options.routines) registry.install(options.routines.extension(bot));
+  if (options.routines) registry.install(options.routines.extension());
   registry.install(defineExtension({
     name: "skills",
     sections: [section("skills", async () => {

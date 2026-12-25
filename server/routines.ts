@@ -366,23 +366,33 @@ ${soul ? `# Soul\n${soul}` : ""}`.trimEnd(),
     }
   }
 
-  /**
-   * The agent-facing routine tools. They operate on the bot the conversation belongs to, which is
-   * passed in when the extension is created for that bot.
-   */
-  extension(bot: Bot): import("@earendil-works/pi-durable").Extension {
+  /** The shared harness resolves routine ownership from each tool call's conversation. */
+  extension(): import("@earendil-works/pi-durable").Extension {
+    const botForConversation = (conversationId: number): Bot => {
+      const botId = this.chatMetadata.botIdForConversation(conversationId);
+      if (botId === undefined) throw new Error(`No bot is associated with conversation ${conversationId}`);
+      return this.requireBot(botId);
+    };
     const ListRoutines = defineTool({
       name: "list_routines",
-      description: `List all scheduled routines for the ${bot.name} bot and their current status.`,
+      description: "List all scheduled routines for the current bot and their current status.",
       parameters: obj({}),
       replay: "safe",
-      execute: async () => ({
-        output: [{ type: "text" as const, text: JSON.stringify(this.list(bot.id), null, 2) }],
-      }),
+      execute: async (_args, api) => {
+        try {
+          const bot = botForConversation(api.conversationId);
+          return { output: [{ type: "text" as const, text: JSON.stringify(this.list(bot.id), null, 2) }] };
+        } catch (error) {
+          return {
+            output: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }],
+            isError: true,
+          };
+        }
+      },
     });
     const ManageRoutine = defineTool({
       name: "manage_routine",
-      description: `Create, update, enable, disable, or delete a scheduled routine for the ${bot.name} bot. Use action=create with name/prompt/schedule, action=update with id and changed fields, or action=delete with id.`,
+      description: "Create, update, enable, disable, or delete a scheduled routine for the current bot. Use action=create with name/prompt/schedule, action=update with id and changed fields, or action=delete with id.",
       parameters: obj({
         action: oneOf(["create", "update", "delete"]),
         id: opt(str({ minLength: 1, maxLength: 100 })),
@@ -393,8 +403,9 @@ ${soul ? `# Soul\n${soul}` : ""}`.trimEnd(),
         enabled: opt(bool()),
       }),
       replay: "safe",
-      execute: async (args) => {
+      execute: async (args, api) => {
         try {
+          const bot = botForConversation(api.conversationId);
           if (args.action === "create") {
             if (!args.name || !args.prompt || !args.schedule) {
               throw new Error("Create requires name, prompt, and schedule");
@@ -406,11 +417,13 @@ ${soul ? `# Soul\n${soul}` : ""}`.trimEnd(),
               schedule: args.schedule,
               timezone: args.timezone,
               enabled: args.enabled,
+              sourceConversationId: api.conversationId,
             });
             return { output: [{ type: "text" as const, text: `Created routine ${routine.id}: ${routine.name}` }] };
           }
           if (args.action === "update") {
             if (!args.id) throw new Error("Update requires id");
+            if (this.get(args.id)?.botId !== bot.id) throw new Error("Routine not found");
             const routine = this.update(args.id, {
               name: args.name,
               prompt: args.prompt,
@@ -421,6 +434,7 @@ ${soul ? `# Soul\n${soul}` : ""}`.trimEnd(),
             return { output: [{ type: "text" as const, text: `Updated routine ${routine.id}: ${routine.name}` }] };
           }
           if (!args.id) throw new Error("Delete requires id");
+          if (this.get(args.id)?.botId !== bot.id) throw new Error("Routine not found");
           const deleted = this.delete(args.id);
           return {
             output: [{ type: "text" as const, text: deleted ? `Deleted routine ${args.id}` : "Routine not found" }],
