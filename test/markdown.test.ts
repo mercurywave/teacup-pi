@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ConversationId, EntryId, EntryRecord } from "@earendil-works/pi-durable";
-import { Message, RunFailure, Thread } from "../client/App.js";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { LiveOutputButton, LiveOutputContent, Message, RunFailure, Thread } from "../client/App.js";
 
 test("renders assistant Markdown, including GFM and fenced code", () => {
   const content = "# Title\n\n**bold** and [link](https://example.com)\n\n- [x] done\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```js\nconst x = 1;\n```";
@@ -58,4 +59,49 @@ test("offers targeted advice only for incomplete compaction summaries", () => {
   const other = renderToStaticMarkup(createElement(RunFailure, { failure: { reason: "model_error", detail: "other error" } }));
   assert.match(other, /other error/);
   assert.doesNotMatch(other, /summary exceeded/);
+});
+
+test("live output shows only this run's thinking and response in generation order", () => {
+  const message = (content: AssistantMessage["content"]): AssistantMessage => ({
+    role: "assistant", content, api: "openai-completions", provider: "test", model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop", timestamp: 1,
+  });
+  const entry = (id: number, content: AssistantMessage["content"], kind = "pi.assistant"): EntryRecord => ({
+    id: id as EntryId, conversationId: 1 as ConversationId, kind, model: [message(content)],
+  });
+  const entries = [
+    entry(1, [{ type: "text", text: "previous run" }]),
+    entry(2, [{ type: "thinking", thinking: "first thought" }, { type: "text", text: "first response" }]),
+    entry(3, [{ type: "text", text: "compaction summary" }], "pi.compaction"),
+  ];
+  const html = renderToStaticMarkup(createElement(LiveOutputContent, {
+    entries,
+    first: 2,
+    partial: { content: [{ type: "thinking", thinking: "second thought" }, { type: "text", text: "second response" }, { type: "thinking", thinking: "hidden", redacted: true }] },
+    busy: true,
+    generating: true,
+    hasMore: false,
+  }));
+  assert.doesNotMatch(html, /previous run|compaction summary|hidden/);
+  assert.match(html, /Generation 1[\s\S]*Thinking[\s\S]*first thought[\s\S]*Response[\s\S]*first response[\s\S]*Generation 2[\s\S]*second thought[\s\S]*second response/);
+  const waiting = renderToStaticMarkup(createElement(LiveOutputContent, { entries, first: 2, partial: {}, busy: true, generating: true, hasMore: false }));
+  assert.match(waiting, /first thought[\s\S]*No output received yet for the current generation/);
+});
+
+test("live output reports absent output and an incomplete loaded history", () => {
+  const empty = renderToStaticMarkup(createElement(LiveOutputContent, { entries: [], first: undefined, partial: {}, busy: true, generating: true, hasMore: false }));
+  assert.match(empty, /No output received yet/);
+  const partial = renderToStaticMarkup(createElement(LiveOutputContent, { entries: [], first: 1, partial: { content: [{ type: "thinking", thinking: "still thinking" }] }, busy: true, generating: true, hasMore: true }));
+  assert.match(partial, /Earlier output from this run is not loaded/);
+  assert.match(partial, /still thinking/);
+});
+
+test("the live output control stays available for an active run", () => {
+  const props = { expanded: false, onClick: () => {} };
+  const active = renderToStaticMarkup(createElement(LiveOutputButton, { ...props, busy: true }));
+  assert.match(active, /aria-label="Agent is working; view live model output"/);
+  assert.match(active, /aria-haspopup="dialog"/);
+  assert.match(active, /aria-expanded="false"/);
+  assert.equal(renderToStaticMarkup(createElement(LiveOutputButton, { ...props, busy: false })), "");
 });

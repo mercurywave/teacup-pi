@@ -1650,6 +1650,50 @@ a.theme-toggle {
     color: #3f5b48
 }
 
+.live-output-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px
+}
+
+.live-output-button {
+    margin-left: 5px
+}
+
+.live-output-dots span {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+    animation: live-output-bounce 1.2s ease-in-out infinite
+}
+
+.live-output-dots span:nth-child(2) {
+    animation-delay: .15s
+}
+
+.live-output-dots span:nth-child(3) {
+    animation-delay: .3s
+}
+
+@keyframes live-output-bounce {
+    0%, 60%, 100% {
+        transform: translateY(0);
+        opacity: .5
+    }
+
+    30% {
+        transform: translateY(-4px);
+        opacity: 1
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .live-output-dots span {
+        animation: none
+    }
+}
+
 .chat-title-row {
     position: relative;
     display: flex;
@@ -1990,6 +2034,66 @@ a.theme-toggle {
     margin: 12px 0 18px 5px;
     color: #80877a;
     font-size: 12px
+}
+
+.thinking-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer
+}
+
+.thinking-button:hover {
+    text-decoration: underline
+}
+
+.live-output-dialog {
+    width: min(100%, 760px);
+    max-height: min(80vh, 800px);
+    display: flex;
+    flex-direction: column
+}
+
+.live-output-scroll {
+    min-height: 120px;
+    overflow: auto;
+    overscroll-behavior: contain
+}
+
+.live-output-round + .live-output-round {
+    border-top: 1px solid #e4e3db;
+    margin-top: 20px;
+    padding-top: 16px
+}
+
+.live-output-round h3,
+.live-output-part strong {
+    color: #74776d;
+    font-size: 12px;
+    font-weight: 600
+}
+
+.live-output-round h3 {
+    margin: 0 0 12px
+}
+
+.live-output-part + .live-output-part {
+    margin-top: 14px
+}
+
+.live-output-part pre {
+    margin: 5px 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: 13px/1.5 monospace
+}
+
+.live-output-note {
+    color: #74776d;
+    font-size: 13px
 }
 
 .tool-result summary {
@@ -2695,6 +2799,16 @@ a.theme-toggle {
 :root[data-theme="dark"] .tool-result pre,
 :root[data-theme="dark"] .tool-live pre {
     background: #222620
+}
+
+:root[data-theme="dark"] .live-output-round + .live-output-round {
+    border-color: #343933
+}
+
+:root[data-theme="dark"] .live-output-round h3,
+:root[data-theme="dark"] .live-output-part strong,
+:root[data-theme="dark"] .live-output-note {
+    color: #aaafa4
 }
 
 :root[data-theme="dark"] .assistant .message-content blockquote {

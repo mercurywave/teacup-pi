@@ -899,6 +899,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [selected, setSelected] = useState<number | null>(null);
   const [chatsOpen, setChatsOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [outputChat, setOutputChat] = useState<number | null>(null);
+  const closeOutput = useCallback(() => setOutputChat(null), []);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
@@ -1179,6 +1181,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     selectedRef.current = id;
     atBottom.current = true;
     historyAnchor.current = null;
+    setOutputChat(null);
     setSelected(id);
     setSnapshot(null);
     setError("");
@@ -1983,9 +1986,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               <Thread entries={snapshot?.entries ?? []} busy={busy} partial={text(partial.content)} bot={activeBot} />
               {tools.map((tool, i) => <div className="tool-live" key={String(tool.callId ?? i)}><LoaderCircle className="spinner" size={14} /> <span>{String(tool.name ?? "Tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
               {nestedTools.map((tool, i) => <div className="tool-live nested-tool" key={String(tool.callId ?? i)}>{tool.status === "done" ? <Sparkles size={14} /> : <LoaderCircle className={tool.status === "running" ? "spinner" : ""} size={14} />} <span>Nested: {String(tool.name ?? "tool")}</span><span className="tool-status">{String(tool.status ?? "running")}</span>{typeof tool.output === "string" && <pre>{tool.output}</pre>}</div>)}
-              {busy && !text(partial.content) && !tools.length && <div className="thinking"><LoaderCircle className="spinner" size={14} /> Agent is working</div>}
+              {busy && !text(partial.content) && !tools.length && <button type="button" className="thinking thinking-button" onClick={() => setOutputChat(selected)}><LoaderCircle className="spinner" size={14} /> Agent is working</button>}
               {queued.map((item, i) => <div className="tool-live" key={String(item.id ?? i)}>Steering: {text(item.content)}</div>)}
               <RunFailure failure={failure} />
+              <LiveOutputButton busy={busy} expanded={outputChat === selected} onClick={() => setOutputChat(selected)} />
             </div>}
         </div>
         {selected !== null && <div className="composer-wrap"><form className="composer" onSubmit={submit}>
@@ -1995,6 +1999,14 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           <div className="composer-actions"><div><button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button><span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span></div><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected}><span>Send</span><Send size={13} /></button>}</div></div>
         </form></div>}
       </main>
+      {outputChat !== null && outputChat === selected && snapshot?.id === outputChat && <LiveOutputDialog
+        key={outputChat}
+        entries={snapshot.entries}
+        live={live}
+        hasMore={snapshot.hasMore}
+        connected={connected}
+        onClose={closeOutput}
+      />}
       {activeBot && <main className="main" hidden={page !== "bot-settings"}>
         <header>
           <NavLink to={botHref(activeBot.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
@@ -2669,6 +2681,131 @@ function FilePreview({ file, path, workspacePath, loading, error, onBack }: { fi
     {loading ? <p className="muted">Loading file…</p> : file && <pre className="file-preview">{file.content}</pre>}
     {file?.truncated && <p className="muted">Only the first {formatSize(file.size)} of this file is shown.</p>}
   </>;
+}
+
+type OutputPart = { type: "thinking" | "text"; content: string };
+
+export function LiveOutputButton({ busy, expanded, onClick }: { busy: boolean; expanded: boolean; onClick: () => void }) {
+  if (!busy) return null;
+  return <button type="button" className="header-icon live-output-button" title="Agent is working - view live model output" aria-label="Agent is working; view live model output" aria-haspopup="dialog" aria-expanded={expanded} onClick={onClick}>
+    <span className="live-output-dots" aria-hidden="true"><span /><span /><span /></span>
+  </button>;
+}
+
+function outputParts(content: unknown): OutputPart[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((part: unknown): OutputPart[] => {
+    const item = record(part);
+    if (item.type === "thinking" && typeof item.thinking === "string" && item.thinking && item.redacted !== true) {
+      return [{ type: "thinking", content: item.thinking }];
+    }
+    if (item.type === "text" && typeof item.text === "string" && item.text) {
+      return [{ type: "text", content: item.text }];
+    }
+    return [];
+  });
+}
+
+export function LiveOutputContent({ entries, first, partial, busy, generating, hasMore }: {
+  entries: readonly EntryRecord[];
+  first: number | undefined;
+  partial: unknown;
+  busy: boolean;
+  generating: boolean;
+  hasMore: boolean;
+}) {
+  const rounds: OutputPart[][] = [];
+  if (first !== undefined) {
+    for (const entry of entries) {
+      if (entry.id < first || entry.kind === "pi.compaction") continue;
+      for (const message of entry.model ?? []) {
+        if (message.role !== "assistant") continue;
+        const parts = outputParts(message.content);
+        if (parts.length) rounds.push(parts);
+      }
+    }
+  }
+  const current = outputParts(record(partial).content);
+  if (current.length) rounds.push(current);
+  const missingEarlier = hasMore && first !== undefined && (entries.length === 0 || entries[0].id > first);
+  return <>
+    {missingEarlier && <p className="live-output-note">Earlier output from this run is not loaded.</p>}
+    {first === undefined && busy && <p className="live-output-note">Earlier output from this run is unavailable.</p>}
+    {rounds.map((parts, index) => <section className="live-output-round" key={index}>
+      <h3>Generation {index + 1}</h3>
+      {parts.map((part, partIndex) => <div className="live-output-part" key={partIndex}>
+        <strong>{part.type === "thinking" ? "Thinking" : "Response"}</strong>
+        <pre>{part.content}</pre>
+      </div>)}
+    </section>)}
+    {!rounds.length && <p className="live-output-note">{busy ? "No output received yet." : "No output was available for this run."}</p>}
+    {rounds.length > 0 && generating && !current.length && <p className="live-output-note">No output received yet for the current generation.</p>}
+  </>;
+}
+
+function LiveOutputDialog({ entries, live, hasMore, connected, onClose }: {
+  entries: readonly EntryRecord[];
+  live: Record<string, unknown>;
+  hasMore: boolean;
+  connected: boolean;
+  onClose: () => void;
+}) {
+  const busy = live.run !== undefined;
+  const run = record(live.run);
+  const first = useRef<number | undefined>(undefined);
+  if (busy) first.current = typeof run.first === "number" ? run.first : undefined;
+  const generation = record(live.generation);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const outputRef = useRef<HTMLDivElement | null>(null);
+  const follow = useRef(true);
+
+  useEffect(() => {
+    const previous = document.activeElement;
+    dialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      } else if (event.key === "Tab") {
+        const elements = dialogRef.current?.querySelectorAll<HTMLElement>("button, [tabindex='0']");
+        if (!elements?.length) return;
+        const firstElement = elements[0];
+        const lastElement = elements[elements.length - 1];
+        if (event.shiftKey && document.activeElement === firstElement) {
+          event.preventDefault();
+          lastElement.focus();
+        } else if (!event.shiftKey && document.activeElement === lastElement) {
+          event.preventDefault();
+          firstElement.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, [onClose]);
+
+  useLayoutEffect(() => {
+    const output = outputRef.current;
+    if (output && follow.current) output.scrollTop = output.scrollHeight;
+  }, [entries, live]);
+
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="modal live-output-dialog" role="dialog" aria-modal="true" aria-labelledby="live-output-title" ref={dialogRef}>
+      <div className="modal-heading">
+        <div><strong id="live-output-title">Live model output</strong><p>{!connected ? "Reconnecting; output may be out of date." : busy ? "Updates as output is received." : "Run finished."}</p></div>
+        <button type="button" className="modal-close" aria-label="Close live model output" onClick={onClose}><X size={16} /></button>
+      </div>
+      <div className="live-output-scroll" ref={outputRef} tabIndex={0} onScroll={(event) => {
+        const element = event.currentTarget;
+        follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+      }}>
+        <LiveOutputContent entries={entries} first={first.current} partial={generation.message} busy={busy} generating={live.generation !== undefined} hasMore={hasMore} />
+      </div>
+    </div>
+  </div>;
 }
 
 /**

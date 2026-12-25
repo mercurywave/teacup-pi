@@ -48,6 +48,61 @@ async function pair(base: string, dataDir: string): Promise<string> {
   return cookie.split(";")[0];
 }
 
+test("streams model thinking to the live conversation view before the response finishes", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-live-output-"));
+  let releaseModel: (() => void) | undefined;
+  const model = createServer(async (_req, res) => {
+    const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const base = { id: "live-output", object: "chat.completion.chunk", created: 1, model: "mock" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "A looping thought" }, finish_reason: null }] }));
+    await new Promise<void>((resolve) => { releaseModel = resolve; });
+    res.write(frame({ ...base, choices: [{ index: 0, delta: { content: "Finished" }, finish_reason: null }] }));
+    res.write(frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
+    res.end("data: [DONE]\n\n");
+  });
+  const modelPort = await listen(model);
+  const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${modelPort}/v1`, LLM_MODEL: "mock" });
+  const opened = await openDefaultHarness(config);
+  const app = createApp(opened.harness, dataDir, { auth: new Auth(dataDir), dataDir, bots: opened.bots });
+  const port = await listen(app.server);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    releaseModel?.();
+    for (const socket of app.sockets.clients) socket.terminate();
+    await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await opened.harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
+    app.closeNotificationSettings();
+    opened.close();
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const cookie = await pair(base, dataDir);
+  const headers = { Cookie: cookie, Origin: base, "Content-Type": "application/json" };
+  const created = await fetch(`${base}/api/sessions`, { method: "POST", headers });
+  const { id } = await created.json() as { id: number };
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Cookie: cookie, Origin: base } });
+  const views: Array<Extract<ServerEvent, { type: "view" }>> = [];
+  let replyReady = false;
+  socket.on("message", (data) => {
+    const event = JSON.parse(String(data)) as ServerEvent;
+    if (event.type === "view") views.push(event);
+    if (event.type === "reply-ready" && event.id === id) replyReady = true;
+  });
+  await once(socket, "open");
+  socket.send(JSON.stringify({ open: id, botId: opened.bot.id }));
+  await waitFor(() => views.length > 0, "live subscription");
+  const sent = await fetch(`${base}/api/sessions/${id}/messages`, {
+    method: "POST", headers, body: JSON.stringify({ content: "Hello", requestId: "live-output-1" }),
+  });
+  assert.equal(sent.status, 202);
+  await waitFor(() => views.some((event) => (JSON.stringify(event.view.docs["pi.live"]?.generation) ?? "").includes("A looping thought")), "streamed thinking");
+  assert.ok(releaseModel, "thinking arrived while the model response was still open");
+  releaseModel();
+  await waitFor(() => replyReady, "completed reply");
+});
+
 test("validates model configuration", () => {
   const unconfigured = readConfig({});
   assert.equal(unconfigured.baseUrl, "");
