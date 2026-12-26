@@ -303,9 +303,24 @@ test("chat profile selection follows the selected chat and survives reload", { s
   const saved = page.waitForResponse((response) => response.url().includes("/api/sessions/20/profile") && response.request().method() === "PUT");
   await select.selectOption("p1");
   await page.getByLabel("Message").fill("Hello");
-  assert.equal(await page.getByRole("button", { name: "Send", exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Send (Enter)", exact: true }).isDisabled(), true);
   await saved;
   await page.waitForFunction(() => (document.querySelector('[aria-label="Chat model profile"]') as HTMLSelectElement | null)?.value === "p1");
+  const message = page.getByLabel("Message");
+  await message.fill("Hello");
+  await message.press("Tab");
+  await page.getByRole("button", { name: "Send (Ctrl+Enter)", exact: true }).waitFor();
+  await message.press("Enter");
+  assert.equal(await message.inputValue(), "Hello\n");
+  await message.press("Control+Enter");
+  await page.waitForFunction(() => (document.querySelector('[aria-label="Message"]') as HTMLTextAreaElement | null)?.value === "");
+  await page.getByRole("button", { name: "Send (Enter)", exact: true }).waitFor();
+  await message.fill("Line");
+  await message.press("Shift+Enter");
+  assert.equal(await message.inputValue(), "Line\n");
+  await page.getByRole("button", { name: "Send (Ctrl+Enter)", exact: true }).waitFor();
+  await message.press("Tab");
+  await page.getByRole("button", { name: "Send (Enter)", exact: true }).waitFor();
   for (const [index, theme] of ["light", "dark"].entries()) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     const color = await select.evaluate((element) => getComputedStyle(element).color);
