@@ -13,6 +13,25 @@ export interface TaggedTask {
   id: string;
 }
 
+export interface SearchedTask {
+  title: string;
+  description: string;
+  comments: readonly { body: string }[];
+}
+
+export function filterSearchedTasks<T extends SearchedTask>(tasks: T[], query: string): T[] {
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return tasks;
+  return tasks.filter((task) => {
+    const searchable = [
+      task.title,
+      task.description,
+      ...task.comments.map((comment) => comment.body),
+    ].join("\n").toLocaleLowerCase();
+    return terms.every((term) => searchable.includes(term));
+  });
+}
+
 export function filterTaggedTasks<T extends TaggedTask>(
   tasks: T[], status: BoardStatus, includeTags: readonly string[] = [], excludeTags: readonly string[] = [],
 ): T[] {

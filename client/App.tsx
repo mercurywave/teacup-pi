@@ -42,7 +42,7 @@ import {
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSkill, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 import { NavLink, botHref, chatHref, navigate, parseRoute, routeHref, useRoute } from "./routing.js";
 import { replyNotification } from "./notifications.js";
-import { columnTasks, dropPosition, filterTaggedTasks, paginatedColumnTasks, topColumnTasks, type BoardStatus } from "./board.js";
+import { columnTasks, dropPosition, filterSearchedTasks, filterTaggedTasks, paginatedColumnTasks, topColumnTasks, type BoardStatus } from "./board.js";
 
 interface Snapshot {
   id: number;
@@ -356,6 +356,7 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
   const [nextReview, setNextReview] = useState<string | null>(null);
   const [includeTags, setIncludeTags] = useState<string[]>([]);
   const [excludeTags, setExcludeTags] = useState<string[]>([]);
+  const [searchText, setSearchText] = useState("");
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [tagSearch, setTagSearch] = useState("");
   const pageSize = 20;
@@ -411,12 +412,14 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
   const bucketTasks = data ? columnTasks(data.tasks, status) : [];
   const availableTags = [...new Set(bucketTasks.flatMap((task) => task.tags))].sort((a, b) => a.localeCompare(b));
   const matchingTags = availableTags.filter((tag) => tag.toLocaleLowerCase().includes(tagSearch.trim().toLocaleLowerCase()));
-  const tasks = data ? filterTaggedTasks(data.tasks, status, includeTags, excludeTags) : [];
+  const taggedTasks = data ? filterTaggedTasks(data.tasks, status, includeTags, excludeTags) : [];
+  const tasks = filterSearchedTasks(taggedTasks, searchText);
   const activeTagFilterCount = includeTags.length + excludeTags.length;
   const pageCount = Math.max(1, Math.ceil(tasks.length / pageSize));
   const page = Math.min(requestedPage, pageCount);
   const visibleTasks = tasks.slice((page - 1) * pageSize, page * pageSize);
   const toggleTagFilter = (tag: string, mode: "include" | "exclude") => {
+    if (page !== 1) setPage(1);
     if (mode === "include") {
       if (includeTags.includes(tag)) setIncludeTags((current) => current.filter((item) => item !== tag));
       else {
@@ -444,18 +447,26 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
     <div className="board-page board-status-page">
       {error && <div className="error" role="alert">{error}<button type="button" onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
       {!data ? <p className="muted">Loading tasks…</p> : <>
+        <section className="board-task-search" aria-label="Task search">
+          <label>Search tasks
+            <input type="search" value={searchText} placeholder="Search title, description, or comments" onChange={(event) => {
+              setSearchText(event.target.value);
+              if (page !== 1) setPage(1);
+            }} />
+          </label>
+        </section>
         {availableTags.length > 0 && <section className="board-tag-filters" aria-label="Tag filters">
           <div className="board-tag-filter-toolbar">
             <button type="button" className="board-tag-filter-toggle" aria-expanded={tagPickerOpen} aria-controls="board-tag-filter-picker" onClick={() => setTagPickerOpen((open) => !open)}>
               Filter tags{activeTagFilterCount > 0 && <span className="board-tag-filter-count">{activeTagFilterCount}</span>}<ChevronDown size={15} aria-hidden="true" />
             </button>
-            {activeTagFilterCount > 0 && <button type="button" className="board-tag-filter-clear" onClick={() => { setIncludeTags([]); setExcludeTags([]); }}>Clear all</button>}
+            {activeTagFilterCount > 0 && <button type="button" className="board-tag-filter-clear" onClick={() => { setIncludeTags([]); setExcludeTags([]); if (page !== 1) setPage(1); }}>Clear all</button>}
           </div>
           {activeTagFilterCount > 0 && <div className="board-tag-filter-chips" aria-label="Active tag filters">
-            {includeTags.map((tag) => <button type="button" className="board-tag-filter-chip is-include" key={`include-${tag}`} aria-label={`Remove included tag filter ${tag}`} onClick={() => setIncludeTags((current) => current.filter((item) => item !== tag))}>
+            {includeTags.map((tag) => <button type="button" className="board-tag-filter-chip is-include" key={`include-${tag}`} aria-label={`Remove included tag filter ${tag}`} onClick={() => { setIncludeTags((current) => current.filter((item) => item !== tag)); if (page !== 1) setPage(1); }}>
               <span>Include</span> {tag}<X size={13} aria-hidden="true" />
             </button>)}
-            {excludeTags.map((tag) => <button type="button" className="board-tag-filter-chip is-exclude" key={`exclude-${tag}`} aria-label={`Remove excluded tag filter ${tag}`} onClick={() => setExcludeTags((current) => current.filter((item) => item !== tag))}>
+            {excludeTags.map((tag) => <button type="button" className="board-tag-filter-chip is-exclude" key={`exclude-${tag}`} aria-label={`Remove excluded tag filter ${tag}`} onClick={() => { setExcludeTags((current) => current.filter((item) => item !== tag)); if (page !== 1) setPage(1); }}>
               <span>Exclude</span> {tag}<X size={13} aria-hidden="true" />
             </button>)}
           </div>}
@@ -538,7 +549,7 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
                 {task.status === "review" && <button type="submit" value="resubmit" disabled={busy || !(commentDrafts[task.id] ?? "").trim()}>Post comment and resubmit</button>}</div>
             </form>
           </article>)}
-          {!visibleTasks.length && <p className="muted">No tasks in this bucket.</p>}
+          {!visibleTasks.length && <p className="muted">{searchText.trim() || activeTagFilterCount > 0 ? "No tasks match the current filters." : "No tasks in this bucket."}</p>}
         </div>
         {tasks.length > pageSize && <nav className="board-pagination" aria-label="Task pages">
           <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}><ArrowLeft size={15} /> Previous</button>

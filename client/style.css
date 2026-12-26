@@ -1290,6 +1290,30 @@ a.header-icon:hover {
     margin-bottom: 12px
 }
 
+.board-task-search {
+    width: 100%;
+    max-width: 640px;
+    margin-bottom: 12px
+}
+
+.board-task-search label {
+    display: grid;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 700
+}
+
+.board-task-search input {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 9px;
+    border: 1px solid #d6d7ce;
+    border-radius: 6px;
+    background: #fff;
+    color: #302f2a;
+    font: inherit
+}
+
 .board-tag-filter-toolbar,
 .board-tag-filter-chips {
     display: flex;
@@ -1743,6 +1767,12 @@ a.header-icon:hover {
 }
 
 :root[data-theme="dark"] .board-tag-filter-search input {
+    background: #353a32;
+    border-color: #50574c;
+    color: #e4e6df
+}
+
+:root[data-theme="dark"] .board-task-search input {
     background: #353a32;
     border-color: #50574c;
     color: #e4e6df

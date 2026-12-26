@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { columnTasks, dropPosition, filterTaggedTasks, paginatedColumnTasks, topColumnTasks } from "../client/board.js";
+import { columnTasks, dropPosition, filterSearchedTasks, filterTaggedTasks, paginatedColumnTasks, topColumnTasks } from "../client/board.js";
 import { BoardStore } from "../server/board-store.js";
 
 test("drop positions reorder tasks and insert into other columns", async (t) => {
@@ -57,4 +57,16 @@ test("board bucket tag filters include and exclude tags", () => {
   assert.deepEqual(filterTaggedTasks(tasks, "review", ["bug"], []).map((task) => task.id), ["1"]);
   assert.deepEqual(filterTaggedTasks(tasks, "review", [], ["bug"]).map((task) => task.id), ["2"]);
   assert.deepEqual(filterTaggedTasks(tasks, "review", ["bug", "backend"], []).map((task) => task.id), ["1"]);
+});
+
+test("board bucket text search includes title, description, and comments", () => {
+  const tasks = [
+    { id: "1", title: "Fix login", description: "Handle expired sessions", comments: [{ body: "Check Safari" }] },
+    { id: "2", title: "Add reports", description: "CSV export", comments: [{ body: "Needs pagination" }] },
+  ];
+  assert.deepEqual(filterSearchedTasks(tasks, "login").map((task) => task.id), ["1"]);
+  assert.deepEqual(filterSearchedTasks(tasks, "expired").map((task) => task.id), ["1"]);
+  assert.deepEqual(filterSearchedTasks(tasks, "safari").map((task) => task.id), ["1"]);
+  assert.deepEqual(filterSearchedTasks(tasks, "pagination report").map((task) => task.id), ["2"]);
+  assert.deepEqual(filterSearchedTasks(tasks, "  ").map((task) => task.id), ["1", "2"]);
 });
