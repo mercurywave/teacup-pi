@@ -2,7 +2,7 @@
 import path from "node:path";
 import { boardControlRequest } from "./board-control-client.js";
 
-const usage = "Usage: teacup-board list | get <id> | create <title> [description] [status] [tags JSON array] | update <id> <JSON object> | move <id> <ideas|staging|runnable|review|done> | comment <id> <body> | delete <id> | resume <id> | stop <id> | instructions [text]";
+const usage = "Usage: teacup-board list | get <id> | create <title> [description] [status] [tags JSON array] | update <id> <JSON object> | move <id> <ideas|staging|runnable|review|done> | transfer <id> <bot name> | comment <id> <body> | delete <id> | resume <id> | stop <id> | instructions [text]";
 const statuses = ["ideas", "staging", "runnable", "review", "done"];
 
 function taskId(value: string): string {
@@ -40,6 +40,10 @@ function parseCommand(args: string[]): Record<string, unknown> {
   if (action === "move" && values.length === 2) {
     if (!statuses.includes(values[1])) throw new Error("Invalid task status");
     return { action, id: taskId(values[0]), status: values[1] };
+  }
+  if (action === "transfer" && values.length === 2) {
+    if (!values[1].trim()) throw new Error("Bot name is required");
+    return { action, id: taskId(values[0]), botName: values[1].trim() };
   }
   if (action === "comment" && values.length === 2) return { action, id: taskId(values[0]), body: values[1] };
   if (action && ["get", "delete", "resume", "stop"].includes(action) && values.length === 1) {

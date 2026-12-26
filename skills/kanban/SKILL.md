@@ -13,6 +13,7 @@ teacup-board get <id>
 teacup-board create <title> [description] [status] [tags JSON array]
 teacup-board update <id> <JSON object>
 teacup-board move <id> <ideas|staging|runnable|review|done>
+teacup-board transfer <id> <bot name>
 teacup-board comment <id> <body>
 teacup-board delete <id>
 teacup-board resume <id>
@@ -20,6 +21,6 @@ teacup-board stop <id>
 teacup-board instructions [text]
 ```
 
-Quote arguments containing spaces. For `update`, pass a JSON object containing only the fields to change: `title`, `description`, `status`, `position`, and/or `tags`. Tags are a JSON array of free-text strings, for example `{"tags":["bug","backend"]}`. For `create`, status follows description and tags follow status; use empty strings for omitted arguments. `instructions` reads the bot's board instructions without text and sets them when text is supplied.
+Quote arguments containing spaces. For `update`, pass a JSON object containing only the fields to change: `title`, `description`, `status`, `position`, and/or `tags`. Tags are a JSON array of free-text strings, for example `{"tags":["bug","backend"]}`. For `create`, status follows description and tags follow status; use empty strings for omitted arguments. `transfer` resolves the destination by its bot name, preserving the task data and status while clearing source-bot run/profile assignment. `instructions` reads the bot's board instructions without text and sets them when text is supplied.
 
 Use comments for durable task progress, decisions, and context that future work can refer to. Only tasks in `runnable` start automatically, and the global queue may be paused. Moving a task to another status does not by itself guarantee execution.

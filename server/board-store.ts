@@ -266,6 +266,27 @@ export class BoardStore {
     this.db.prepare("DELETE FROM tasks WHERE bot_id = ? AND id = ?").run(botId, id);
   }
 
+  transfer(botId: number, id: string, targetBotId: number): BoardTask {
+    const task = this.get(botId, id);
+    if (task.botId === targetBotId) return task;
+    if (task.runState === "running") throw new Error("Stop the task before transferring it");
+    const now = new Date().toISOString();
+    const row = this.db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS position FROM tasks WHERE bot_id = ? AND status = ?")
+      .get(targetBotId, task.status) as { position: number };
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare(`UPDATE tasks SET bot_id = ?, position = ?, run_state = 'idle', error = NULL,
+        run_chat_id = NULL, updated_at = ?, revision = revision + 1, profile_id = NULL
+        WHERE bot_id = ? AND id = ?`)
+        .run(targetBotId, row.position, now, botId, id);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return this.get(targetBotId, id);
+  }
+
   deleteBot(botId: number): void {
     this.db.prepare("DELETE FROM task_tags WHERE task_id IN (SELECT id FROM tasks WHERE bot_id = ?)").run(botId);
     this.db.prepare("DELETE FROM task_comments WHERE task_id IN (SELECT id FROM tasks WHERE bot_id = ?)").run(botId);

@@ -126,6 +126,14 @@ export class BotStore {
     return row ? rowBot(row) : undefined;
   }
 
+  resolveName(name: string): Bot | undefined {
+    const expected = name.trim().toLocaleLowerCase();
+    if (!expected) return undefined;
+    const matches = this.list().filter((bot) => bot.name.trim().toLocaleLowerCase() === expected);
+    if (matches.length > 1) throw new Error(`Bot name "${name.trim()}" is ambiguous`);
+    return matches[0];
+  }
+
   /** Resolves a bot by id or slug, treating an unusable value as no bot rather than an error. */
   resolve(idOrSlug: string | number | undefined): Bot | undefined {
     if (idOrSlug === undefined || idOrSlug === null || idOrSlug === "") return undefined;

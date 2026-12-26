@@ -29,18 +29,26 @@ test("board tasks and queue settings persist, stay bot-scoped, and support order
   store.update(1, first.id, { tags: ["backend", "urgent", "Backend"] });
   store.create(2, { title: "Other", status: "runnable" });
   assert.throws(() => store.get(2, first.id), /not found/);
+  const transferred = store.transfer(1, first.id, 2);
+  assert.equal(transferred.botId, 2);
+  assert.equal(transferred.status, "runnable");
+  assert.equal(store.get(2, first.id).title, "First");
+  assert.throws(() => store.get(1, first.id), /not found/);
+  store.setRun(2, first.id, "running", null);
+  assert.throws(() => store.transfer(2, first.id, 1), /Stop the task/);
   store.update(1, second.id, { position: first.position });
-  assert.deepEqual(store.list(1).map((task) => task.title), ["Second", "First"]);
+  assert.deepEqual(store.list(1).map((task) => task.title), ["Second"]);
   store.setQueue({ paused: true, concurrency: 2, maxContinuations: 3, timeoutHours: 4 });
   store.setInstructions(1, "Use a branch");
-  store.comment(1, first.id, "A decision");
+  store.setRun(2, first.id, "idle", null);
+  store.comment(2, first.id, "A decision");
   store.close();
   store = new BoardStore(dataDir);
   assert.deepEqual(store.queue(), { paused: true, concurrency: 2, maxContinuations: 3, timeoutHours: 4 });
   assert.equal(store.instructions(1), "Use a branch");
   assert.equal(store.instructions(2), "");
-  assert.equal(store.get(1, first.id).comments[0].body, "A decision");
-  assert.deepEqual(store.get(1, first.id).tags, ["backend", "urgent"]);
+  assert.equal(store.get(2, first.id).comments[0].body, "A decision");
+  assert.deepEqual(store.get(2, first.id).tags, ["backend", "urgent"]);
   assert.throws(() => store.setQueue({ concurrency: 0 }), /Concurrency/);
 });
 
@@ -400,6 +408,22 @@ test("the board HTTP and CLI control surfaces share bot-scoped tasks and hide ta
   });
   assert.equal(wrongBot.status, 400);
   await assert.rejects(boardControlRequest(dataDir, { botId: other.id, action: "get", id: task.id }), /not found/);
+  const transferable = board.store.create(opened.bot.id, { title: "Transfer me", status: "review" });
+  const transferred = await boardControlRequest(dataDir, {
+    botId: opened.bot.id,
+    action: "transfer",
+    id: transferable.id,
+    botName: other.name,
+  }) as { botId: number; status: string };
+  assert.equal(transferred.botId, other.id);
+  assert.equal(transferred.status, "review");
+  assert.equal(board.store.get(other.id, transferable.id).title, "Transfer me");
+  await assert.rejects(boardControlRequest(dataDir, {
+    botId: opened.bot.id,
+    action: "transfer",
+    id: transferable.id,
+    botName: other.name,
+  }), /not found/);
   const hidden = await opened.harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
   app.chatMetadata.markTask(hidden.id, opened.bot.id);
   const sessions = await fetch(`${base}/api/sessions?bot=${opened.bot.id}`, { headers });

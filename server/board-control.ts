@@ -60,6 +60,14 @@ export async function openBoardControl(dataDir: string, manager: BoardManager, b
         case "delete": manager.store.delete(botId, id); result = { ok: true }; break;
         case "resume": result = manager.resume(botId, id); break;
         case "stop": result = await manager.stop(botId, id); break;
+        case "transfer": {
+          if (typeof input.botName !== "string" || !input.botName.trim()) throw new Error("Bot name is required");
+          const target = bots.resolveName(input.botName);
+          if (!target) throw new Error(`Bot not found: ${input.botName.trim()}`);
+          result = manager.store.transfer(botId, id, target.id);
+          manager.kick();
+          break;
+        }
         case "instructions":
           result = { instructions: input.instructions === undefined
             ? manager.store.instructions(botId)

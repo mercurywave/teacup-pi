@@ -45,6 +45,7 @@ test("board CLI sends bot-scoped requests and reports errors", { timeout: 60_000
     [["create", "Title", "Description", "staging"], { action: "create", title: "Title", description: "Description", status: "staging" }],
     [["create", "Tagged", "Description", "ideas", '["bug","backend"]'], { action: "create", title: "Tagged", description: "Description", status: "ideas", tags: ["bug", "backend"] }],
     [["update", id, '{"title":"New","position":1.5}'], { action: "update", id, patch: { title: "New", position: 1.5 } }],
+    [["transfer", id, "Helper Bot"], { action: "transfer", id, botName: "Helper Bot" }],
   ];
   for (const [args, expected] of cases) {
     const { stdout } = await cli(args);
