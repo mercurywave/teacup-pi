@@ -13,6 +13,7 @@ services:
       LLM_CONTEXT_WINDOW: ${LLM_CONTEXT_WINDOW:-32768}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-4096}
       TEACUP_ALLOWED_HOSTS: ${TEACUP_ALLOWED_HOSTS:-}
+      TEACUP_TIMEZONE: ${TEACUP_TIMEZONE:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

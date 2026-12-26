@@ -21,6 +21,8 @@ Choose a model and override its context window and max output tokens in global s
 
 `LLM_CONTEXT_WINDOW` and `LLM_MAX_TOKENS` provide defaults of 131072 and 32768. Set limits to match the selected model; max output tokens must be smaller than the context window. Model cost is not configured or estimated. Environment changes require recreating the container. Pi Durable is experimental; its dependencies are pinned and database compatibility should be checked before upgrades.
 
+`TEACUP_TIMEZONE` optionally sets the server's IANA time zone (for example `America/Chicago`) for chat-name timestamps. On the first browser connection, Teacup detects and saves the browser's time zone when no setting or environment override exists. It can also be changed in Global settings.
+
 ## Network access
 
 The port is published on the host's network interfaces by default, subject to your firewall. Restrict access with a firewall and do not expose the port to the public internet. From another machine, open `http://<host-private-ip>:3000`. Localhost and private IPv4 addresses are allowed by default. To use a DNS name or another address, add it (without a port) to the comma-separated `TEACUP_ALLOWED_HOSTS` in `.env`, then recreate the container.

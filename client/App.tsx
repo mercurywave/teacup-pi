@@ -200,6 +200,11 @@ const post = <T,>(url: string, body?: unknown) => request<T>(url, {
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body ?? {}),
 });
+const put = <T,>(url: string, body?: unknown) => request<T>(url, {
+  method: "PUT",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body ?? {}),
+});
 
 interface BoardTask {
   id: string;
@@ -1347,6 +1352,19 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const atBottom = useRef(true);
   const historyAnchor = useRef<{ top: number; height: number } | null>(null);
   const touchScrollY = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void request<{ timezone: string; source: "default" | "environment" | "stored" }>("/api/timezone-settings")
+      .then(async (setting) => {
+        if (!active || setting.source !== "default") return;
+        const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (!timezone) return;
+        await put("/api/timezone-settings", { timezone });
+      })
+      .catch((failure: unknown) => console.error("Could not detect browser time zone:", failure));
+    return () => { active = false; };
+  }, []);
 
   /**
    * Redirects wheel/touch scroll gestures that land outside a scrollable panel
@@ -2598,6 +2616,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         </header>
         <div className="credentials-page">
           <h1>Global settings</h1>
+          <TimezoneSettingsSection />
           <NotificationSettingsSection botId={null} />
           <ModelSettingsSection scope="0" />
           <GitCredentialSection scope="0" />
@@ -2848,6 +2867,74 @@ function DevicePairingSection() {
         </div>
       </article>)}
     </div>}
+  </section>;
+}
+
+function TimezoneSettingsSection() {
+  const [timezone, setTimezone] = useState("");
+  const [source, setSource] = useState<"default" | "environment" | "stored">("default");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const intl = Intl as typeof Intl & { supportedValuesOf?: (key: "timeZone") => string[] };
+  const supportedTimezones = ["UTC", ...(intl.supportedValuesOf?.("timeZone") ?? [])];
+  const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (browserTimezone && !supportedTimezones.includes(browserTimezone)) supportedTimezones.push(browserTimezone);
+  if (timezone && !supportedTimezones.includes(timezone)) supportedTimezones.push(timezone);
+  supportedTimezones.sort((left, right) => left.localeCompare(right));
+
+  useEffect(() => {
+    let active = true;
+    void request<{ timezone: string; source: "default" | "environment" | "stored" }>("/api/timezone-settings")
+      .then(async (setting) => {
+        if (!active) return;
+        if (setting.source === "default") {
+          const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          if (detected) {
+            try {
+              const saved = await put<{ timezone: string; source: "stored" }>("/api/timezone-settings", { timezone: detected });
+              if (active) { setTimezone(saved.timezone); setSource(saved.source); }
+              return;
+            } catch (failure) {
+              if (active) setError(failure instanceof Error ? failure.message : "Could not detect browser time zone");
+            }
+          }
+        }
+        if (active) { setTimezone(setting.timezone); setSource(setting.source); }
+      })
+      .catch((failure: unknown) => { if (active) setError(failure instanceof Error ? failure.message : "Could not load timezone settings"); });
+    return () => { active = false; };
+  }, []);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      const result = await put<{ timezone: string; source: "stored" }>("/api/timezone-settings", { timezone });
+      setTimezone(result.timezone);
+      setSource(result.source);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not save timezone settings");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section>
+    <h2>Time zone</h2>
+    <p>Used for timestamps and automatically generated chat names.</p>
+    {error && <div className="error" role="alert">{error}</div>}
+    <form className="credential-form" onSubmit={(event) => void save(event)}>
+      <label htmlFor="timezone">IANA time zone</label>
+      <select id="timezone" value={timezone} onChange={(event) => setTimezone(event.target.value)}>
+        {!timezone && <option value="">Select a time zone</option>}
+        {supportedTimezones.map((value) => <option value={value} key={value}>{value}</option>)}
+      </select>
+      {source === "environment" && <p className="muted">Currently set by TEACUP_TIMEZONE.</p>}
+      {source === "stored" && <p className="muted">Detected from your browser or saved in settings.</p>}
+      <button className="primary" disabled={saving || !timezone.trim()}>{saving ? "Saving…" : "Save time zone"}</button>
+    </form>
   </section>;
 }
 

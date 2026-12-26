@@ -4,6 +4,8 @@ export interface Config {
   dataDir: string;
   baseUrl: string;
   model: string;
+  timezone: string;
+  timezoneConfigured: boolean;
   apiKey: string;
   contextWindow: number;
   maxTokens: number;
@@ -40,10 +42,19 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (maxTokens >= contextWindow) throw new Error("LLM_MAX_TOKENS must be smaller than LLM_CONTEXT_WINDOW");
   const port = positiveInteger(env.PORT, 3000, "PORT");
   if (port > 65535) throw new Error("PORT must be at most 65535");
+  const timezoneConfigured = Boolean(env.TEACUP_TIMEZONE?.trim());
+  const timezone = env.TEACUP_TIMEZONE?.trim() || "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+  } catch {
+    throw new Error("TEACUP_TIMEZONE must be a valid IANA time zone");
+  }
   return {
     dataDir: path.resolve(env.DATA_DIR || "./data"),
     baseUrl,
     model,
+    timezone,
+    timezoneConfigured,
     apiKey: env.LLM_API_KEY || "not-needed",
     contextWindow,
     maxTokens,

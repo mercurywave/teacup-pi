@@ -21,6 +21,7 @@ import { configure } from "@earendil-works/pi-durable";
 import { estimateTokens } from "@earendil-works/pi-coding-agent";
 import { codeModeExtensionFor, ModelSettingsError, modelSettingsFor } from "./model-settings.js";
 import { NotificationSettingsStore } from "./notification-settings.js";
+import { TimezoneSettingsStore } from "./timezone-settings.js";
 import { botInstructions } from "./conversation-instructions.js";
 import type { BoardManager } from "./board.js";
 import { BUILT_IN_SKILLS_DIR, listBotSkills } from "./skills.js";
@@ -102,6 +103,8 @@ export function createApp(harness: Harness, staticDir: string, options: {
   dataDir: string;
   bots: BotStore;
   allowedHosts?: string[];
+  timezone?: string;
+  timezoneConfigured?: boolean;
   llmConfigured?: boolean;
   plugins?: PluginManager;
   routines?: RoutineManager;
@@ -119,6 +122,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
   const proxy = httpProxy.createProxyServer({});
   const allowedHosts = options.allowedHosts ?? [];
   const chatMetadata = new ChatMetadataStore(options.dataDir);
+  const timezoneSettings = new TimezoneSettingsStore(options.dataDir, options.timezone ?? "UTC", options.timezoneConfigured === true);
   const modelSettings = modelSettingsFor(harness);
   const notificationSettings = new NotificationSettingsStore(options.dataDir);
   const send = (socket: WebSocket, event: ServerEvent) => {
@@ -309,6 +313,20 @@ export function createApp(harness: Harness, staticDir: string, options: {
       res.json({ scope: scope === "global" ? 0 : scope, value });
     } catch (error) {
       res.status(400).json({ error: message(error) });
+    }
+  });
+  app.get("/api/timezone-settings", (_req, res) => {
+    res.json(timezoneSettings.get());
+  });
+  app.put("/api/timezone-settings", async (req, res, next) => {
+    try {
+      const setting = timezoneSettings.set(req.body?.timezone);
+      chatMetadata.setTimezone(setting.timezone);
+      for (const bot of options.bots.list()) await broadcastSessions(bot);
+      res.json(setting);
+    } catch (error) {
+      if (error instanceof Error) res.status(400).json({ error: error.message });
+      else next(error);
     }
   });
   app.get("/api/models", async (_req, res) => {
@@ -1210,7 +1228,11 @@ export function createApp(harness: Harness, staticDir: string, options: {
     broadcastSessions,
     broadcastStartupFailure,
     chatMetadata,
-    closeChatMetadata: () => chatMetadata.close(),
+    closeChatMetadata: () => {
+      timezoneSettings.close();
+      chatMetadata.close();
+    },
     closeNotificationSettings: () => notificationSettings.close(),
+    closeTimezoneSettings: () => timezoneSettings.close(),
   };
 }

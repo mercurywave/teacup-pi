@@ -1,5 +1,5 @@
 import path from "node:path";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 export interface ChatMetadata {
@@ -11,7 +11,7 @@ export interface ChatMetadata {
   isTask: boolean;
 }
 
-export function formatChatTitle(createdAt: string): string {
+export function formatChatTitle(createdAt: string, timezone?: string): string {
   const date = new Date(createdAt);
   if (Number.isNaN(date.getTime())) return "Chat";
   return date.toLocaleString(undefined, {
@@ -20,6 +20,7 @@ export function formatChatTitle(createdAt: string): string {
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    ...(timezone ? { timeZone: timezone } : {}),
   });
 }
 
@@ -49,9 +50,11 @@ function rowMetadata(row: ChatRow): ChatMetadata {
  */
 export class ChatMetadataStore {
   private readonly db: DatabaseSync;
+  private readonly timezoneDbPath: string;
 
   constructor(dataDir: string) {
     mkdirSync(path.join(dataDir, "config"), { recursive: true });
+    this.timezoneDbPath = path.join(dataDir, "config", "timezone-settings.sqlite");
     this.db = new DatabaseSync(path.join(dataDir, "config", "chat-metadata.sqlite"));
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS chat_metadata (
@@ -63,6 +66,10 @@ export class ChatMetadataStore {
         is_routine INTEGER NOT NULL DEFAULT 0
       )
     `);
+    const columnsForTitle = this.db.prepare("PRAGMA table_info(chat_metadata)").all() as Array<{ name: string }>;
+    if (!columnsForTitle.some((column) => column.name === "title_is_auto")) {
+      this.db.exec("ALTER TABLE chat_metadata ADD COLUMN title_is_auto INTEGER NOT NULL DEFAULT 0");
+    }
     // Databases created before the bot pivot have a chat_metadata table without bot_id; assign
     // every pre-existing chat to the default bot so they stay visible in its thread list.
     const columns = this.db.prepare("PRAGMA table_info(chat_metadata)").all() as Array<{ name: string }>;
@@ -92,12 +99,35 @@ export class ChatMetadataStore {
     const existing = this.get(conversationId);
     if (existing) return existing;
     const timestamp = createdAt ?? new Date().toISOString();
-    const title = formatChatTitle(timestamp);
+    const title = formatChatTitle(timestamp, this.currentTimezone());
     this.db.prepare(`
-      INSERT INTO chat_metadata (conversation_id, bot_id, title, created_at, updated_at, is_routine)
-      VALUES (?, ?, ?, ?, ?, 0)
+      INSERT INTO chat_metadata (conversation_id, bot_id, title, created_at, updated_at, is_routine, title_is_auto)
+      VALUES (?, ?, ?, ?, ?, 0, 1)
     `).run(conversationId, botId, title, timestamp, timestamp);
     return { conversationId, botId, title, createdAt: timestamp, isRoutine: false, isTask: false };
+  }
+
+  setTimezone(timezone: string): void {
+    const rows = this.db.prepare("SELECT conversation_id, created_at FROM chat_metadata WHERE title_is_auto = 1")
+      .all() as Array<{ conversation_id: number; created_at: string }>;
+    const update = this.db.prepare("UPDATE chat_metadata SET title = ?, updated_at = ? WHERE conversation_id = ?");
+    const now = new Date().toISOString();
+    for (const row of rows) update.run(formatChatTitle(row.created_at, timezone), now, row.conversation_id);
+  }
+
+  private currentTimezone(): string | undefined {
+    if (!existsSync(this.timezoneDbPath)) return undefined;
+    try {
+      const db = new DatabaseSync(this.timezoneDbPath, { readOnly: true });
+      try {
+        const row = db.prepare("SELECT timezone FROM timezone_setting WHERE id = 1").get() as { timezone: string } | undefined;
+        return row?.timezone;
+      } finally {
+        db.close();
+      }
+    } catch {
+      return undefined;
+    }
   }
 
   get(conversationId: number): ChatMetadata | undefined {
@@ -156,7 +186,7 @@ export class ChatMetadataStore {
     const now = new Date().toISOString();
     this.db.prepare(`
       UPDATE chat_metadata
-      SET title = ?, updated_at = ?
+      SET title = ?, title_is_auto = 0, updated_at = ?
       WHERE conversation_id = ?
     `).run(title, now, conversationId);
     return { ...metadata, title };
