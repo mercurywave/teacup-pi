@@ -196,6 +196,8 @@ test("advertises built-in skills and lets the agent read a skill and screenshot"
   const system = JSON.stringify(bodies[0].messages.filter((message) => message.role === "system"));
   assert.match(system, /install-dependencies/);
   assert.match(system, /host-apps/);
+  assert.match(system, /kanban/);
+  assert.match(system, /kanban-app-integration/);
   assert.match(system, /browser/);
   assert.match(system, /ticket/);
   assert.match(system, /skill-writing/);

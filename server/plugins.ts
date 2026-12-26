@@ -179,12 +179,15 @@ export class PluginManager {
   private startRecord(record: ProcessRecord): void {
     if (record.child) throw new Error(`${record.plugin.id} is already running`);
     const { command, cwd, id } = record.plugin;
+    const bot = record.plugin.bot && this.bots ? this.bots.getBySlug(record.plugin.bot) : undefined;
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       HOST: "127.0.0.1",
       PORT: String(record.plugin.port),
       TEACUP_APP_BASE_PATH: `/apps/${id}/`,
+      ...(bot ? { TEACUP_GIT_BOT_ID: String(bot.id) } : {}),
     };
+    if (!bot) delete env.TEACUP_GIT_BOT_ID;
     delete env.LLM_API_KEY;
     const workspace = record.plugin.bot && this.bots
       ? path.join(botDirectory(this.dataDir, record.plugin.bot), "workspace")

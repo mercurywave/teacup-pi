@@ -114,7 +114,7 @@ const { WebSocketServer } = require(${JSON.stringify(require.resolve("ws"))});
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", chunk => body += chunk);
-  req.on("end", () => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ url: req.url, body, cookie: req.headers.cookie, pid: process.pid, base: process.env.TEACUP_APP_BASE_PATH, cwd: process.cwd() })); });
+  req.on("end", () => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ url: req.url, body, cookie: req.headers.cookie, pid: process.pid, base: process.env.TEACUP_APP_BASE_PATH, botId: process.env.TEACUP_GIT_BOT_ID, cwd: process.cwd() })); });
 });
 const ws = new WebSocketServer({ server });
 ws.on("connection", (socket, req) => socket.send(JSON.stringify({ url: req.url, cookie: req.headers.cookie })));
@@ -148,11 +148,12 @@ server.listen(Number(process.env.PORT), process.env.HOST, () => console.log("rea
   assert.equal(redirect.headers.get("location"), "/apps/my-app/?x=1");
   const response = await fetch(`${base}/apps/my-app/api?x=1`, { method: "POST", headers, body: JSON.stringify({ hello: true }) });
   assert.equal(response.status, 200);
-  const result = await response.json() as { url: string; body: string; cookie: string; pid: number; base: string; cwd: string };
+  const result = await response.json() as { url: string; body: string; cookie: string; pid: number; base: string; botId: string; cwd: string };
   assert.equal(result.url, "/apps/my-app/api?x=1");
   assert.equal(result.body, '{"hello":true}');
   assert.equal(result.cookie, "app_cookie=ok");
   assert.equal(result.base, "/apps/my-app/");
+  assert.equal(result.botId, String(bots.getBySlug("bot")!.id));
   assert.equal(path.resolve(result.cwd), path.resolve(botWorkspace));
   assert.equal((await fetch(`${base}/apps/missing/`, { headers })).status, 404);
   assert.equal((await fetch(`${base}/apps/my-app/`, { method: "POST", headers: { Cookie: cookie, Origin: "http://evil.example" } })).status, 403);
