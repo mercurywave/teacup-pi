@@ -1283,6 +1283,8 @@ a.header-icon:hover {
 }
 
 .board-tag-filters {
+    position: relative;
+    z-index: 1;
     display: grid;
     gap: 8px;
     width: 100%;
@@ -1320,6 +1322,10 @@ a.header-icon:hover {
     flex-wrap: wrap;
     align-items: center;
     gap: 7px
+}
+
+.board-tag-filter-menu {
+    position: relative
 }
 
 .board-page button.board-tag-filter-toggle {
@@ -1376,12 +1382,18 @@ a.header-icon:hover {
 }
 
 .board-tag-picker {
+    position: absolute;
+    z-index: 1;
+    top: calc(100% + 6px);
+    left: 0;
     display: grid;
     gap: 10px;
+    width: min(420px, calc(100vw - 32px));
     padding: 12px;
     border: 1px solid #d6d7ce;
     border-radius: 8px;
-    background: #fff
+    background: #fff;
+    box-shadow: 0 8px 24px rgba(27, 32, 24, .18)
 }
 
 .board-tag-picker[hidden] {

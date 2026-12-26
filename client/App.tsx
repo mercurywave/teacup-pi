@@ -353,12 +353,15 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
   const [busy, setBusy] = useState(false);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [transcripts, setTranscripts] = useState<Record<string, string>>({});
+  const [openTranscripts, setOpenTranscripts] = useState<Set<string>>(() => new Set());
+  const transcriptRequests = useRef(new Set<string>());
   const [nextReview, setNextReview] = useState<string | null>(null);
   const [includeTags, setIncludeTags] = useState<string[]>([]);
   const [excludeTags, setExcludeTags] = useState<string[]>([]);
   const [searchText, setSearchText] = useState("");
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [tagSearch, setTagSearch] = useState("");
+  const tagPickerRef = useRef<HTMLDivElement | null>(null);
   const pageSize = 20;
   const requestedPage = Math.max(1, Number(new URLSearchParams(location.search).get("page") ?? "1") || 1);
 
@@ -400,13 +403,33 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
     }
   }
 
-  async function showTranscript(task: BoardTask) {
-    try {
-      const result = await boardRequest<{ text: string }>(`/api/board/tasks/${encodeURIComponent(task.id)}/transcript${query}`);
-      setTranscripts((current) => ({ ...current, [task.id]: result.text || "No transcript yet." }));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not load transcript");
+  function toggleTranscript(task: BoardTask) {
+    if (openTranscripts.has(task.id)) {
+      setOpenTranscripts((current) => {
+        const next = new Set(current);
+        next.delete(task.id);
+        return next;
+      });
+      return;
     }
+    setOpenTranscripts((current) => new Set(current).add(task.id));
+    if (transcriptRequests.current.has(task.id)) return;
+    transcriptRequests.current.add(task.id);
+    void (async () => {
+      try {
+        const result = await boardRequest<{ text: string }>(`/api/board/tasks/${encodeURIComponent(task.id)}/transcript${query}`);
+        setTranscripts((current) => ({ ...current, [task.id]: result.text || "No transcript yet." }));
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : "Could not load transcript");
+        setOpenTranscripts((current) => {
+          const next = new Set(current);
+          next.delete(task.id);
+          return next;
+        });
+      } finally {
+        transcriptRequests.current.delete(task.id);
+      }
+    })();
   }
 
   const bucketTasks = data ? columnTasks(data.tasks, status) : [];
@@ -433,6 +456,19 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
     }
   };
   useEffect(() => {
+    if (!tagPickerOpen) return;
+    const close = (event: MouseEvent) => {
+      if (!tagPickerRef.current?.contains(event.target as Node)) setTagPickerOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setTagPickerOpen(false); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [tagPickerOpen]);
+  useEffect(() => {
     if (!nextReview) return;
     const card = document.getElementById(`board-status-task-${nextReview}`);
     if (card) { card.focus(); card.scrollIntoView({ block: "start" }); setNextReview(null); }
@@ -457,9 +493,27 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
         </section>
         {availableTags.length > 0 && <section className="board-tag-filters" aria-label="Tag filters">
           <div className="board-tag-filter-toolbar">
-            <button type="button" className="board-tag-filter-toggle" aria-expanded={tagPickerOpen} aria-controls="board-tag-filter-picker" onClick={() => setTagPickerOpen((open) => !open)}>
-              Filter tags{activeTagFilterCount > 0 && <span className="board-tag-filter-count">{activeTagFilterCount}</span>}<ChevronDown size={15} aria-hidden="true" />
-            </button>
+            <div ref={tagPickerRef} className="board-tag-filter-menu">
+              <button type="button" className="board-tag-filter-toggle" aria-expanded={tagPickerOpen} aria-controls="board-tag-filter-picker" onClick={() => setTagPickerOpen((open) => !open)}>
+                Filter tags{activeTagFilterCount > 0 && <span className="board-tag-filter-count">{activeTagFilterCount}</span>}<ChevronDown size={15} aria-hidden="true" />
+              </button>
+              <div id="board-tag-filter-picker" className="board-tag-picker" hidden={!tagPickerOpen}>
+                <label className="board-tag-filter-search">Search tags
+                  <input type="search" value={tagSearch} placeholder="Type a tag name" onChange={(event) => setTagSearch(event.target.value)} onKeyDown={(event) => {
+                    if (event.key === "Escape") setTagPickerOpen(false);
+                  }} />
+                </label>
+                <div className="board-tag-picker-list" aria-label="Available tags">
+                  {matchingTags.length === 0 ? <p className="muted">No matching tags.</p> : matchingTags.map((tag) => <div className="board-tag-picker-row" key={tag}>
+                    <span className="board-tag">{tag}</span>
+                    <div className="board-tag-picker-actions">
+                      <button type="button" className={`board-tag-filter-action is-include${includeTags.includes(tag) ? " is-active" : ""}`} aria-pressed={includeTags.includes(tag)} onClick={() => toggleTagFilter(tag, "include")}>Include</button>
+                      <button type="button" className={`board-tag-filter-action is-exclude${excludeTags.includes(tag) ? " is-active" : ""}`} aria-pressed={excludeTags.includes(tag)} onClick={() => toggleTagFilter(tag, "exclude")}>Exclude</button>
+                    </div>
+                  </div>)}
+                </div>
+              </div>
+            </div>
             {activeTagFilterCount > 0 && <button type="button" className="board-tag-filter-clear" onClick={() => { setIncludeTags([]); setExcludeTags([]); if (page !== 1) setPage(1); }}>Clear all</button>}
           </div>
           {activeTagFilterCount > 0 && <div className="board-tag-filter-chips" aria-label="Active tag filters">
@@ -470,22 +524,6 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
               <span>Exclude</span> {tag}<X size={13} aria-hidden="true" />
             </button>)}
           </div>}
-          <div id="board-tag-filter-picker" className="board-tag-picker" hidden={!tagPickerOpen}>
-            <label className="board-tag-filter-search">Search tags
-              <input type="search" value={tagSearch} placeholder="Type a tag name" onChange={(event) => setTagSearch(event.target.value)} onKeyDown={(event) => {
-                if (event.key === "Escape") setTagPickerOpen(false);
-              }} />
-            </label>
-            <div className="board-tag-picker-list" aria-label="Available tags">
-              {matchingTags.length === 0 ? <p className="muted">No matching tags.</p> : matchingTags.map((tag) => <div className="board-tag-picker-row" key={tag}>
-                <span className="board-tag">{tag}</span>
-                <div className="board-tag-picker-actions">
-                  <button type="button" className={`board-tag-filter-action is-include${includeTags.includes(tag) ? " is-active" : ""}`} aria-pressed={includeTags.includes(tag)} onClick={() => toggleTagFilter(tag, "include")}>Include</button>
-                  <button type="button" className={`board-tag-filter-action is-exclude${excludeTags.includes(tag) ? " is-active" : ""}`} aria-pressed={excludeTags.includes(tag)} onClick={() => toggleTagFilter(tag, "exclude")}>Exclude</button>
-                </div>
-              </div>)}
-            </div>
-          </div>
         </section>}
         <div className="board-status-list">
           {visibleTasks.map((task) => <article className="board-detail board-status-card" key={task.id} id={`board-status-task-${task.id}`} tabIndex={-1}>
@@ -522,7 +560,7 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
             {task.error && <p className="board-task-error">{task.error}</p>}
             {task.runState === "running" && <button type="button" disabled={busy} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/stop${query}`, "POST")}>Stop</button>}
             {(task.runState === "needs_input" || task.runState === "interrupted") && <button type="button" disabled={busy} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/resume${query}`, "POST")}>Resume</button>}
-            <div className="board-status-card-actions"><button type="button" disabled={busy} onClick={() => void showTranscript(task)}>View transcript</button>
+            <div className="board-status-card-actions"><button type="button" disabled={busy} aria-expanded={openTranscripts.has(task.id)} onClick={() => toggleTranscript(task)}>{openTranscripts.has(task.id) ? "Hide transcript" : "View transcript"}</button>
               {status === "review" && <button type="button" disabled={busy} onClick={() => {
                 if ((commentDrafts[task.id] ?? "").trim() && !window.confirm("Discard your comment draft?")) return;
                 const index = tasks.findIndex((item) => item.id === task.id);
@@ -533,7 +571,7 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
                   if (next) { setNextReview(next.id); setPage(Math.floor(index / pageSize) + 1); }
                 });
               }}>Done and Next</button>}</div>
-            {transcripts[task.id] !== undefined && <pre className="board-transcript">{transcripts[task.id]}</pre>}
+            {openTranscripts.has(task.id) && transcripts[task.id] !== undefined && <pre className="board-transcript">{transcripts[task.id]}</pre>}
             <h3>Comments</h3>
             {!task.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{task.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><p>{item.body}</p></li>)}</ul>}
             <form className="board-form board-status-comment" onSubmit={(event) => {
