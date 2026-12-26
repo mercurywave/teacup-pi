@@ -1261,29 +1261,157 @@ a.header-icon:hover {
 }
 
 .board-tag-filters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 10px;
+    display: grid;
+    gap: 8px;
     width: 100%;
-    max-width: 1100px;
+    max-width: 640px;
     margin-bottom: 12px
 }
 
-.board-tag-filters label {
+.board-tag-filter-toolbar,
+.board-tag-filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px
+}
+
+.board-page button.board-tag-filter-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 600
+}
+
+.board-tag-filter-count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #e5ece3;
+    color: #47634d;
+    font-size: 11px
+}
+
+.board-page button.board-tag-filter-clear {
+    padding: 5px 7px;
+    border-color: transparent;
+    background: transparent;
+    color: #687264;
+    font-size: 12px
+}
+
+.board-page button.board-tag-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    width: fit-content;
+    padding: 4px 7px;
+    border-radius: 999px;
+    font-size: 12px
+}
+
+.board-tag-filter-chip span {
+    font-weight: 700
+}
+
+.board-page button.board-tag-filter-chip.is-include {
+    border-color: #c7d8c5;
+    background: #edf4ec;
+    color: #3e6947
+}
+
+.board-page button.board-tag-filter-chip.is-exclude {
+    border-color: #e5ccc1;
+    background: #f8efeb;
+    color: #87543e
+}
+
+.board-tag-picker {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid #d6d7ce;
+    border-radius: 8px;
+    background: #fff
+}
+
+.board-tag-picker[hidden] {
+    display: none
+}
+
+.board-tag-filter-search {
     display: grid;
     gap: 5px;
-    min-width: 180px;
     font-size: 12px;
     font-weight: 700
 }
 
-.board-tag-filters select {
-    min-width: 180px;
-    padding: 5px;
+.board-tag-filter-search input {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 9px;
     border: 1px solid #d6d7ce;
     border-radius: 6px;
-    background: #fff
+    background: #fff;
+    color: #302f2a;
+    font: inherit
+}
+
+.board-tag-picker-list {
+    display: grid;
+    max-height: 240px;
+    overflow-y: auto
+}
+
+.board-tag-picker-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    padding: 7px 2px;
+    border-bottom: 1px solid #ecece6
+}
+
+.board-tag-picker-row:last-child {
+    border-bottom: 0
+}
+
+.board-tag-picker-row > .board-tag {
+    min-width: 0;
+    overflow-wrap: anywhere
+}
+
+.board-tag-picker-actions {
+    display: flex;
+    flex: none;
+    gap: 5px
+}
+
+.board-page button.board-tag-filter-action {
+    min-width: 66px;
+    padding: 5px 7px;
+    font-size: 11px
+}
+
+.board-page button.board-tag-filter-action.is-active.is-include {
+    border-color: #9fbea2;
+    background: #e5f0e4;
+    color: #365d3d
+}
+
+.board-page button.board-tag-filter-action.is-active.is-exclude {
+    border-color: #d7ad9a;
+    background: #f5e8e2;
+    color: #794833
+}
+
+.board-tag-picker-list > .muted {
+    margin: 2px 0;
+    font-size: 13px
 }
 
 .board-run-state {
@@ -1553,10 +1681,53 @@ a.header-icon:hover {
     color: #dfe4da
 }
 
-:root[data-theme="dark"] .board-tag-filters select {
+:root[data-theme="dark"] .board-tag-filter-count {
+    background: #303e32;
+    color: #b9d1bd
+}
+
+:root[data-theme="dark"] .board-page button.board-tag-filter-clear {
+    background: transparent;
+    color: #b4baaf
+}
+
+:root[data-theme="dark"] .board-page button.board-tag-filter-chip.is-include {
+    border-color: #47644b;
+    background: #29382b;
+    color: #c1d7c2
+}
+
+:root[data-theme="dark"] .board-page button.board-tag-filter-chip.is-exclude {
+    border-color: #684b3e;
+    background: #3a2d27;
+    color: #e2bca8
+}
+
+:root[data-theme="dark"] .board-tag-picker {
+    border-color: #50574c;
+    background: #292d27
+}
+
+:root[data-theme="dark"] .board-tag-filter-search input {
     background: #353a32;
     border-color: #50574c;
     color: #e4e6df
+}
+
+:root[data-theme="dark"] .board-tag-picker-row {
+    border-color: #3c4139
+}
+
+:root[data-theme="dark"] .board-page button.board-tag-filter-action.is-active.is-include {
+    border-color: #527457;
+    background: #2c402f;
+    color: #c1d7c2
+}
+
+:root[data-theme="dark"] .board-page button.board-tag-filter-action.is-active.is-exclude {
+    border-color: #795343;
+    background: #443128;
+    color: #e2bca8
 }
 
 @media (max-width: 700px) {

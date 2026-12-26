@@ -350,6 +350,8 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
   const [nextReview, setNextReview] = useState<string | null>(null);
   const [includeTags, setIncludeTags] = useState<string[]>([]);
   const [excludeTags, setExcludeTags] = useState<string[]>([]);
+  const [tagPickerOpen, setTagPickerOpen] = useState(false);
+  const [tagSearch, setTagSearch] = useState("");
   const pageSize = 20;
   const requestedPage = Math.max(1, Number(new URLSearchParams(location.search).get("page") ?? "1") || 1);
 
@@ -402,10 +404,25 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
 
   const bucketTasks = data ? columnTasks(data.tasks, status) : [];
   const availableTags = [...new Set(bucketTasks.flatMap((task) => task.tags))].sort((a, b) => a.localeCompare(b));
+  const matchingTags = availableTags.filter((tag) => tag.toLocaleLowerCase().includes(tagSearch.trim().toLocaleLowerCase()));
   const tasks = data ? filterTaggedTasks(data.tasks, status, includeTags, excludeTags) : [];
+  const activeTagFilterCount = includeTags.length + excludeTags.length;
   const pageCount = Math.max(1, Math.ceil(tasks.length / pageSize));
   const page = Math.min(requestedPage, pageCount);
   const visibleTasks = tasks.slice((page - 1) * pageSize, page * pageSize);
+  const toggleTagFilter = (tag: string, mode: "include" | "exclude") => {
+    if (mode === "include") {
+      if (includeTags.includes(tag)) setIncludeTags((current) => current.filter((item) => item !== tag));
+      else {
+        setIncludeTags((current) => current.includes(tag) ? current : [...current, tag]);
+        setExcludeTags((current) => current.filter((item) => item !== tag));
+      }
+    } else if (excludeTags.includes(tag)) setExcludeTags((current) => current.filter((item) => item !== tag));
+    else {
+      setExcludeTags((current) => current.includes(tag) ? current : [...current, tag]);
+      setIncludeTags((current) => current.filter((item) => item !== tag));
+    }
+  };
   useEffect(() => {
     if (!nextReview) return;
     const card = document.getElementById(`board-status-task-${nextReview}`);
@@ -419,24 +436,40 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
   return <main className="main board-main">
     <header><NavLink to={botHref(bot.slug, "board")} className="header-icon" title="Back to board" ariaLabel="Back to board"><ArrowLeft size={16} /></NavLink><strong>{bot.name} board · {statusInfo.label}</strong></header>
     <div className="board-page board-status-page">
-      <div className="board-heading">
-        <div><p className="board-eyebrow">WORKSPACE / BOARD / {statusInfo.label.toUpperCase()}</p><h1>{statusInfo.label}</h1><p className="board-subtitle">{tasks.length} {tasks.length === 1 ? "task" : "tasks"} in this bucket.</p></div>
-      </div>
       {error && <div className="error" role="alert">{error}<button type="button" onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
       {!data ? <p className="muted">Loading tasks…</p> : <>
-        {availableTags.length > 0 && <div className="board-tag-filters" aria-label="Tag filters">
-          <label>Include tags
-            <select multiple size={Math.min(4, availableTags.length)} value={includeTags} onChange={(event) => setIncludeTags([...event.currentTarget.selectedOptions].map((option) => option.value))}>
-              {availableTags.map((tag) => <option key={`include-${tag}`} value={tag}>{tag}</option>)}
-            </select>
-          </label>
-          <label>Exclude tags
-            <select multiple size={Math.min(4, availableTags.length)} value={excludeTags} onChange={(event) => setExcludeTags([...event.currentTarget.selectedOptions].map((option) => option.value))}>
-              {availableTags.map((tag) => <option key={`exclude-${tag}`} value={tag}>{tag}</option>)}
-            </select>
-          </label>
-          {(includeTags.length > 0 || excludeTags.length > 0) && <button type="button" onClick={() => { setIncludeTags([]); setExcludeTags([]); }}>Clear tag filters</button>}
-        </div>}
+        {availableTags.length > 0 && <section className="board-tag-filters" aria-label="Tag filters">
+          <div className="board-tag-filter-toolbar">
+            <button type="button" className="board-tag-filter-toggle" aria-expanded={tagPickerOpen} aria-controls="board-tag-filter-picker" onClick={() => setTagPickerOpen((open) => !open)}>
+              Filter tags{activeTagFilterCount > 0 && <span className="board-tag-filter-count">{activeTagFilterCount}</span>}<ChevronDown size={15} aria-hidden="true" />
+            </button>
+            {activeTagFilterCount > 0 && <button type="button" className="board-tag-filter-clear" onClick={() => { setIncludeTags([]); setExcludeTags([]); }}>Clear all</button>}
+          </div>
+          {activeTagFilterCount > 0 && <div className="board-tag-filter-chips" aria-label="Active tag filters">
+            {includeTags.map((tag) => <button type="button" className="board-tag-filter-chip is-include" key={`include-${tag}`} aria-label={`Remove included tag filter ${tag}`} onClick={() => setIncludeTags((current) => current.filter((item) => item !== tag))}>
+              <span>Include</span> {tag}<X size={13} aria-hidden="true" />
+            </button>)}
+            {excludeTags.map((tag) => <button type="button" className="board-tag-filter-chip is-exclude" key={`exclude-${tag}`} aria-label={`Remove excluded tag filter ${tag}`} onClick={() => setExcludeTags((current) => current.filter((item) => item !== tag))}>
+              <span>Exclude</span> {tag}<X size={13} aria-hidden="true" />
+            </button>)}
+          </div>}
+          <div id="board-tag-filter-picker" className="board-tag-picker" hidden={!tagPickerOpen}>
+            <label className="board-tag-filter-search">Search tags
+              <input type="search" value={tagSearch} placeholder="Type a tag name" onChange={(event) => setTagSearch(event.target.value)} onKeyDown={(event) => {
+                if (event.key === "Escape") setTagPickerOpen(false);
+              }} />
+            </label>
+            <div className="board-tag-picker-list" aria-label="Available tags">
+              {matchingTags.length === 0 ? <p className="muted">No matching tags.</p> : matchingTags.map((tag) => <div className="board-tag-picker-row" key={tag}>
+                <span className="board-tag">{tag}</span>
+                <div className="board-tag-picker-actions">
+                  <button type="button" className={`board-tag-filter-action is-include${includeTags.includes(tag) ? " is-active" : ""}`} aria-pressed={includeTags.includes(tag)} onClick={() => toggleTagFilter(tag, "include")}>Include</button>
+                  <button type="button" className={`board-tag-filter-action is-exclude${excludeTags.includes(tag) ? " is-active" : ""}`} aria-pressed={excludeTags.includes(tag)} onClick={() => toggleTagFilter(tag, "exclude")}>Exclude</button>
+                </div>
+              </div>)}
+            </div>
+          </div>
+        </section>}
         <div className="board-status-list">
           {visibleTasks.map((task) => <article className="board-detail board-status-card" key={task.id} id={`board-status-task-${task.id}`} tabIndex={-1}>
             <div className="board-status-card-heading">
