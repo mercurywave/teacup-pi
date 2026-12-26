@@ -2320,6 +2320,18 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             <button type="button" className="chat-new" title="New chat" aria-label="New chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /></button>
           </div>
           <div className="chat-header-right">
+            <select
+              className="mobile-bot-select"
+              aria-label="Choose bot"
+              value={botId ?? ""}
+              disabled={!bots.length}
+              onChange={(event) => {
+                const selectedBot = bots.find((bot) => String(bot.id) === event.target.value);
+                if (selectedBot) chooseBot(selectedBot.id);
+              }}
+            >
+              {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+            </select>
             {!connected && snapshot && <span className="muted" role="status">Reconnecting…</span>}
             {activeBot && <span className="chat-header-bot-wrap">
               <BotAvatar bot={activeBot} />

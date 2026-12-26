@@ -1996,6 +1996,10 @@ header strong {
     min-width: 0
 }
 
+.mobile-bot-select {
+    display: none
+}
+
 .chat-header-bot-wrap {
     position: relative;
     display: flex;
@@ -3620,21 +3624,71 @@ a.theme-toggle {
 
 @media(max-width:650px) {
     .sidebar {
-        width: 145px;
-        padding: 20px 10px
+        display: none
     }
 
-    .brand strong {
-        font-size: 16px
+    .chat-header {
+        height: 66px;
+        min-height: 66px;
+        padding: 8px 12px;
+        gap: 4px
     }
 
-    .brand-icon {
-        width: 32px;
-        height: 32px
+    .chat-header-left {
+        flex: 1 1 auto;
+        gap: 2px
     }
 
-    .sidebar-label {
-        font-size: 9px
+    .chat-title-row {
+        flex: 1 1 auto
+    }
+
+    .chat-title {
+        max-width: 100%;
+        padding: 8px 5px
+    }
+
+    .chat-title-edit {
+        display: none
+    }
+
+    .chat-new {
+        flex: none;
+        width: 40px;
+        height: 40px
+    }
+
+    .chat-header-right {
+        flex: 0 0 auto;
+        gap: 2px
+    }
+
+    .mobile-bot-select {
+        display: block;
+        width: 104px;
+        max-width: 30vw;
+        min-width: 0;
+        height: 40px;
+        padding: 0 22px 0 8px;
+        border: 1px solid #e4e3db;
+        border-radius: 7px;
+        background: #fff;
+        color: #302f2a;
+        font: inherit;
+        font-size: 13px
+    }
+
+    .chat-header-bot-wrap,
+    .chat-header-right > .muted,
+    .chat-header-right > .header-icon[aria-label="Workspace files"],
+    .chat-header-right > .header-icon[aria-label="Routines"],
+    .chat-header-right > .header-icon[aria-label="Bot settings"] {
+        display: none
+    }
+
+    .chat-header-right > .header-icon[aria-label="Board"] {
+        width: 40px;
+        height: 40px
     }
 
     .main header {
@@ -3671,12 +3725,65 @@ a.theme-toggle {
         max-width: 105px
     }
 
+    :root[data-theme="dark"] .mobile-bot-select {
+        border-color: #454c43;
+        background: #20231f;
+        color: #dddeda
+    }
+
     .thread {
         padding: 24px 15px
     }
 
     .composer-wrap {
-        padding: 0 12px 12px
+        padding: 0 8px max(8px, env(safe-area-inset-bottom))
+    }
+
+    .composer {
+        padding: 9px
+    }
+
+    .composer textarea {
+        min-height: 44px;
+        max-height: 160px;
+        resize: none
+    }
+
+    .board-main > header {
+        gap: 8px;
+        padding: 8px 12px
+    }
+
+    .board-main > header strong {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap
+    }
+
+    .board-columns {
+        display: flex;
+        flex-direction: column;
+        overflow: visible;
+        padding-bottom: 0
+    }
+
+    .board-column {
+        width: 100%;
+        min-height: 0
+    }
+
+    .board-column.is-collapsed h2 {
+        flex-direction: row
+    }
+
+    .board-column.is-collapsed .board-column-toggle {
+        flex-direction: row;
+        min-height: 0
+    }
+
+    .board-column.is-collapsed .board-column-name {
+        writing-mode: horizontal-tb
     }
 
     .composer-actions span {

@@ -76,6 +76,32 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   const base = `http://127.0.0.1:${address.port}`;
   await page.goto(`${base}/other?chat=20`, { waitUntil: "commit" });
   await page.getByRole("button", { name: "Earlier chat" }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator(".sidebar").isVisible(), false);
+  assert.equal(await page.getByRole("link", { name: "Board" }).isVisible(), true);
+  const composerFits = await page.locator(".composer").evaluate((composer) => {
+    const rect = composer.getBoundingClientRect();
+    return rect.left >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight;
+  });
+  assert.equal(composerFits, true);
+  const botPicker = page.getByLabel("Choose bot");
+  await botPicker.waitFor();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const headerFits = await page.locator(".chat-header").evaluate((header) => {
+      const left = header.querySelector(".chat-header-left")?.getBoundingClientRect();
+      const right = header.querySelector(".chat-header-right")?.getBoundingClientRect();
+      return header.scrollWidth <= header.clientWidth && !!left && !!right && left.right <= right.left;
+    });
+    assert.equal(headerFits, true, `chat header should fit at ${width}px`);
+  }
+  await botPicker.selectOption("1");
+  await page.waitForURL(`${base}/bot`);
+  await botPicker.selectOption("2");
+  await page.waitForURL(`${base}/other`);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${base}/other?chat=20`, { waitUntil: "commit" });
+  await page.getByRole("button", { name: "Earlier chat" }).waitFor();
   await page.getByRole("button", { name: "Context 12% used" }).waitFor();
   assert.equal(await page.locator(".composer-actions-right .context-usage-ring").count(), 1);
   assert.equal(await page.locator(".composer-actions-right .context-usage-progress").count(), 1);
@@ -107,6 +133,7 @@ test("bot settings manage profiles that the board can select", { skip: !browserP
   browser = await chromium.launch({ executablePath: browserPath, headless: true });
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
+  page.on("pageerror", (error) => console.error("Browser error:", error));
   const profiles: Array<{ id: string; name: string; model: string | null; thinkingLevel: string | null }> = [
     { id: "profile-default", name: "Defaults", model: null, thinkingLevel: null },
   ];
@@ -114,7 +141,7 @@ test("bot settings manage profiles that the board can select", { skip: !browserP
     id: `task-${index}`, botId: 1, title: `Task ${index}`, description: "Long board task",
     status: "done", position: index + 1, runState: "idle", error: null,
     createdAt: "2026-12-25T00:00:00.000Z", updatedAt: "2026-12-25T00:00:00.000Z",
-    comments: [], runChatId: null, profileId: null,
+    comments: [], runChatId: null, profileId: null, tags: [],
   }));
   let queueProfileId: string | null = null;
   await page.route("**/api/**", async (route) => {
@@ -209,6 +236,15 @@ test("bot settings manage profiles that the board can select", { skip: !browserP
     bodyFits: true,
     boardScrolls: true,
   });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileBoard = await page.locator(".board-columns").evaluate((columns) => ({
+    display: getComputedStyle(columns).display,
+    direction: getComputedStyle(columns).flexDirection,
+    columnCount: columns.querySelectorAll(".board-column").length,
+    statusLinkCount: columns.querySelectorAll(".board-column-expand").length,
+    horizontalOverflow: columns.scrollWidth > columns.clientWidth,
+  }));
+  assert.deepEqual(mobileBoard, { display: "flex", direction: "column", columnCount: 5, statusLinkCount: 5, horizontalOverflow: false });
   const select = page.getByLabel("Default queue profile for Bot");
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
