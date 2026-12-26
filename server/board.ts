@@ -164,6 +164,7 @@ Tags:
 ${task.tags.length ? task.tags.join(", ") : "(none)"}
 Comments:
 ${comments || "(none)"}
+${task.autoDone ? "Automatic completion is enabled for this task. When work succeeds, the runner will move it directly to Done." : ""}
 
 During this run, do not call teacup-board comment, update, or move for this task. The board runner automatically saves your outcome summary as a comment and handles the status transition. Editing task details (including tags) during a run changes the task revision and prevents the automatic transition. Make changes in the project workspace instead.
 

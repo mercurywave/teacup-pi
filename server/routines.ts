@@ -2,15 +2,13 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { mkdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Harness } from "@earendil-works/pi-durable";
-import { configure, defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { Cron } from "croner";
-import { sharedWorkspace, type Bot, type BotStore } from "./bots.js";
+import { type Bot, type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
-import { readSoul } from "./soul.js";
-import { codeModeExtensionFor, modelSettingsFor } from "./model-settings.js";
+import type { BoardStore } from "./board-store.js";
 
 export interface Routine {
   id: string;
@@ -92,7 +90,7 @@ function nextRun(schedule: string, timezone: string): Date | null {
 
 /**
  * Scheduled routines, owned by bots. Each routine belongs to one bot, and a run creates a new chat
- * thread in that bot's thread list. Cron jobs are keyed by routine id, so jobs across bots never
+ * task in that bot's board. Cron jobs are keyed by routine id, so jobs across bots never
  * collide, and every job resolves its bot at run time.
  */
 export class RoutineManager {
@@ -101,6 +99,7 @@ export class RoutineManager {
   private readonly bots: BotStore;
   private readonly dataDir: string;
   private harness?: Harness;
+  private taskStore?: BoardStore;
   private readonly jobs = new Map<string, Cron>();
   private readonly running = new Set<string>();
   private onRun?: (botId: number) => void;
@@ -143,6 +142,10 @@ export class RoutineManager {
 
   attachHarness(harness: Harness): void {
     this.harness = harness;
+  }
+
+  attachTaskStore(taskStore: BoardStore): void {
+    this.taskStore = taskStore;
   }
 
   setOnRun(onRun: (botId: number) => void): void {
@@ -295,8 +298,8 @@ export class RoutineManager {
   private async execute(id: string): Promise<void> {
     if (this.running.has(id)) return;
     const routine = this.get(id);
-    const harness = this.harness;
-    if (!routine?.enabled || !harness) return;
+    const taskStore = this.taskStore;
+    if (!routine?.enabled || !taskStore) return;
     const bot = this.bots.get(routine.botId);
     if (!bot) {
       // Routine rows of a deleted bot are removed when the bot is deleted, so a missing bot here
@@ -307,46 +310,20 @@ export class RoutineManager {
     }
     this.running.add(id);
     const now = new Date();
-    let chatId: number | undefined;
     try {
-      const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
-      chatId = conversation.id;
-      const paths = this.bots.paths(bot);
-      const soul = await readSoul(paths.directory);
-      const modelSettings = modelSettingsFor(harness);
-      const settings = modelSettings.effective(bot.id);
-      const model = await modelSettings.resolve(bot.id);
-      await harness.commit(async (tx) => configure(tx, conversation.id, {
-        model,
-        cwd: paths.workspace,
-        thinkingLevel: settings.thinkingLevel,
-        compaction: settings.compaction,
-        extensions: settings.codeModeEnabled ? null : { remove: [codeModeExtensionFor(harness)] },
-        instructions: `You are ${bot.name}, a personal assistant running in a Docker container.
-Your bot name is "${bot.name}" and your bot slug is "${bot.slug}". Always use both identity fields correctly.
-Your working directory is ${paths.workspace}. Name that exact directory when explaining where you work.
-Shared projects live in ${sharedWorkspace(this.dataDir)}. Use shared work only when the user asks for it.
-
-${soul ? `# Soul\n${soul}` : ""}`.trimEnd(),
-      }), context);
-      this.chatMetadata.markRoutine(chatId, bot.id, now.toISOString());
+      taskStore.create(bot.id, {
+        title: routine.name,
+        description: routine.prompt,
+        status: "runnable",
+        tags: ["routine", routine.name],
+        autoDone: true,
+      });
       this.onRun?.(bot.id);
-      const submission = await conversation.submit({
-        type: "input",
-        content: routine.prompt,
-        requestId: `routine:${routine.id}:${now.toISOString()}`,
-      }, context);
       this.db.prepare(`
         UPDATE routines
-        SET last_run_at = ?, last_status = ?, last_error = NULL, last_chat_id = ?
+        SET last_run_at = ?, last_status = ?, last_error = NULL, last_chat_id = NULL
         WHERE id = ?
-      `).run(now.toISOString(), "started", chatId, id);
-      const settled = await submission.wait(context);
-      this.db.prepare(`
-        UPDATE routines
-        SET last_status = ?, last_error = ?
-        WHERE id = ?
-      `).run(settled.status === "done" ? "done" : "failed", settled.status === "done" ? null : String(settled.status), id);
+      `).run(now.toISOString(), "done", id);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       console.error(`Routine ${routine.id} failed:`, error);
@@ -354,7 +331,7 @@ ${soul ? `# Soul\n${soul}` : ""}`.trimEnd(),
         UPDATE routines
         SET last_run_at = ?, last_status = ?, last_error = ?, last_chat_id = ?
         WHERE id = ?
-      `).run(now.toISOString(), "failed", detail, chatId ?? null, id);
+      `).run(now.toISOString(), "failed", detail, null, id);
     } finally {
       this.running.delete(id);
       const refreshed = this.get(id);

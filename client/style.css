@@ -906,6 +906,27 @@ a.header-icon:hover {
     font-weight: 700
 }
 
+.board-form label.board-checkbox-row,
+.board-status-card-auto-done {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 18px
+}
+
+.board-form label.board-checkbox-row input[type="checkbox"],
+.board-status-card-auto-done input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    min-width: 18px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    accent-color: #4f6650
+}
+
 .board-form input,
 .board-form textarea,
 .board-form select {

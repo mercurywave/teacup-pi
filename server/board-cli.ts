@@ -32,8 +32,8 @@ function parseCommand(args: string[]): Record<string, unknown> {
     try { update = JSON.parse(values[1]); }
     catch { throw new Error("Update must be a JSON object"); }
     if (typeof update !== "object" || update === null || Array.isArray(update)
-      || Object.keys(update).length === 0 || Object.keys(update).some((key) => !["title", "description", "status", "position", "tags"].includes(key))) {
-      throw new Error("Update must be a non-empty JSON object with only title, description, status, position, or tags");
+      || Object.keys(update).length === 0 || Object.keys(update).some((key) => !["title", "description", "status", "position", "tags", "autoDone"].includes(key))) {
+      throw new Error("Update must be a non-empty JSON object with only title, description, status, position, tags, or autoDone");
     }
     return { action, id, patch: update };
   }

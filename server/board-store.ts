@@ -12,6 +12,7 @@ interface TaskRow {
   id: string; bot_id: number; title: string; description: string; status: BoardStatus;
   position: number; run_state: RunState; error: string | null; created_at: string;
   updated_at: string; run_chat_id: number | null; revision: number; profile_id: string | null;
+  auto_done: number;
 }
 
 export interface BoardProfile {
@@ -22,6 +23,7 @@ export interface BoardTask {
   id: string; botId: number; title: string; description: string; status: BoardStatus;
   position: number; runState: RunState; error: string | null; createdAt: string;
   updatedAt: string; runChatId: number | null; revision: number; profileId: string | null;
+  autoDone: boolean;
   tags: string[];
   comments: Array<{ id: string; author: string; body: string; createdAt: string }>;
 }
@@ -55,7 +57,7 @@ function tags(value: unknown): string[] {
     if (typeof item !== "string") throw new Error("Tags must be a list of text strings");
     const tag = item.trim();
     if (!tag) continue;
-    if (tag.length > 50) throw new Error("Each tag must be at most 50 characters");
+    if (tag.length > 100) throw new Error("Each tag must be at most 100 characters");
     const key = tag.toLocaleLowerCase();
     if (!seen.has(key)) {
       seen.add(key);
@@ -63,6 +65,11 @@ function tags(value: unknown): string[] {
     }
   }
   return result;
+}
+
+function autoDone(value: unknown): boolean {
+  if (typeof value !== "boolean") throw new Error("Auto-done must be true or false");
+  return value;
 }
 
 export class BoardStore {
@@ -103,6 +110,7 @@ export class BoardStore {
     `);
     const columns = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "profile_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN profile_id TEXT");
+    if (!columns.some((column) => column.name === "auto_done")) this.db.exec("ALTER TABLE tasks ADD COLUMN auto_done INTEGER NOT NULL DEFAULT 0");
   }
 
   private fromRow(row: TaskRow): BoardTask {
@@ -114,7 +122,7 @@ export class BoardStore {
       id: row.id, botId: row.bot_id, title: row.title, description: row.description,
       status: row.status, position: row.position, runState: row.run_state, error: row.error,
       createdAt: row.created_at, updatedAt: row.updated_at, runChatId: row.run_chat_id,
-      revision: row.revision, profileId: row.profile_id, tags, comments,
+      revision: row.revision, profileId: row.profile_id, autoDone: row.auto_done === 1, tags, comments,
     };
   }
 
@@ -141,12 +149,13 @@ export class BoardStore {
     const description = text(input.description ?? "", "Description", 100000);
     const column = status(input.status ?? "ideas");
     const profileId = this.validateProfileId(botId, input.profileId ?? null);
+    const shouldAutoDone = input.autoDone === undefined ? false : autoDone(input.autoDone);
     const taskTags = input.tags === undefined ? [] : tags(input.tags);
     const now = new Date().toISOString();
     const row = this.db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS position FROM tasks WHERE bot_id = ? AND status = ?")
       .get(botId, column) as { position: number };
-    this.db.prepare("INSERT INTO tasks (id, bot_id, title, description, status, position, created_at, updated_at, profile_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, botId, title, description, column, row.position, now, now, profileId);
+    this.db.prepare("INSERT INTO tasks (id, bot_id, title, description, status, position, created_at, updated_at, profile_id, auto_done) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, botId, title, description, column, row.position, now, now, profileId, shouldAutoDone ? 1 : 0);
     this.replaceTags(id, taskTags);
     return this.get(botId, id);
   }
@@ -157,6 +166,7 @@ export class BoardStore {
     const description = patch.description === undefined ? task.description : text(patch.description, "Description", 100000);
     const column = patch.status === undefined ? task.status : status(patch.status);
     const profileId = patch.profileId === undefined ? task.profileId : this.validateProfileId(botId, patch.profileId);
+    const shouldAutoDone = patch.autoDone === undefined ? task.autoDone : autoDone(patch.autoDone);
     const taskTags = patch.tags === undefined ? task.tags : tags(patch.tags);
     if (task.runState === "running" && column !== task.status) throw new Error("Stop the task before moving it");
     let position = task.position;
@@ -177,12 +187,12 @@ export class BoardStore {
     }
     const state = column !== task.status ? "idle" : task.runState;
     const tagsChanged = taskTags.length !== task.tags.length || taskTags.some((tag, index) => tag !== task.tags[index]);
-    const revision = task.revision + (title !== task.title || description !== task.description || profileId !== task.profileId || tagsChanged ? 1 : 0);
+    const revision = task.revision + (title !== task.title || description !== task.description || profileId !== task.profileId || shouldAutoDone !== task.autoDone || tagsChanged ? 1 : 0);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare(`UPDATE tasks SET title = ?, description = ?, status = ?, position = ?, run_state = ?,
-        error = ?, updated_at = ?, revision = ?, profile_id = ? WHERE id = ?`)
-        .run(title, description, column, position, state, column !== task.status ? null : task.error, new Date().toISOString(), revision, profileId, id);
+        error = ?, updated_at = ?, revision = ?, profile_id = ?, auto_done = ? WHERE id = ?`)
+        .run(title, description, column, position, state, column !== task.status ? null : task.error, new Date().toISOString(), revision, profileId, shouldAutoDone ? 1 : 0, id);
       if (order) {
         const reorder = this.db.prepare("UPDATE tasks SET position = ? WHERE id = ?");
         order.forEach((taskId, index) => reorder.run(index + 1, taskId));
@@ -435,9 +445,10 @@ export class BoardStore {
     this.comment(botId, id, summary, "agent");
     if (task.revision !== revision) return this.setRun(botId, id, "needs_input",
       "Task details changed while the agent was working. Its result was added as a comment, but the task remains in Runnable. Review the task and result, then move it to Review or resume it.");
-    this.db.prepare(`UPDATE tasks SET status = 'review', run_state = 'idle', error = NULL, updated_at = ?,
-      position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE bot_id = ? AND status = 'review') WHERE id = ?`)
-      .run(new Date().toISOString(), botId, id);
+    const column = task.autoDone ? "done" : "review";
+    this.db.prepare(`UPDATE tasks SET status = ?, run_state = 'idle', error = NULL, updated_at = ?,
+      position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE bot_id = ? AND status = ?) WHERE id = ?`)
+      .run(column, new Date().toISOString(), botId, column, id);
     return this.get(botId, id);
   }
 

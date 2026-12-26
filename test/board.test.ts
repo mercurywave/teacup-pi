@@ -24,7 +24,7 @@ test("board tasks and queue settings persist, stay bot-scoped, and support order
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-store-"));
   let store = new BoardStore(dataDir);
   t.after(async () => { store.close(); await rm(dataDir, { recursive: true, force: true }); });
-  const first = store.create(1, { title: "First", status: "runnable" });
+  const first = store.create(1, { title: "First", status: "runnable", autoDone: true });
   const second = store.create(1, { title: "Second", status: "runnable" });
   store.update(1, first.id, { tags: ["backend", "urgent", "Backend"] });
   store.create(2, { title: "Other", status: "runnable" });
@@ -49,6 +49,7 @@ test("board tasks and queue settings persist, stay bot-scoped, and support order
   assert.equal(store.instructions(2), "");
   assert.equal(store.get(2, first.id).comments[0].body, "A decision");
   assert.deepEqual(store.get(2, first.id).tags, ["backend", "urgent"]);
+  assert.equal(store.get(2, first.id).autoDone, true);
   assert.throws(() => store.setQueue({ concurrency: 0 }), /Concurrency/);
 });
 
@@ -66,6 +67,21 @@ test("task edits during a run preserve the outcome comment and require review", 
   assert.equal(result.runState, "needs_input");
   assert.match(result.error ?? "", /result was added as a comment.*move it to Review or resume it/);
   assert.equal(result.comments.length, 1);
+  assert.equal(result.comments[0].body, "Finished and checked.");
+});
+
+test("automatically done tasks finish in Done", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-auto-done-"));
+  const store = new BoardStore(dataDir);
+  t.after(async () => { store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const task = store.create(1, { title: "Routine task", status: "runnable", tags: ["routine", "Daily"], autoDone: true });
+
+  store.setRun(1, task.id, "running", null);
+  const result = store.finish(1, task.id, task.revision, "Finished and checked.");
+
+  assert.equal(result.status, "done");
+  assert.equal(result.runState, "idle");
+  assert.equal(result.autoDone, true);
   assert.equal(result.comments[0].body, "Finished and checked.");
 });
 

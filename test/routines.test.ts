@@ -6,13 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ConversationId } from "@earendil-works/pi-durable";
 import { readConfig } from "../server/config.js";
 import { BotStore } from "../server/bots.js";
 import { openDefaultHarness } from "./helpers.js";
 import { RoutineManager } from "../server/routines.js";
-import { modelSettingsFor } from "../server/model-settings.js";
 import { ChatMetadataStore } from "../server/chat-metadata.js";
+import { BoardStore } from "../server/board-store.js";
 
 test("persists routines and registers exactly two routine tools", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-routines-"));
@@ -197,45 +196,24 @@ test("routine tools use the calling conversation's bot", async (t) => {
   assert.equal(routines.get(otherRoutine.id), undefined);
 });
 
-test("runs a routine with its bot's model settings", async (t) => {
+test("routine runs create runnable automatically completing tasks", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-routine-model-"));
-  const bodies: Array<{ model: string; max_tokens?: number; max_completion_tokens?: number; reasoning_effort?: string }> = [];
-  const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
-    const base = { id: "routine", object: "chat.completion.chunk", created: 1, model: "mock" };
-    const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
-    res.writeHead(200, { "Content-Type": "text/event-stream" });
-    res.write(frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "Done." }, finish_reason: null }] }));
-    res.write(frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
-    res.end("data: [DONE]\n\n");
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
   const bots = new BotStore(dataDir);
   bots.ensureDefault();
   const other = bots.create({ name: "Other" });
   const routines = await RoutineManager.open(dataDir, bots);
-  const config = readConfig({ DATA_DIR: dataDir, LLM_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LLM_MODEL: "default" });
+  const boardStore = new BoardStore(dataDir);
+  routines.attachTaskStore(boardStore);
+  const config = readConfig({ DATA_DIR: dataDir });
   const opened = await openDefaultHarness(config, { routines }, { bots });
   routines.attachHarness(opened.harness);
-  modelSettingsFor(opened.harness).set(other.id, {
-    model: "routine-model",
-    contextWindow: 16000,
-    maxTokens: 600,
-    thinkingLevel: "low",
-    compactionPreset: "lean",
-  }, [other.id]);
   const routine = routines.create({ botId: other.id, name: "Run", prompt: "Hello", schedule: "* * * * * *" });
   routines.start();
   t.after(async () => {
+    boardStore.close();
     routines.close();
     await opened.harness.close(BACKGROUND_CONTEXT);
     opened.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(dataDir, { recursive: true, force: true });
   });
   const deadline = Date.now() + 7000;
@@ -243,12 +221,10 @@ test("runs a routine with its bot's model settings", async (t) => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.equal(routines.get(routine.id)?.lastStatus, "done");
-  assert.equal(bodies[0]?.model, "routine-model");
-  assert.equal(bodies[0]?.max_tokens ?? bodies[0]?.max_completion_tokens, 600);
-  assert.equal(bodies[0]?.reasoning_effort, "low");
-  const chat = routines.get(routine.id)?.lastChatId;
-  assert.ok(chat);
-  assert.deepEqual((await (await opened.harness.conversation(chat as ConversationId, BACKGROUND_CONTEXT))?.agent(BACKGROUND_CONTEXT))?.compaction, {
-    enabled: true, reserveTokens: 4000, keepRecentTokens: 2400, backgroundTokens: 2400,
-  });
+  const task = boardStore.list(other.id)[0];
+  assert.equal(task.title, "Run");
+  assert.equal(task.description, "Hello");
+  assert.equal(task.status, "runnable");
+  assert.deepEqual(task.tags, ["routine", "Run"]);
+  assert.equal(task.autoDone, true);
 });

@@ -25,6 +25,7 @@ const boardControl = await openBoardControl(config.dataDir, board, bots);
 await board.start();
 harness.resume();
 routines.attachHarness(harness);
+routines.attachTaskStore(board.store);
 routines.start();
 const plugins = new PluginManager(config.dataDir, config.port, bots);
 const control = await openPluginControl(config.dataDir, plugins);
