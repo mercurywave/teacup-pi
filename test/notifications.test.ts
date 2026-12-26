@@ -16,11 +16,10 @@ test("only finished replies for an enabled bot can produce a notification", () =
     type: "view", id: 42, botId: 2,
     view: { conversation: { id: 42 as ConversationId }, entries: [], docs: { "pi.live": { run: {} } } },
   };
-  assert.equal(replyNotification(progress, bots, settings, false), undefined);
-  assert.equal(replyNotification(reply, bots, settings, true), undefined);
-  assert.equal(replyNotification({ ...reply, botId: 1 }, bots, settings, false), undefined);
-  assert.deepEqual(replyNotification(reply, bots, settings, false), {
+  assert.equal(replyNotification(progress, bots, settings), undefined);
+  assert.equal(replyNotification({ ...reply, botId: 1 }, bots, settings), undefined);
+  assert.deepEqual(replyNotification(reply, bots, settings), {
     title: "Second replied", body: "Finished", tag: "teacup-chat-42", bot: bots[1], chatId: 42,
   });
-  assert.equal(replyNotification({ ...reply, body: "" }, bots, settings, false)?.body, "Chat 42");
+  assert.equal(replyNotification({ ...reply, body: "" }, bots, settings)?.body, "Chat 42");
 });

@@ -1508,17 +1508,16 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             if (value.botId === botIdRef.current) setProfilesRevision((current) => current + 1);
           } else if (value.type === "reply-ready") {
             if (!("Notification" in window)) return;
-            const focused = document.hasFocus();
             void request<{ settings: { global: NotifyOnFinish; bots: Record<string, NotifyOnFinish> } }>("/api/notification-settings?scope=0")
               .then(async ({ settings }) => {
                 if (!active) return;
-                const candidate = replyNotification(value, botsRef.current, settings, focused || document.hasFocus());
+                const candidate = replyNotification(value, botsRef.current, settings);
                 if (!candidate) return;
                 if (Notification.permission === "default" && !notifyRequested.current) {
                   notifyRequested.current = true;
                   await Notification.requestPermission();
                 }
-                if (!active || document.hasFocus() || Notification.permission !== "granted") return;
+                if (!active || Notification.permission !== "granted") return;
                 const notification = new Notification(candidate.title, { body: candidate.body, tag: candidate.tag });
                 readChats.current.add(candidate.chatId);
                 notification.onclick = () => {
@@ -2465,8 +2464,7 @@ function credentialUrl(credential: GitCredentialMetadata): string {
 /**
  * The "notify when a reply is ready" preference. On the global page it sets the application-wide
  * default; on a bot's page it pins that bot on or off, or hands the decision back to the global
- * setting. Only chats the user typed into ever announce a reply, and a notification shows only
- * while no Teacup tab has focus.
+ * setting. Only chats the user typed into ever announce a reply.
  */
 interface PendingPairRequest {
   id: string;
@@ -2568,7 +2566,7 @@ function NotificationSettingsSection({ botId, botName }: { botId: number | null;
     <h2>Reply notifications</h2>
     <p>
       {botId === null
-        ? "The default for every bot: when a bot finishes a reply in a chat you started, your browser shows a notification — but only while no Teacup tab has focus. Chats a routine runs stay quiet."
+        ? "The default for every bot: when a bot finishes a reply in a chat you started, your browser shows a notification. Chats a routine runs stay quiet."
         : `Whether ${botName ?? "this bot"} shows browser notifications when it finishes a reply in a chat you started. Routine runs stay quiet.`}
     </p>
     {error && <div className="error" role="alert">{error}</div>}
