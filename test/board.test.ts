@@ -52,6 +52,23 @@ test("board tasks and queue settings persist, stay bot-scoped, and support order
   assert.throws(() => store.setQueue({ concurrency: 0 }), /Concurrency/);
 });
 
+test("task edits during a run preserve the outcome comment and require review", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-conflict-"));
+  const store = new BoardStore(dataDir);
+  t.after(async () => { store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const task = store.create(1, { title: "Task", status: "runnable" });
+  store.setRun(1, task.id, "running", null);
+  store.update(1, task.id, { tags: ["updated"] });
+
+  const result = store.finish(1, task.id, task.revision, "Finished and checked.");
+
+  assert.equal(result.status, "runnable");
+  assert.equal(result.runState, "needs_input");
+  assert.match(result.error ?? "", /result was added as a comment.*move it to Review or resume it/);
+  assert.equal(result.comments.length, 1);
+  assert.equal(result.comments[0].body, "Finished and checked.");
+});
+
 test("profiles persist per bot, validate references, and clear assignments when deleted", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-profiles-"));
   let store = new BoardStore(dataDir);
@@ -242,6 +259,9 @@ test("global queue pauses across bots and continues an incomplete task in the sa
   assert.equal(maxActive, 1);
   assert.equal(JSON.parse(bodies[0]).model, "task-model");
   assert.equal(JSON.parse(bodies[0]).reasoning_effort, "low");
+  assert.match(bodies[0], /do not call teacup-board comment, update, or move/);
+  assert.match(bodies[0], /Your summary will be posted as a task comment/);
+  assert.doesNotMatch(bodies[0], /teacup-board update .*tags array/);
   assert.equal(JSON.parse(bodies[2]).model, "mock");
   assert.match(bodies[1], /Still working/);
   const completed = board.store.get(firstBot.id, first.id);

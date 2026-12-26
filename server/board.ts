@@ -165,13 +165,13 @@ ${task.tags.length ? task.tags.join(", ") : "(none)"}
 Comments:
 ${comments || "(none)"}
 
-Use teacup-board update ${task.id} with a JSON tags array to add or replace durable tags on this task.
+During this run, do not call teacup-board comment, update, or move for this task. The board runner automatically saves your outcome summary as a comment and handles the status transition. Editing task details (including tags) during a run changes the task revision and prevents the automatic transition. Make changes in the project workspace instead.
 
 When you finish or need user input, end your final answer with exactly one line:
 TEACUP_TASK_OUTCOME: {"status":"review","summary":"what changed and how it was checked"}
 or:
 TEACUP_TASK_OUTCOME: {"status":"needs_input","summary":"question or blocker"}
-Use valid single-line JSON. Do not mark the task done yourself.`;
+Use valid single-line JSON. Your summary will be posted as a task comment. Do not post it separately or mark the task done yourself.`;
     const queue = this.store.queue();
     let continuation = 0;
     let timeouts = 0;

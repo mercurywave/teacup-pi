@@ -433,7 +433,8 @@ export class BoardStore {
   finish(botId: number, id: string, revision: number, summary: string): BoardTask {
     const task = this.get(botId, id);
     this.comment(botId, id, summary, "agent");
-    if (task.revision !== revision) return this.setRun(botId, id, "needs_input", "Task changed during the run; review the result before moving it.");
+    if (task.revision !== revision) return this.setRun(botId, id, "needs_input",
+      "Task details changed while the agent was working. Its result was added as a comment, but the task remains in Runnable. Review the task and result, then move it to Review or resume it.");
     this.db.prepare(`UPDATE tasks SET status = 'review', run_state = 'idle', error = NULL, updated_at = ?,
       position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE bot_id = ? AND status = 'review') WHERE id = ?`)
       .run(new Date().toISOString(), botId, id);
