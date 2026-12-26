@@ -41,7 +41,7 @@ import {
 } from "lucide-react";
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSkill, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 import { NavLink, botHref, chatHref, navigate, parseRoute, routeHref, useRoute } from "./routing.js";
-import { replyNotification } from "./notifications.js";
+import { replyNotification, runNotificationInOneTab } from "./notifications.js";
 import { columnTasks, dropPosition, filterSearchedTasks, filterTaggedTasks, paginatedColumnTasks, topColumnTasks, type BoardStatus } from "./board.js";
 
 interface Snapshot {
@@ -1706,24 +1706,24 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             if (value.botId === botIdRef.current) setProfilesRevision((current) => current + 1);
           } else if (value.type === "reply-ready") {
             if (!("Notification" in window)) return;
-            void request<{ settings: { global: NotifyOnFinish; bots: Record<string, NotifyOnFinish> } }>("/api/notification-settings?scope=0")
-              .then(async ({ settings }) => {
-                if (!active) return;
-                const candidate = replyNotification(value, botsRef.current, settings);
-                if (!candidate) return;
-                if (Notification.permission === "default" && !notifyRequested.current) {
-                  notifyRequested.current = true;
-                  await Notification.requestPermission();
-                }
-                if (!active || Notification.permission !== "granted") return;
-                const notification = new Notification(candidate.title, { body: candidate.body, tag: candidate.tag });
-                readChats.current.add(candidate.chatId);
-                notification.onclick = () => {
-                  window.focus();
-                  notification.close();
-                  window.location.assign(chatHref(candidate.bot.slug, candidate.chatId));
-                };
-              })
+            void runNotificationInOneTab(value.id, async () => {
+              const { settings } = await request<{ settings: { global: NotifyOnFinish; bots: Record<string, NotifyOnFinish> } }>("/api/notification-settings?scope=0");
+              if (!active) return;
+              const candidate = replyNotification(value, botsRef.current, settings);
+              if (!candidate) return;
+              if (Notification.permission === "default" && !notifyRequested.current) {
+                notifyRequested.current = true;
+                await Notification.requestPermission();
+              }
+              if (!active || Notification.permission !== "granted") return;
+              const notification = new Notification(candidate.title, { body: candidate.body, tag: candidate.tag });
+              readChats.current.add(candidate.chatId);
+              notification.onclick = () => {
+                window.focus();
+                notification.close();
+                window.location.assign(chatHref(candidate.bot.slug, candidate.chatId));
+              };
+            })
               .catch((failure: unknown) => console.error("Could not show reply notification:", failure));
           } else if (value.type === "view" && value.id === selectedRef.current && (botIdRef.current === null || value.botId === botIdRef.current)) {
             // A view without a live run means this bot's chat is idle again; drop its sidebar dot.

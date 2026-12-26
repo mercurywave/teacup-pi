@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ConversationId } from "@earendil-works/pi-durable";
-import { replyNotification } from "../client/notifications.js";
+import { notificationLockName, replyNotification } from "../client/notifications.js";
 import type { BotSummary, ServerEvent } from "../shared/protocol.js";
 
 test("only finished replies for an enabled bot can produce a notification", () => {
@@ -22,4 +22,9 @@ test("only finished replies for an enabled bot can produce a notification", () =
     title: "Second replied", body: "Finished", tag: "teacup-chat-42", bot: bots[1], chatId: 42,
   });
   assert.equal(replyNotification({ ...reply, body: "" }, bots, settings)?.body, "Chat 42");
+});
+
+test("reply notifications use a chat-specific cross-tab lock", () => {
+  assert.equal(notificationLockName(42), "teacup-reply-notification:42");
+  assert.notEqual(notificationLockName(42), notificationLockName(43));
 });

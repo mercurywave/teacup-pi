@@ -1,5 +1,13 @@
 import type { BotSummary, NotifyOnFinish, ServerEvent } from "../shared/protocol.js";
 
+interface NotificationLockManager {
+  request(
+    name: string,
+    options: { ifAvailable: true },
+    callback: () => Promise<unknown>,
+  ): Promise<unknown>;
+}
+
 export function replyNotification(
   event: ServerEvent,
   bots: readonly BotSummary[],
@@ -16,4 +24,37 @@ export function replyNotification(
     bot,
     chatId: event.id,
   };
+}
+
+export function notificationLockName(chatId: number): string {
+  return `teacup-reply-notification:${chatId}`;
+}
+
+export async function runNotificationInOneTab(
+  chatId: number,
+  action: () => Promise<void>,
+): Promise<void> {
+  const lockManager = typeof navigator === "undefined"
+    ? undefined
+    : (navigator as Navigator & { locks?: NotificationLockManager }).locks;
+  if (!lockManager) {
+    try {
+      const claimKey = `${notificationLockName(chatId)}:claim`;
+      if (localStorage.getItem(claimKey) !== null) return;
+      localStorage.setItem(claimKey, "1");
+      try {
+        await action();
+      } finally {
+        localStorage.removeItem(claimKey);
+      }
+    } catch {
+      await action();
+    }
+    return;
+  }
+  await lockManager.request(
+    notificationLockName(chatId),
+    { ifAvailable: true },
+    async () => { await action(); },
+  );
 }
