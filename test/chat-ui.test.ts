@@ -26,7 +26,10 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     const body = url.pathname === "/api/plugins" ? { plugins: [] }
-      : url.pathname === "/api/startup-failure" ? { failure: null } : {};
+      : url.pathname === "/api/startup-failure" ? { failure: null }
+      : url.pathname.endsWith("/context") ? { tokens: 116500, contextWindow: 1000000, percent: 11.65 }
+      : url.pathname === "/api/model-settings" ? { effective: { contextWindow: 1000000, compaction: { reserveTokens: 3000 } } }
+      : {};
     await route.fulfill({ json: body });
   });
 
@@ -73,6 +76,11 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   const base = `http://127.0.0.1:${address.port}`;
   await page.goto(`${base}/other?chat=20`, { waitUntil: "commit" });
   await page.getByRole("button", { name: "Earlier chat" }).waitFor();
+  await page.getByRole("button", { name: "Context 12% used" }).waitFor();
+  assert.equal(await page.locator(".composer-actions-right .context-usage-ring").count(), 1);
+  assert.equal(await page.locator(".composer-actions-right .context-usage-progress").count(), 1);
+  await page.getByRole("button", { name: "Context 12% used" }).hover();
+  await page.getByRole("button", { name: "Compact conversation" }).waitFor();
   assert.equal(new URL(page.url()).search, "?chat=20");
   await page.reload({ waitUntil: "commit" });
   await page.getByRole("button", { name: "Earlier chat" }).waitFor();

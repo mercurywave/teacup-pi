@@ -53,6 +53,7 @@ interface Snapshot {
 }
 interface DraftImage extends ImageAttachment { name: string; size: number }
 interface PendingMessage { id: string; chatId: number; content: string; images: DraftImage[] }
+interface ContextUsage { tokens: number; contextWindow: number; percent: number }
 type AvatarStyle = "gaze" | "moods" | "sprouts" | "critters";
 
 function diceBearUrl(bot: Pick<BotSummary, "avatarStyle" | "avatarSeed">): string | null {
@@ -1229,6 +1230,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [pending, setPending] = useState<PendingMessage | null>(null);
   const [sending, setSending] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null);
+  const [contextSettings, setContextSettings] = useState<EffectiveModelSettings | null>(null);
+  const [compacting, setCompacting] = useState(false);
+  const [contextTooltipPinned, setContextTooltipPinned] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   // The URL is the source of truth for which page is showing and what it is showing; the state here
@@ -1717,6 +1722,43 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     }
   }, [page, pending, selected, sending]);
 
+  const loadContextUsage = useCallback(async (chatId: number) => {
+    const bot = botIdRef.current === null ? "" : `&bot=${botIdRef.current}`;
+    try {
+      const [usage, settings] = await Promise.all([
+        request<ContextUsage>(`/api/sessions/${chatId}/context?bot=${botIdRef.current ?? ""}`),
+        request<{ effective: EffectiveModelSettings }>(`/api/model-settings?scope=${botIdRef.current ?? 0}`),
+      ]);
+      if (selectedRef.current === chatId) {
+        if (typeof usage.tokens === "number" && typeof usage.contextWindow === "number" && typeof usage.percent === "number") {
+          setContextUsage(usage);
+        } else {
+          setContextUsage(null);
+        }
+        if (settings.effective?.contextWindow && settings.effective?.compaction) {
+          setContextSettings(settings.effective);
+        } else {
+          setContextSettings(null);
+        }
+      }
+    } catch (failure) {
+      if (selectedRef.current === chatId) {
+        console.error("Could not load context usage:", failure);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (page !== "chat" || selected === null) return;
+    void loadContextUsage(selected);
+    setContextTooltipPinned(false);
+  }, [page, selected, botId, loadContextUsage]);
+
+  useEffect(() => {
+    if (page !== "chat" || selected === null || !snapshot || snapshot.id !== selected) return;
+    void loadContextUsage(selected);
+  }, [page, selected, snapshot?.entries, loadContextUsage]);
+
   useEffect(() => {
     if (editingTitle) titleInputRef.current?.select();
   }, [editingTitle]);
@@ -1806,6 +1848,21 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     if (selected === null) return;
     try { await post(`/api/sessions/${selected}/stop`, botId === null ? {} : { bot: botId }); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "Could not stop the run"); }
+  }
+  async function compactConversation() {
+    if (selected === null || compacting) return;
+    setCompacting(true);
+    setError("");
+    try {
+      await post(`/api/sessions/${selected}/compact`, botId === null ? {} : { bot: botId });
+      for (const delay of [800, 2500, 5000]) {
+        window.setTimeout(() => { void loadContextUsage(selected); }, delay);
+      }
+      window.setTimeout(() => setCompacting(false), 6000);
+    } catch (failure) {
+      setCompacting(false);
+      setError(failure instanceof Error ? failure.message : "Could not compact the conversation");
+    }
   }
   async function saveTitle() {
     if (selected === null) return;
@@ -2392,7 +2449,40 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           />
           {images.length > 0 && <div className="attachments">{images.map((image, index) => <div className="attachment" key={`${image.name}-${index}`}><img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} /><button type="button" aria-label={`Remove ${image.name}`} disabled={Boolean(pending) || readingImages} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={14} /></button></div>)}</div>}
           <input ref={imageInputRef} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden onChange={(event) => { void attachImages(event.target.files); event.target.value = ""; }} />
-          <div className="composer-actions"><div><button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button><span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span></div><div>{busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}{pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected || profileSaving.has(`${botId}:${selected}`)}><span>{ctrlEnterSubmit ? "Send (Ctrl+Enter)" : "Send (Enter)"}</span><Send size={13} /></button>}</div></div>
+          <div className="composer-actions">
+            <div>
+              <button type="button" onClick={() => imageInputRef.current?.click()} disabled={Boolean(pending) || readingImages || images.length >= MAX_IMAGES} aria-label="Attach images"><Paperclip size={15} /><span>Attach images</span></button>
+              <span>{readingImages ? "Reading images…" : pending ? `Unconfirmed message for Chat ${pending.chatId}` : ""}</span>
+            </div>
+            <div className="composer-actions-right">
+              {contextUsage ? <span className={`context-usage ${contextTooltipPinned ? "context-usage-pinned" : ""} ${contextUsage.percent >= 90 ? "context-usage-critical" : contextUsage.percent >= 70 ? "context-usage-warning" : ""}`}>
+                <button type="button" className="context-usage-ring" aria-label={`Context ${Math.round(contextUsage.percent)}% used`} aria-expanded={contextTooltipPinned} onClick={() => setContextTooltipPinned((pinned) => !pinned)}>
+                  <svg viewBox="0 0 30 30" aria-hidden="true">
+                    <circle className="context-usage-track" cx="15" cy="15" r="12" />
+                    <circle
+                      className="context-usage-progress"
+                      cx="15"
+                      cy="15"
+                      r="12"
+                      strokeDasharray="75.398"
+                      strokeDashoffset={75.398 * (1 - Math.max(0, Math.min(100, contextUsage.percent)) / 100)}
+                    />
+                  </svg>
+                </button>
+                <span className="context-usage-tooltip" role="tooltip">
+                  <strong>Context window</strong>
+                  <span>{contextUsage.tokens.toLocaleString()} / {contextUsage.contextWindow.toLocaleString()} tokens</span>
+                  <span>{Math.round(contextUsage.percent)}% used</span>
+                  {contextSettings?.compaction && <span>{Math.max(0, contextSettings.contextWindow - contextSettings.compaction.reserveTokens).toLocaleString()} tokens before reserved context</span>}
+                  <button type="button" onClick={() => void compactConversation()} disabled={compacting}>
+                    {compacting ? "Compacting…" : "Compact conversation"}
+                  </button>
+                </span>
+              </span> : <span className="context-usage context-usage-unavailable" aria-label="Context usage unavailable"><span className="context-usage-ring"><svg viewBox="0 0 30 30" aria-hidden="true"><circle className="context-usage-track" cx="15" cy="15" r="12" /></svg></span></span>}
+              {busy && <button type="button" className="stop" onClick={() => void stop()}><Square size={13} fill="currentColor" /><span>Stop</span></button>}
+              {pending ? <><button type="button" onClick={() => setPending(null)} disabled={sending}><Trash2 size={13} /><span>Discard retry</span></button><button type="button" className="send" onClick={() => void sendMessage(pending)} disabled={sending}><RotateCcw size={13} /><span>Retry</span></button></> : <button className="send" disabled={(!draft.trim() && !images.length) || sending || readingImages || !connected || profileSaving.has(`${botId}:${selected}`)}><span>{ctrlEnterSubmit ? "Send (Ctrl+Enter)" : "Send (Enter)"}</span><Send size={13} /></button>}
+            </div>
+          </div>
         </form></div>}
       </main>
       {outputChat !== null && outputChat === selected && snapshot?.id === outputChat && <LiveOutputDialog

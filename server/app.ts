@@ -18,6 +18,7 @@ import { DEFAULT_BOT_SLUG, sharedWorkspace, type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
 import { GitCredentialStore, gitTarget, type GitTarget } from "./git-credentials.js";
 import { configure } from "@earendil-works/pi-durable";
+import { estimateTokens } from "@earendil-works/pi-coding-agent";
 import { codeModeExtensionFor, ModelSettingsError, modelSettingsFor } from "./model-settings.js";
 import { NotificationSettingsStore } from "./notification-settings.js";
 import { botInstructions } from "./conversation-instructions.js";
@@ -943,6 +944,35 @@ export function createApp(harness: Harness, staticDir: string, options: {
       const conversation = await requireBotConversation(parseId(req.params.id), bot);
       const page = await conversation.entries({ maxEntryId: (Number(before) - 1) as EntryId }, 101, undefined, context);
       res.json({ entries: page.items.slice(0, 100).reverse(), hasMore: page.items.length > 100 || page.next !== undefined });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.get("/api/sessions/:id/context", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    try {
+      const conversation = await requireBotConversation(parseId(req.params.id), bot);
+      const view = await conversation.context(context);
+      const tokens = view.messages.reduce((total, message) => total + estimateTokens(message), 0);
+      const effective = modelSettings.effective(bot.id);
+      const contextWindow = effective.contextWindow;
+      res.json({
+        tokens,
+        contextWindow,
+        percent: contextWindow > 0 ? Math.min(100, (tokens / contextWindow) * 100) : 0,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.post("/api/sessions/:id/compact", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    try {
+      const conversation = await requireBotConversation(parseId(req.params.id), bot);
+      const taskId = await conversation.compact(undefined, context);
+      res.status(202).json({ taskId: String(taskId) });
     } catch (error) {
       next(error);
     }

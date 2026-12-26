@@ -2751,6 +2751,13 @@ a.theme-toggle {
     gap: 10px
 }
 
+.composer-actions-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding-right: 8px
+}
+
 .composer-actions span {
     font-size: 10px;
     color: #a8ada3
@@ -2772,6 +2779,109 @@ a.theme-toggle {
     color: white;
     border-radius: 7px;
     padding: 9px 14px;
+    font-weight: 600
+}
+
+.context-usage {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    margin-left: 2px
+}
+
+.context-usage-ring {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    padding: 0;
+    background: transparent;
+    color: #596052;
+    cursor: default
+}
+
+.context-usage-ring svg {
+    position: absolute;
+    inset: 0;
+    width: 28px;
+    height: 28px;
+    transform: rotate(-90deg)
+}
+
+.context-usage-track,
+.context-usage-progress {
+    fill: none;
+    stroke-width: 3
+}
+
+.context-usage-track {
+    stroke: #dfe4dc
+}
+
+.context-usage-progress {
+    stroke: #7d927d;
+    stroke-linecap: round
+}
+
+.context-usage-number {
+    position: relative;
+    z-index: 1;
+    font-size: 8px;
+    color: #596052
+}
+
+.context-usage-warning .context-usage-progress {
+    stroke: #c59652
+}
+
+.context-usage-critical .context-usage-progress {
+    stroke: #b86d64
+}
+
+.context-usage-tooltip {
+    position: absolute;
+    z-index: 30;
+    right: 0;
+    bottom: calc(100% + 9px);
+    width: 220px;
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px;
+    border: 1px solid #d8d4c8;
+    border-radius: 8px;
+    background: #fffefa;
+    box-shadow: 0 8px 24px rgb(56 62 51 / 14%);
+    color: #596052;
+    font-size: 12px;
+    line-height: 1.35
+}
+
+.context-usage-tooltip::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -12px;
+    height: 12px
+}
+
+.context-usage:hover .context-usage-tooltip,
+.context-usage:focus-within .context-usage-tooltip,
+.context-usage-pinned .context-usage-tooltip {
+    display: flex
+}
+
+.context-usage-tooltip button {
+    justify-content: center;
+    margin-top: 5px;
+    border: 1px solid #cbd3c6;
+    border-radius: 6px;
+    background: #f7f8f4;
+    color: #496555;
     font-weight: 600
 }
 
@@ -3264,6 +3374,26 @@ a.theme-toggle {
     box-shadow: 0 5px 25px #00000033
 }
 
+:root[data-theme="dark"] .context-usage-tooltip {
+    background: #20231f;
+    border-color: #343933;
+    color: #c0c5ba
+}
+
+:root[data-theme="dark"] .context-usage-track {
+    stroke: #444a41
+}
+
+:root[data-theme="dark"] .context-usage-number {
+    color: #c0c5ba
+}
+
+:root[data-theme="dark"] .context-usage-tooltip button {
+    background: #292e29;
+    border-color: #464d44;
+    color: #b9cbbd
+}
+
 :root[data-theme="dark"] .composer textarea,
 :root[data-theme="dark"] .soul-editor textarea,
 :root[data-theme="dark"] .pair-card input {
@@ -3551,6 +3681,11 @@ a.theme-toggle {
 
     .composer-actions span {
         display: none
+    }
+    .composer-actions .context-usage,
+    .composer-actions .context-usage-ring,
+    .composer-actions .context-usage-ring span {
+        display: inline-grid
     }
 
     .welcome h1,
