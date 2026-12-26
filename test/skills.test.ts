@@ -8,6 +8,38 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { readConfig } from "../server/config.js";
 import { openDefaultHarness } from "./helpers.js";
+import { listBotSkills, skillBody } from "../server/skills.js";
+
+test("lists effective bot and built-in skill content", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-skill-browser-"));
+  const builtInSkillsDir = path.join(dataDir, "built-in");
+  const botSkillsDir = path.join(dataDir, "bot", "skills");
+  await mkdir(path.join(builtInSkillsDir, "review-code"), { recursive: true });
+  await mkdir(path.join(botSkillsDir, "my-workflow"), { recursive: true });
+  await mkdir(path.join(botSkillsDir, "review-code"), { recursive: true });
+  await writeFile(path.join(builtInSkillsDir, "review-code", "SKILL.md"), "---\nname: review-code\ndescription: Built-in review.\n---\n\n# Review\n\nCheck regressions.\n");
+  await writeFile(path.join(botSkillsDir, "my-workflow", "SKILL.md"), "---\nname: my-workflow\ndescription: A bot workflow.\ndisable-model-invocation: true\n---\n\n## Steps\n\nDo the thing.\n");
+  await writeFile(path.join(botSkillsDir, "review-code", "SKILL.md"), "---\nname: review-code\ndescription: Bot review.\n---\n\n# Bot review\n\nFollow bot conventions.\n");
+  t.after(async () => { await rm(dataDir, { recursive: true, force: true }); });
+
+  const skills = await listBotSkills({
+    directory: path.join(dataDir, "bot"),
+    soul: path.join(dataDir, "bot", "SOUL.md"),
+    workspace: path.join(dataDir, "bot", "workspace"),
+    home: path.join(dataDir, "bot", "home"),
+    skills: botSkillsDir,
+  }, builtInSkillsDir);
+
+  assert.deepEqual(skills.map((skill) => skill.name), ["my-workflow", "review-code"]);
+  assert.equal(skills[0].source, "bot");
+  assert.equal(skills[0].disableModelInvocation, true);
+  assert.match(skills[0].content, /Do the thing/);
+  assert.doesNotMatch(skills[0].content, /^---/);
+  assert.equal(skills[1].source, "bot");
+  assert.match(skills[1].description, /Bot review/);
+  assert.match(skills[1].content, /Follow bot conventions/);
+  assert.equal(skillBody("Plain instructions"), "Plain instructions");
+});
 
 test("discovers persistent skills and lets the model read them in existing chats", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-skills-"));

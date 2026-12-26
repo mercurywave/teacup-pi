@@ -22,6 +22,7 @@ import { codeModeExtensionFor, ModelSettingsError, modelSettingsFor } from "./mo
 import { NotificationSettingsStore } from "./notification-settings.js";
 import { botInstructions } from "./conversation-instructions.js";
 import type { BoardManager } from "./board.js";
+import { BUILT_IN_SKILLS_DIR, listBotSkills } from "./skills.js";
 
 /** The longest reply a notification carries, so a long answer stays a summary. */
 const NOTIFICATION_BODY_LIMIT = 400;
@@ -107,6 +108,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
   onRoutineRun?: (botId: number) => void;
   getStartupFailure?: () => Promise<string | null>;
   retryStartup?: () => void | Promise<void>;
+  builtInSkillsDir?: string;
 }) {
   const app = express();
   const server = createServer(app);
@@ -690,6 +692,19 @@ export function createApp(harness: Harness, staticDir: string, options: {
     try {
       await writeSoul(options.bots.paths(bot).directory, content);
       res.json({ botId: bot.id, content });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.get("/api/skills", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    try {
+      const skills = await listBotSkills(
+        options.bots.paths(bot),
+        options.builtInSkillsDir ?? BUILT_IN_SKILLS_DIR,
+      );
+      res.json({ botId: bot.id, skills });
     } catch (error) {
       next(error);
     }

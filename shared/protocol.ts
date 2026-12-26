@@ -138,3 +138,11 @@ export interface Routine {
   nextRunAt: string | null;
   lastChatId: number | null;
 }
+
+export interface BotSkill {
+  name: string;
+  description: string;
+  content: string;
+  source: "bot" | "built-in";
+  disableModelInvocation: boolean;
+}

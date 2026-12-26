@@ -1,6 +1,5 @@
 import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { formatSkillsForPrompt, loadSkills } from "@earendil-works/pi-coding-agent";
 import { configure, createRegistry, defineExtension, Harness, section, type Cursor } from "@earendil-works/pi-durable";
@@ -18,8 +17,9 @@ import { gitShellEnv } from "./git-credentials.js";
 import type { RoutineManager } from "./routines.js";
 import { attachModelSettings, ModelSettingsService } from "./model-settings.js";
 import { BoardStore } from "./board-store.js";
+import { BUILT_IN_SKILLS_DIR } from "./skills.js";
 
-export const BUILT_IN_SKILLS_DIR = fileURLToPath(new URL("../skills/", import.meta.url));
+export { BUILT_IN_SKILLS_DIR } from "./skills.js";
 
 export interface HarnessOptions {
   /** Skills shipped with the container, shared by every bot. */

@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { botHref, parseRoute, routeHref } from "../client/routing.js";
 
+test("bot skills routes preserve the bot", () => {
+  const route = { page: "skills", botSlug: "research-helper", chat: null, plugin: null, fileScope: "agent", filePath: null } as const;
+  assert.equal(botHref(route.botSlug, "skills"), "/research-helper/skills");
+  assert.equal(routeHref(route), "/research-helper/skills");
+  assert.deepEqual(parseRoute("/research-helper/skills"), route);
+});
+
 test("board routes preserve the bot and ignore chat selection", () => {
   const route = { page: "board", botSlug: "research-helper", chat: null, plugin: null, fileScope: "agent", filePath: null } as const;
   assert.equal(botHref(route.botSlug, "board"), "/research-helper/board");

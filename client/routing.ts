@@ -8,7 +8,7 @@ import React, { useEffect, useState, type MouseEvent, type ReactNode } from "rea
  */
 
 /** The pages the app can show. */
-export type Page = "chat" | "files" | "plugin" | "routines" | "board" | "board-status" | "global-settings" | "bot-settings";
+export type Page = "chat" | "files" | "plugin" | "routines" | "skills" | "board" | "board-status" | "global-settings" | "bot-settings";
 
 export interface Route {
   page: Page;
@@ -68,6 +68,8 @@ export function parseRoute(pathname: string, search = ""): Route {
       return { page: "bot-settings", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "routines":
       return { page: "routines", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
+    case "skills":
+      return { page: "skills", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "board":
       if (rest[1] && ["ideas", "staging", "runnable", "review", "done"].includes(rest[1])) {
         return { page: "board-status", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null, boardStatus: rest[1] as "ideas" | "staging" | "runnable" | "review" | "done" };
@@ -115,6 +117,8 @@ export function routeHref(route: Route): string {
       return route.plugin ? `/plugins/${encodeURIComponent(route.plugin)}` : "/plugins";
     case "routines":
       return botHref(route.botSlug, "routines");
+    case "skills":
+      return botHref(route.botSlug, "skills");
     case "board":
       return botHref(route.botSlug, "board");
     case "board-status":
@@ -132,10 +136,11 @@ export function routeHref(route: Route): string {
  * The address of a bot's page. Without a `section` it is the bot's chat — optionally naming one
  * chat with `?chat=`, so each conversation switch is its own history entry under the same bot.
  */
-export function botHref(slug: string | null | undefined, section?: "settings" | "routines" | "plugins" | "board"): string {
+export function botHref(slug: string | null | undefined, section?: "settings" | "routines" | "skills" | "plugins" | "board"): string {
   const base = slug ? `/${encodeURIComponent(slug)}` : "/";
   if (section === "settings") return `${base === "/" ? "" : base}/settings`;
   if (section === "routines") return `${base === "/" ? "" : base}/routines`;
+  if (section === "skills") return `${base === "/" ? "" : base}/skills`;
   if (section === "board") return `${base === "/" ? "" : base}/board`;
   if (section === "plugins") return `${base === "/" ? "" : base}/plugins`;
   return base;
@@ -181,12 +186,13 @@ export function navigate(pathname: string, replace = false) {
  * else — middle-click, ctrl-click, and copy-link-address all open the href the browser already
  * knows, because the server serves the app shell for every page URL.
  */
-export function NavLink({ to, className, title, ariaLabel, pressed, children, onClick }: {
+export function NavLink({ to, className, title, ariaLabel, pressed, role, children, onClick }: {
   to: string;
   className: string;
   title?: string;
   ariaLabel?: string;
   pressed?: boolean;
+  role?: React.AriaRole;
   children: ReactNode;
   onClick?: () => void;
 }) {
@@ -198,6 +204,7 @@ export function NavLink({ to, className, title, ariaLabel, pressed, children, on
       title,
       "aria-label": ariaLabel,
       "aria-pressed": pressed,
+      role,
       onClick: (event: MouseEvent<HTMLAnchorElement>) => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();

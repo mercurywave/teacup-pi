@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bot as BotIcon,
+  BookOpen,
   CalendarClock,
   Columns3,
   Check,
@@ -38,7 +39,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSkill, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 import { NavLink, botHref, chatHref, navigate, parseRoute, routeHref, useRoute } from "./routing.js";
 import { replyNotification } from "./notifications.js";
 import { columnTasks, dropPosition, filterTaggedTasks, paginatedColumnTasks, topColumnTasks, type BoardStatus } from "./board.js";
@@ -1246,6 +1247,9 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [botAppsMenuPos, setBotAppsMenuPos] = useState<{ top: number; right: number } | null>(null);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [routinesError, setRoutinesError] = useState("");
+  const [skills, setSkills] = useState<BotSkill[]>([]);
+  const [skillsError, setSkillsError] = useState("");
+  const [skillsLoading, setSkillsLoading] = useState(false);
   const [fileScope, setFileScope] = useState<FileScope>(route.fileScope);
   const [fileTree, setFileTree] = useState<FileTree | null>(null);
   const [fileTreeError, setFileTreeError] = useState("");
@@ -1389,6 +1393,24 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   useEffect(() => {
     if (page === "routines") void loadRoutines();
   }, [page, botId, loadRoutines]);
+
+  const loadSkills = useCallback(async () => {
+    setSkillsLoading(true);
+    setSkillsError("");
+    try {
+      const query = botIdRef.current === null ? "" : `?bot=${botIdRef.current}`;
+      const result = await request<{ skills: BotSkill[] }>(`/api/skills${query}`);
+      setSkills(result.skills);
+    } catch (failure) {
+      setSkillsError(failure instanceof Error ? failure.message : "Could not load skills");
+    } finally {
+      setSkillsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (page === "skills") void loadSkills();
+  }, [page, botId, loadSkills]);
 
   /**
    * Loads the workspace the browser is pointed at. The walk is one request, so the tree is already
@@ -2255,7 +2277,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                   return next;
                 })}
               />}
-              {activeBot.slug !== "bot" && <button
+              <button
                 type="button"
                 className="header-icon"
                 title="Bot options"
@@ -2263,8 +2285,14 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 aria-haspopup="menu"
                 aria-expanded={botMenuOpen}
                 onClick={() => setBotMenuOpen((open) => !open)}
-              ><MoreHorizontal size={16} /></button>}
+              ><MoreHorizontal size={16} /></button>
               {botMenuOpen && <div className="bot-menu" role="menu" ref={botMenuRef}>
+                <NavLink
+                  to={botHref(activeBot.slug, "skills")}
+                  className="chats-menu-item"
+                  role="menuitem"
+                  onClick={() => setBotMenuOpen(false)}
+                ><BookOpen size={14} /><span>Skills</span></NavLink>
                 {activeBot.slug !== "bot" && <button role="menuitem" className="chats-menu-item danger" onClick={() => {
                   setBotMenuOpen(false);
                   setDeleteBotOpen(true);
@@ -2453,6 +2481,43 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               <pre className="routine-prompt">{routine.prompt}</pre>
             </article>)}
           </div>}
+        </div>
+      </main>}
+      {page === "skills" && <main className="main skills-main">
+        <header>
+          <NavLink to={botHref(activeBot?.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
+          <strong>Skills</strong>
+        </header>
+        <div className="skills-page">
+          <div className="skills-heading">
+            <div>
+              <h1>Agent skills</h1>
+              <p>Instructions currently available to {activeBot?.name ?? "this bot"}.</p>
+            </div>
+            <button type="button" className="header-icon skills-refresh" title="Refresh skills" aria-label="Refresh skills" onClick={() => void loadSkills()} disabled={skillsLoading}>
+              <RotateCcw size={16} />
+            </button>
+          </div>
+          {skillsLoading && !skills.length ? <p className="muted">Loading skills…</p> : skillsError ? <div className="error" role="alert">{skillsError}<button type="button" onClick={() => void loadSkills()}>Retry</button></div> :
+            !skills.length ? <p className="muted">No skills are currently available.</p> :
+              <div className="skills-list">
+                {skills.map((skill) => <details className="skill-card" key={skill.name}>
+                  <summary className="skill-card-heading">
+                    <ChevronRight className="skill-expand-icon" size={16} />
+                    <div className="skill-summary">
+                      <h2>{skill.name}</h2>
+                      <p>{skill.description}</p>
+                    </div>
+                    <div className="skill-badges">
+                      <span className={`skill-source ${skill.source}`}>{skill.source === "bot" ? "Bot skill" : "Built-in"}</span>
+                      {skill.disableModelInvocation && <span className="skill-disabled">Model invocation disabled</span>}
+                    </div>
+                  </summary>
+                  {skill.content ? <div className="skill-content">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{skill.content}</ReactMarkdown>
+                  </div> : <p className="muted">The skill file has no instructions after its frontmatter.</p>}
+                </details>)}
+              </div>}
         </div>
       </main>}
       {page === "board" && activeBot && activeBot.slug === route.botSlug && <Board key={activeBot.id} bot={activeBot} />}
