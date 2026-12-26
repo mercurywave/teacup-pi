@@ -1190,6 +1190,7 @@ a.header-icon:hover {
 .board-card-description {
     display: -webkit-box;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
     margin: 0;
@@ -1558,12 +1559,24 @@ a.header-icon:hover {
     white-space: pre-wrap
 }
 
-.board-status-card-heading label {
+.board-status-card-status {
     display: grid;
     gap: 5px;
     min-width: 150px;
     font-size: 12px;
     font-weight: 700
+}
+
+.board-status-card-controls {
+    display: grid;
+    gap: 7px;
+    min-width: 150px
+}
+
+.board-status-card-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px
 }
 
 .board-status-card-heading select {

@@ -474,11 +474,22 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
           {visibleTasks.map((task) => <article className="board-detail board-status-card" key={task.id} id={`board-status-task-${task.id}`} tabIndex={-1}>
             <div className="board-status-card-heading">
               <div><h2>{task.title}</h2><p className="muted">{task.description || "No description."}</p></div>
-              <label>Status
-                <select value={task.status} disabled={busy} onChange={(event) => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: event.target.value })}>
-                  {boardStatuses.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </select>
-              </label>
+              <div className="board-status-card-controls">
+                <div className="board-status-card-status"><span>Status</span>
+                  <select value={task.status} disabled={busy} onChange={(event) => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: event.target.value })}>
+                    {boardStatuses.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                  </select>
+                </div>
+                <div className="board-status-card-quick-actions" aria-label="Task actions">
+                  {task.status === "ideas" && <button type="button" disabled={busy || task.runState === "running"} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: "staging" })}>Stage</button>}
+                  {task.status === "staging" && <button type="button" disabled={busy || task.runState === "running"} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: "runnable" })}>Run</button>}
+                  {task.status === "runnable" && (task.runState === "needs_input" || task.runState === "interrupted") && <button type="button" disabled={busy} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/resume${query}`, "POST")}>Resume</button>}
+                  {task.status === "review" && <>
+                    <button type="button" disabled={busy || task.runState === "running"} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: "done" })}>Done</button>
+                    <button type="button" disabled={busy || task.runState === "running"} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: "runnable" })}>Resubmit</button>
+                  </>}
+                </div>
+              </div>
             </div>
             {task.tags.length > 0 && <div className="board-tags" aria-label="Tags">{task.tags.map((tag) => <span className="board-tag" key={tag}>{tag}</span>)}</div>}
             <dl className="board-task-meta">
