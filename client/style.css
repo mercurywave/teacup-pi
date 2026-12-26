@@ -1199,6 +1199,93 @@ a.header-icon:hover {
     white-space: pre-wrap
 }
 
+.board-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px
+}
+
+.board-tag {
+    display: inline-block;
+    padding: 2px 7px;
+    border: 1px solid #d6ddd2;
+    border-radius: 999px;
+    background: #f1f4ee;
+    color: #64705f;
+    font-size: 11px;
+    line-height: 18px
+}
+
+.board-tag-editor {
+    display: grid;
+    gap: 7px
+}
+
+.board-tag-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px
+}
+
+.board-tag-editable {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding-right: 3px
+}
+
+.board-page button.board-tag-editable {
+    min-height: 0
+}
+
+.board-tag-editable button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    line-height: 1
+}
+
+.board-tag-editable button:hover {
+    background: rgba(100, 112, 95, .12)
+}
+
+.board-tag-editor input {
+    width: 100%
+}
+
+.board-tag-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+    width: 100%;
+    max-width: 1100px;
+    margin-bottom: 12px
+}
+
+.board-tag-filters label {
+    display: grid;
+    gap: 5px;
+    min-width: 180px;
+    font-size: 12px;
+    font-weight: 700
+}
+
+.board-tag-filters select {
+    min-width: 180px;
+    padding: 5px;
+    border: 1px solid #d6d7ce;
+    border-radius: 6px;
+    background: #fff
+}
+
 .board-run-state {
     display: inline-flex;
     align-items: center;
@@ -1457,6 +1544,18 @@ a.header-icon:hover {
 
 :root[data-theme="dark"] .board-status-card-heading select option {
     background: #353a32;
+    color: #e4e6df
+}
+
+:root[data-theme="dark"] .board-tag {
+    background: #353a32;
+    border-color: #50574c;
+    color: #dfe4da
+}
+
+:root[data-theme="dark"] .board-tag-filters select {
+    background: #353a32;
+    border-color: #50574c;
     color: #e4e6df
 }
 

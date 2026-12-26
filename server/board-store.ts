@@ -22,6 +22,7 @@ export interface BoardTask {
   id: string; botId: number; title: string; description: string; status: BoardStatus;
   position: number; runState: RunState; error: string | null; createdAt: string;
   updatedAt: string; runChatId: number | null; revision: number; profileId: string | null;
+  tags: string[];
   comments: Array<{ id: string; author: string; body: string; createdAt: string }>;
 }
 
@@ -42,6 +43,26 @@ function text(value: unknown, name: string, max: number, required = false): stri
 function status(value: unknown): BoardStatus {
   if (typeof value !== "string" || !(boardStatuses as readonly string[]).includes(value)) throw new Error("Invalid task status");
   return value as BoardStatus;
+}
+
+function tags(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("Tags must be a list of text strings");
+  if (value.length > 50) throw new Error("A task can have at most 50 tags");
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string") throw new Error("Tags must be a list of text strings");
+    const tag = item.trim();
+    if (!tag) continue;
+    if (tag.length > 50) throw new Error("Each tag must be at most 50 characters");
+    const key = tag.toLocaleLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(tag);
+    }
+  }
+  return result;
 }
 
 export class BoardStore {
@@ -74,6 +95,11 @@ export class BoardStore {
       );
       CREATE TABLE IF NOT EXISTS board_queue_profiles (bot_id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS chat_profiles (conversation_id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL, profile_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS task_tags (
+        task_id TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(task_id, tag),
+        FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS task_tags_tag ON task_tags(tag);
     `);
     const columns = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "profile_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN profile_id TEXT");
@@ -82,12 +108,20 @@ export class BoardStore {
   private fromRow(row: TaskRow): BoardTask {
     const comments = this.db.prepare("SELECT id, author, body, created_at AS createdAt FROM task_comments WHERE task_id = ? ORDER BY rowid")
       .all(row.id) as unknown as BoardTask["comments"];
+    const tags = (this.db.prepare("SELECT tag FROM task_tags WHERE task_id = ? ORDER BY tag COLLATE NOCASE")
+      .all(row.id) as unknown as Array<{ tag: string }>).map((item) => item.tag);
     return {
       id: row.id, botId: row.bot_id, title: row.title, description: row.description,
       status: row.status, position: row.position, runState: row.run_state, error: row.error,
       createdAt: row.created_at, updatedAt: row.updated_at, runChatId: row.run_chat_id,
-      revision: row.revision, profileId: row.profile_id, comments,
+      revision: row.revision, profileId: row.profile_id, tags, comments,
     };
+  }
+
+  private replaceTags(taskId: string, values: string[]): void {
+    this.db.prepare("DELETE FROM task_tags WHERE task_id = ?").run(taskId);
+    const insert = this.db.prepare("INSERT INTO task_tags (task_id, tag) VALUES (?, ?)");
+    for (const tag of values) insert.run(taskId, tag);
   }
 
   get(botId: number, id: string): BoardTask {
@@ -107,11 +141,13 @@ export class BoardStore {
     const description = text(input.description ?? "", "Description", 100000);
     const column = status(input.status ?? "ideas");
     const profileId = this.validateProfileId(botId, input.profileId ?? null);
+    const taskTags = input.tags === undefined ? [] : tags(input.tags);
     const now = new Date().toISOString();
     const row = this.db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS position FROM tasks WHERE bot_id = ? AND status = ?")
       .get(botId, column) as { position: number };
     this.db.prepare("INSERT INTO tasks (id, bot_id, title, description, status, position, created_at, updated_at, profile_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(id, botId, title, description, column, row.position, now, now, profileId);
+    this.replaceTags(id, taskTags);
     return this.get(botId, id);
   }
 
@@ -121,6 +157,7 @@ export class BoardStore {
     const description = patch.description === undefined ? task.description : text(patch.description, "Description", 100000);
     const column = patch.status === undefined ? task.status : status(patch.status);
     const profileId = patch.profileId === undefined ? task.profileId : this.validateProfileId(botId, patch.profileId);
+    const taskTags = patch.tags === undefined ? task.tags : tags(patch.tags);
     if (task.runState === "running" && column !== task.status) throw new Error("Stop the task before moving it");
     let position = task.position;
     let order: string[] | undefined;
@@ -139,7 +176,8 @@ export class BoardStore {
       position = row.position;
     }
     const state = column !== task.status ? "idle" : task.runState;
-    const revision = task.revision + (title !== task.title || description !== task.description || profileId !== task.profileId ? 1 : 0);
+    const tagsChanged = taskTags.length !== task.tags.length || taskTags.some((tag, index) => tag !== task.tags[index]);
+    const revision = task.revision + (title !== task.title || description !== task.description || profileId !== task.profileId || tagsChanged ? 1 : 0);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare(`UPDATE tasks SET title = ?, description = ?, status = ?, position = ?, run_state = ?,
@@ -149,6 +187,7 @@ export class BoardStore {
         const reorder = this.db.prepare("UPDATE tasks SET position = ? WHERE id = ?");
         order.forEach((taskId, index) => reorder.run(index + 1, taskId));
       }
+      this.replaceTags(id, taskTags);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -222,11 +261,13 @@ export class BoardStore {
 
   delete(botId: number, id: string): void {
     if (this.get(botId, id).runState === "running") throw new Error("Stop the task before deleting it");
+    this.db.prepare("DELETE FROM task_tags WHERE task_id = ?").run(id);
     this.db.prepare("DELETE FROM task_comments WHERE task_id = ?").run(id);
     this.db.prepare("DELETE FROM tasks WHERE bot_id = ? AND id = ?").run(botId, id);
   }
 
   deleteBot(botId: number): void {
+    this.db.prepare("DELETE FROM task_tags WHERE task_id IN (SELECT id FROM tasks WHERE bot_id = ?)").run(botId);
     this.db.prepare("DELETE FROM task_comments WHERE task_id IN (SELECT id FROM tasks WHERE bot_id = ?)").run(botId);
     this.db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(botId);
     this.db.prepare("DELETE FROM board_instructions WHERE bot_id = ?").run(botId);

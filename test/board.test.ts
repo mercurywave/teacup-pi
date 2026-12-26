@@ -26,6 +26,7 @@ test("board tasks and queue settings persist, stay bot-scoped, and support order
   t.after(async () => { store.close(); await rm(dataDir, { recursive: true, force: true }); });
   const first = store.create(1, { title: "First", status: "runnable" });
   const second = store.create(1, { title: "Second", status: "runnable" });
+  store.update(1, first.id, { tags: ["backend", "urgent", "Backend"] });
   store.create(2, { title: "Other", status: "runnable" });
   assert.throws(() => store.get(2, first.id), /not found/);
   store.update(1, second.id, { position: first.position });
@@ -39,6 +40,7 @@ test("board tasks and queue settings persist, stay bot-scoped, and support order
   assert.equal(store.instructions(1), "Use a branch");
   assert.equal(store.instructions(2), "");
   assert.equal(store.get(1, first.id).comments[0].body, "A decision");
+  assert.deepEqual(store.get(1, first.id).tags, ["backend", "urgent"]);
   assert.throws(() => store.setQueue({ concurrency: 0 }), /Concurrency/);
 });
 

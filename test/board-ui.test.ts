@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { columnTasks, dropPosition, paginatedColumnTasks, topColumnTasks } from "../client/board.js";
+import { columnTasks, dropPosition, filterTaggedTasks, paginatedColumnTasks, topColumnTasks } from "../client/board.js";
 import { BoardStore } from "../server/board-store.js";
 
 test("drop positions reorder tasks and insert into other columns", async (t) => {
@@ -46,4 +46,15 @@ test("board columns and status pages cap their task lists", async (t) => {
   assert.equal(topColumnTasks(tasks, "ideas").length, 10);
   assert.equal(paginatedColumnTasks(tasks, "ideas", 1, 20).length, 20);
   assert.equal(paginatedColumnTasks(tasks, "ideas", 2, 20).length, 5);
+});
+
+test("board bucket tag filters include and exclude tags", () => {
+  const tasks = [
+    { id: "1", status: "review" as const, position: 1, tags: ["bug", "backend"] },
+    { id: "2", status: "review" as const, position: 2, tags: ["feature"] },
+    { id: "3", status: "done" as const, position: 1, tags: ["bug"] },
+  ];
+  assert.deepEqual(filterTaggedTasks(tasks, "review", ["bug"], []).map((task) => task.id), ["1"]);
+  assert.deepEqual(filterTaggedTasks(tasks, "review", [], ["bug"]).map((task) => task.id), ["2"]);
+  assert.deepEqual(filterTaggedTasks(tasks, "review", ["bug", "backend"], []).map((task) => task.id), ["1"]);
 });

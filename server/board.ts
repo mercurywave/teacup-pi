@@ -160,8 +160,12 @@ Task ID: ${task.id}
 Title: ${task.title}
 Description:
 ${task.description || "(none)"}
+Tags:
+${task.tags.length ? task.tags.join(", ") : "(none)"}
 Comments:
 ${comments || "(none)"}
+
+Use teacup-board update ${task.id} with a JSON tags array to add or replace durable tags on this task.
 
 When you finish or need user input, end your final answer with exactly one line:
 TEACUP_TASK_OUTCOME: {"status":"review","summary":"what changed and how it was checked"}

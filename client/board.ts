@@ -6,6 +6,24 @@ export interface PositionedTask {
   position: number;
 }
 
+export interface TaggedTask {
+  tags: string[];
+  status: BoardStatus;
+  position: number;
+  id: string;
+}
+
+export function filterTaggedTasks<T extends TaggedTask>(
+  tasks: T[], status: BoardStatus, includeTags: readonly string[] = [], excludeTags: readonly string[] = [],
+): T[] {
+  const include = new Set(includeTags.map((tag) => tag.toLocaleLowerCase()));
+  const exclude = new Set(excludeTags.map((tag) => tag.toLocaleLowerCase()));
+  return tasks.filter((task) => task.status === status).filter((task) => {
+    const tags = new Set(task.tags.map((tag) => tag.toLocaleLowerCase()));
+    return [...include].every((tag) => tags.has(tag)) && ![...exclude].some((tag) => tags.has(tag));
+  }).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+}
+
 export function columnTasks<T extends PositionedTask>(tasks: T[], status: BoardStatus): T[] {
   return tasks.filter((task) => task.status === status)
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));

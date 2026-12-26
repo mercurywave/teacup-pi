@@ -41,7 +41,7 @@ import {
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
 import { NavLink, botHref, chatHref, navigate, parseRoute, routeHref, useRoute } from "./routing.js";
 import { replyNotification } from "./notifications.js";
-import { columnTasks, dropPosition, paginatedColumnTasks, topColumnTasks, type BoardStatus } from "./board.js";
+import { columnTasks, dropPosition, filterTaggedTasks, paginatedColumnTasks, topColumnTasks, type BoardStatus } from "./board.js";
 
 interface Snapshot {
   id: number;
@@ -113,6 +113,72 @@ function text(value: unknown): string {
     return item.type === "text" && typeof item.text === "string" ? item.text : "";
   }).filter(Boolean).join("\n");
 }
+
+function normalizeTags(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  return values.map((tag) => tag.trim()).filter((tag) => {
+    const key = tag.toLocaleLowerCase();
+    if (!tag || tag.length > 50 || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 50);
+}
+
+function sameTags(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((tag, index) => tag.toLocaleLowerCase() === right[index].toLocaleLowerCase());
+}
+
+function TagEditor({ tags, onChange, disabled }: {
+  tags: string[];
+  onChange: (tags: string[]) => void;
+  disabled: boolean;
+}) {
+  const [draft, setDraft] = useState("");
+
+  const addDraft = () => {
+    if (!draft.trim()) return;
+    onChange(normalizeTags([...tags, ...draft.split(/[,;\n]/)]));
+    setDraft("");
+  };
+
+  const editDraft = (value: string) => {
+    if (/[,;\n]/.test(value)) {
+      const pieces = value.split(/[,;\n]/);
+      onChange(normalizeTags([...tags, ...pieces.slice(0, -1)]));
+      setDraft(pieces.at(-1) ?? "");
+    } else {
+      setDraft(value);
+    }
+  };
+
+  return <div className="board-tag-editor" aria-label="Task tags">
+    <div className="board-tag-pills">
+      {tags.map((tag) => <span className="board-tag board-tag-editable" key={tag.toLocaleLowerCase()}>
+        <span>{tag}</span>
+        <button type="button" disabled={disabled} aria-label={`Remove tag ${tag}`} onClick={() => onChange(tags.filter((item) => item.toLocaleLowerCase() !== tag.toLocaleLowerCase()))}>
+          <X size={12} />
+        </button>
+      </span>)}
+    </div>
+    <input
+      disabled={disabled}
+      value={draft}
+      placeholder={tags.length ? "Add another tag" : "Type a tag"}
+      onChange={(event) => editDraft(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === ",") {
+          event.preventDefault();
+          addDraft();
+        } else if (event.key === "Backspace" && !draft && tags.length) {
+          event.preventDefault();
+          onChange(tags.slice(0, -1));
+        }
+      }}
+      onBlur={addDraft}
+    />
+  </div>;
+}
 function mergeEntries(old: EntryRecord[], next: readonly EntryRecord[]): EntryRecord[] {
   const entries = new Map(old.map((entry) => [entry.id, entry]));
   for (const entry of next) entries.set(entry.id, entry);
@@ -138,6 +204,7 @@ interface BoardTask {
   botId: number;
   title: string;
   description: string;
+  tags: string[];
   status: BoardStatus;
   position: number;
   runState: "idle" | "running" | "needs_input" | "interrupted";
@@ -279,6 +346,8 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [transcripts, setTranscripts] = useState<Record<string, string>>({});
   const [nextReview, setNextReview] = useState<string | null>(null);
+  const [includeTags, setIncludeTags] = useState<string[]>([]);
+  const [excludeTags, setExcludeTags] = useState<string[]>([]);
   const pageSize = 20;
   const requestedPage = Math.max(1, Number(new URLSearchParams(location.search).get("page") ?? "1") || 1);
 
@@ -329,10 +398,12 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
     }
   }
 
-  const tasks = data ? columnTasks(data.tasks, status) : [];
+  const bucketTasks = data ? columnTasks(data.tasks, status) : [];
+  const availableTags = [...new Set(bucketTasks.flatMap((task) => task.tags))].sort((a, b) => a.localeCompare(b));
+  const tasks = data ? filterTaggedTasks(data.tasks, status, includeTags, excludeTags) : [];
   const pageCount = Math.max(1, Math.ceil(tasks.length / pageSize));
   const page = Math.min(requestedPage, pageCount);
-  const visibleTasks = paginatedColumnTasks(data?.tasks ?? [], status, page, pageSize);
+  const visibleTasks = tasks.slice((page - 1) * pageSize, page * pageSize);
   useEffect(() => {
     if (!nextReview) return;
     const card = document.getElementById(`board-status-task-${nextReview}`);
@@ -351,6 +422,19 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
       </div>
       {error && <div className="error" role="alert">{error}<button type="button" onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
       {!data ? <p className="muted">Loading tasks…</p> : <>
+        {availableTags.length > 0 && <div className="board-tag-filters" aria-label="Tag filters">
+          <label>Include tags
+            <select multiple size={Math.min(4, availableTags.length)} value={includeTags} onChange={(event) => setIncludeTags([...event.currentTarget.selectedOptions].map((option) => option.value))}>
+              {availableTags.map((tag) => <option key={`include-${tag}`} value={tag}>{tag}</option>)}
+            </select>
+          </label>
+          <label>Exclude tags
+            <select multiple size={Math.min(4, availableTags.length)} value={excludeTags} onChange={(event) => setExcludeTags([...event.currentTarget.selectedOptions].map((option) => option.value))}>
+              {availableTags.map((tag) => <option key={`exclude-${tag}`} value={tag}>{tag}</option>)}
+            </select>
+          </label>
+          {(includeTags.length > 0 || excludeTags.length > 0) && <button type="button" onClick={() => { setIncludeTags([]); setExcludeTags([]); }}>Clear tag filters</button>}
+        </div>}
         <div className="board-status-list">
           {visibleTasks.map((task) => <article className="board-detail board-status-card" key={task.id} id={`board-status-task-${task.id}`} tabIndex={-1}>
             <div className="board-status-card-heading">
@@ -361,6 +445,7 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
                 </select>
               </label>
             </div>
+            {task.tags.length > 0 && <div className="board-tags" aria-label="Tags">{task.tags.map((tag) => <span className="board-tag" key={tag}>{tag}</span>)}</div>}
             <dl className="board-task-meta">
               <div><dt>Run state</dt><dd>{task.runState.replace("_", " ")}</dd></div>
               <div><dt>Created</dt><dd>{new Date(task.createdAt).toLocaleString()}</dd></div>
@@ -422,8 +507,9 @@ function Board({ bot }: { bot: BotSummary }) {
   const [newDescription, setNewDescription] = useState("");
   const [newStatus, setNewStatus] = useState<BoardStatus>("ideas");
   const [newProfileId, setNewProfileId] = useState("");
+  const [newTags, setNewTags] = useState<string[]>([]);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; title: string; description: string; profileId: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; title: string; description: string; profileId: string; tags: string[] } | null>(null);
   const [comment, setComment] = useState("");
   const [transcript, setTranscript] = useState<string | null>(null);
   const transcriptRequest = useRef(0);
@@ -504,19 +590,19 @@ function Board({ bot }: { bot: BotSummary }) {
   }
   function closeTaskPanel() {
     if (busy) return;
-    if (editing && (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || comment.trim()) &&
+    if (editing && (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || !sameTags(editing.tags, selected?.tags ?? []) || comment.trim()) &&
         !window.confirm("Discard your task draft and comment?")) return;
     dismissTaskPanel();
   }
   const openTask = (task: BoardTask, trigger: HTMLButtonElement) => {
     if (editing?.id === task.id) return;
     if (editing && editing.id !== task.id &&
-        (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || comment.trim()) &&
+        (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || !sameTags(editing.tags, selected?.tags ?? []) || comment.trim()) &&
         !window.confirm("Discard your task draft and comment?")) return;
     taskPanelTrigger.current = trigger;
     transcriptRequest.current++;
     setNewTaskOpen(false);
-    setEditing({ id: task.id, title: task.title, description: task.description, profileId: task.profileId ?? "" });
+    setEditing({ id: task.id, title: task.title, description: task.description, profileId: task.profileId ?? "", tags: [...task.tags] });
     setComment("");
     setTranscript(null);
   };
@@ -781,6 +867,7 @@ function Board({ bot }: { bot: BotSummary }) {
                   <GripVertical size={17} />
                 </button></div>
                 {task.description && <p className="board-card-description">{task.description}</p>}
+                {task.tags.length > 0 && <div className="board-tags" aria-label="Tags">{task.tags.map((tag) => <span className="board-tag" key={tag}>{tag}</span>)}</div>}
                 {task.profileId && <p className="board-card-description">Profile: {(data.profiles ?? []).find((profile) => profile.id === task.profileId)?.name ?? "Unavailable"}</p>}
                 <div className="board-card-footer"><span className={`board-run-state board-run-state-${task.runState}`}><span />{task.runState.replace("_", " ")}</span>
                   {task.comments.length > 0 && <span className="board-comment-count" aria-label={`${task.comments.length} comments`}><MessageCircle size={13} />{task.comments.length}</span>}</div>
@@ -804,12 +891,13 @@ function Board({ bot }: { bot: BotSummary }) {
             <div className="board-detail-heading"><h2 id="board-task-panel-title">{editing ? "Task details" : "New task"}</h2><button type="button" disabled={busy} onClick={closeTaskPanel}>Close</button></div>
             {newTaskOpen && <form className="board-form" onSubmit={(event) => {
               event.preventDefault();
-              void mutate(`/api/board/tasks${query}`, "POST", { title: newTitle, description: newDescription, status: newStatus, profileId: newProfileId || null }).then((ok) => {
-                if (ok) { setNewTitle(""); setNewDescription(""); setNewStatus("ideas"); setNewProfileId(""); }
+              void mutate(`/api/board/tasks${query}`, "POST", { title: newTitle, description: newDescription, status: newStatus, profileId: newProfileId || null, tags: normalizeTags(newTags) }).then((ok) => {
+                if (ok) { setNewTitle(""); setNewDescription(""); setNewStatus("ideas"); setNewProfileId(""); setNewTags([]); }
               });
             }}>
               <label>Title<input autoFocus required disabled={busy} value={newTitle} onChange={(event) => setNewTitle(event.target.value)} /></label>
               <label>Description<textarea rows={3} disabled={busy} value={newDescription} onChange={(event) => setNewDescription(event.target.value)} /></label>
+              <label>Tags<TagEditor tags={newTags} onChange={setNewTags} disabled={busy} /></label>
               <label>Status<select value={newStatus} disabled={busy} onChange={(event) => setNewStatus(event.target.value as BoardStatus)}>{boardStatuses.map((status) => <option key={status.id} value={status.id}>{status.label}</option>)}</select></label>
               <label>Profile<select value={newProfileId} disabled={busy} onChange={(event) => setNewProfileId(event.target.value)}><option value="">Use queue profile</option>{(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
               <button type="submit" disabled={busy || !newTitle.trim()}>Create task</button>
@@ -818,16 +906,17 @@ function Board({ bot }: { bot: BotSummary }) {
               {!selected && <p role="alert">This task is no longer on the board. Your draft is preserved below.</p>}
               <form className="board-form" onSubmit={(event) => {
                 event.preventDefault();
-                void mutate(`${taskUrl(editing.id)}${query}`, "PUT", { title: editing.title, description: editing.description, profileId: editing.profileId || null });
+                void mutate(`${taskUrl(editing.id)}${query}`, "PUT", { title: editing.title, description: editing.description, profileId: editing.profileId || null, tags: normalizeTags(editing.tags) });
               }}>
                 <label>Title<input autoFocus required disabled={busy} value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} /></label>
                 <label>Description<textarea rows={5} disabled={busy} value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} /></label>
+                <label>Tags<TagEditor tags={editing.tags} onChange={(tags) => setEditing({ ...editing, tags })} disabled={busy} /></label>
                 <label>Profile<select value={editing.profileId} disabled={busy} onChange={(event) => setEditing({ ...editing, profileId: event.target.value })}><option value="">Use queue profile</option>{(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
                 <div className="board-actions"><button type="submit" disabled={busy || !selected || !editing.title.trim()}>Save task</button>
                   <button type="button" disabled={busy || !selected} onClick={() => { if (window.confirm(`Delete "${selected?.title}"?`)) void mutate(`${taskUrl(editing.id)}${query}`, "DELETE").then((ok) => { if (ok) dismissTaskPanel(); }); }}>Delete task</button>
                   <button type="button" disabled={busy || !selected} onClick={() => void showTranscript(editing.id)}>View transcript</button>
                   {selected?.status === "review" && <button type="button" disabled={busy} onClick={() => {
-                    if ((editing.title !== selected.title || editing.description !== selected.description || editing.profileId !== (selected.profileId ?? "") || comment.trim()) &&
+                    if ((editing.title !== selected.title || editing.description !== selected.description || editing.profileId !== (selected.profileId ?? "") || !sameTags(editing.tags, selected.tags) || comment.trim()) &&
                         !window.confirm("Discard your task draft and comment?")) return;
                     const tasks = columnTasks(data.tasks, "review");
                     const next = tasks[tasks.findIndex((task) => task.id === selected.id) + 1];
@@ -835,7 +924,7 @@ function Board({ bot }: { bot: BotSummary }) {
                       if (!ok) return;
                       if (!next) { dismissTaskPanel(); return; }
                       transcriptRequest.current++;
-                      setEditing({ id: next.id, title: next.title, description: next.description, profileId: next.profileId ?? "" });
+                      setEditing({ id: next.id, title: next.title, description: next.description, profileId: next.profileId ?? "", tags: [...next.tags] });
                       setComment("");
                       setTranscript(null);
                     });

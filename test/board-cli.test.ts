@@ -43,6 +43,7 @@ test("board CLI sends bot-scoped requests and reports errors", { timeout: 60_000
   const cases: Array<[string[], Record<string, unknown>]> = [
     [["list"], { action: "list" }],
     [["create", "Title", "Description", "staging"], { action: "create", title: "Title", description: "Description", status: "staging" }],
+    [["create", "Tagged", "Description", "ideas", '["bug","backend"]'], { action: "create", title: "Tagged", description: "Description", status: "ideas", tags: ["bug", "backend"] }],
     [["update", id, '{"title":"New","position":1.5}'], { action: "update", id, patch: { title: "New", position: 1.5 } }],
   ];
   for (const [args, expected] of cases) {
