@@ -162,6 +162,8 @@ Description:
 ${task.description || "(none)"}
 Tags:
 ${task.tags.length ? task.tags.join(", ") : "(none)"}
+Priority:
+${task.priority ?? "unset"}
 Comments:
 ${comments || "(none)"}
 ${task.autoDone ? "Automatic completion is enabled for this task. When work succeeds, the runner will move it directly to Done." : ""}

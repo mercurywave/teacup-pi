@@ -7,12 +7,13 @@ import type { ModelSettings } from "../shared/protocol.js";
 export const boardStatuses = ["ideas", "staging", "runnable", "review", "done"] as const;
 export type BoardStatus = typeof boardStatuses[number];
 export type RunState = "idle" | "running" | "needs_input" | "interrupted";
+export type TaskPriority = "high" | "low" | null;
 
 interface TaskRow {
   id: string; bot_id: number; title: string; description: string; status: BoardStatus;
   position: number; run_state: RunState; error: string | null; created_at: string;
   updated_at: string; run_chat_id: number | null; revision: number; profile_id: string | null;
-  auto_done: number;
+  auto_done: number; priority: TaskPriority;
 }
 
 export interface BoardProfile {
@@ -23,7 +24,7 @@ export interface BoardTask {
   id: string; botId: number; title: string; description: string; status: BoardStatus;
   position: number; runState: RunState; error: string | null; createdAt: string;
   updatedAt: string; runChatId: number | null; revision: number; profileId: string | null;
-  autoDone: boolean;
+  autoDone: boolean; priority: TaskPriority;
   tags: string[];
   comments: Array<{ id: string; author: string; body: string; createdAt: string }>;
 }
@@ -72,6 +73,12 @@ function autoDone(value: unknown): boolean {
   return value;
 }
 
+function priority(value: unknown): TaskPriority {
+  if (value === null || value === undefined || value === "unset") return null;
+  if (value === "high" || value === "low") return value;
+  throw new Error("Priority must be high, low, or unset");
+}
+
 export class BoardStore {
   private readonly db: DatabaseSync;
 
@@ -111,6 +118,7 @@ export class BoardStore {
     const columns = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "profile_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN profile_id TEXT");
     if (!columns.some((column) => column.name === "auto_done")) this.db.exec("ALTER TABLE tasks ADD COLUMN auto_done INTEGER NOT NULL DEFAULT 0");
+    if (!columns.some((column) => column.name === "priority")) this.db.exec("ALTER TABLE tasks ADD COLUMN priority TEXT");
   }
 
   private fromRow(row: TaskRow): BoardTask {
@@ -122,7 +130,8 @@ export class BoardStore {
       id: row.id, botId: row.bot_id, title: row.title, description: row.description,
       status: row.status, position: row.position, runState: row.run_state, error: row.error,
       createdAt: row.created_at, updatedAt: row.updated_at, runChatId: row.run_chat_id,
-      revision: row.revision, profileId: row.profile_id, autoDone: row.auto_done === 1, tags, comments,
+      revision: row.revision, profileId: row.profile_id, autoDone: row.auto_done === 1,
+      priority: row.priority === "high" || row.priority === "low" ? row.priority : null, tags, comments,
     };
   }
 
@@ -150,12 +159,13 @@ export class BoardStore {
     const column = status(input.status ?? "ideas");
     const profileId = this.validateProfileId(botId, input.profileId ?? null);
     const shouldAutoDone = input.autoDone === undefined ? false : autoDone(input.autoDone);
+    const taskPriority = input.priority === undefined ? null : priority(input.priority);
     const taskTags = input.tags === undefined ? [] : tags(input.tags);
     const now = new Date().toISOString();
     const row = this.db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS position FROM tasks WHERE bot_id = ? AND status = ?")
       .get(botId, column) as { position: number };
-    this.db.prepare("INSERT INTO tasks (id, bot_id, title, description, status, position, created_at, updated_at, profile_id, auto_done) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, botId, title, description, column, row.position, now, now, profileId, shouldAutoDone ? 1 : 0);
+    this.db.prepare("INSERT INTO tasks (id, bot_id, title, description, status, position, created_at, updated_at, profile_id, auto_done, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, botId, title, description, column, row.position, now, now, profileId, shouldAutoDone ? 1 : 0, taskPriority);
     this.replaceTags(id, taskTags);
     return this.get(botId, id);
   }
@@ -167,6 +177,7 @@ export class BoardStore {
     const column = patch.status === undefined ? task.status : status(patch.status);
     const profileId = patch.profileId === undefined ? task.profileId : this.validateProfileId(botId, patch.profileId);
     const shouldAutoDone = patch.autoDone === undefined ? task.autoDone : autoDone(patch.autoDone);
+    const taskPriority = patch.priority === undefined ? task.priority : priority(patch.priority);
     const taskTags = patch.tags === undefined ? task.tags : tags(patch.tags);
     if (task.runState === "running" && column !== task.status) throw new Error("Stop the task before moving it");
     let position = task.position;
@@ -187,12 +198,12 @@ export class BoardStore {
     }
     const state = column !== task.status ? "idle" : task.runState;
     const tagsChanged = taskTags.length !== task.tags.length || taskTags.some((tag, index) => tag !== task.tags[index]);
-    const revision = task.revision + (title !== task.title || description !== task.description || profileId !== task.profileId || shouldAutoDone !== task.autoDone || tagsChanged ? 1 : 0);
+    const revision = task.revision + (title !== task.title || description !== task.description || profileId !== task.profileId || shouldAutoDone !== task.autoDone || taskPriority !== task.priority || tagsChanged ? 1 : 0);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare(`UPDATE tasks SET title = ?, description = ?, status = ?, position = ?, run_state = ?,
-        error = ?, updated_at = ?, revision = ?, profile_id = ?, auto_done = ? WHERE id = ?`)
-        .run(title, description, column, position, state, column !== task.status ? null : task.error, new Date().toISOString(), revision, profileId, shouldAutoDone ? 1 : 0, id);
+        error = ?, updated_at = ?, revision = ?, profile_id = ?, auto_done = ?, priority = ? WHERE id = ?`)
+        .run(title, description, column, position, state, column !== task.status ? null : task.error, new Date().toISOString(), revision, profileId, shouldAutoDone ? 1 : 0, taskPriority, id);
       if (order) {
         const reorder = this.db.prepare("UPDATE tasks SET position = ? WHERE id = ?");
         order.forEach((taskId, index) => reorder.run(index + 1, taskId));
@@ -423,7 +434,8 @@ export class BoardStore {
   }
 
   next(excludedIds: readonly string[] = []): BoardTask | undefined {
-    const rows = this.db.prepare("SELECT * FROM tasks WHERE status = 'runnable' AND run_state = 'idle' ORDER BY position, created_at, id")
+    const rows = this.db.prepare(`SELECT * FROM tasks WHERE status = 'runnable' AND run_state = 'idle'
+      ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'low' THEN 2 ELSE 1 END, position, created_at, id`)
       .all() as unknown as TaskRow[];
     const row = rows.find((item) => !excludedIds.includes(item.id));
     return row ? this.fromRow(row) : undefined;

@@ -53,6 +53,28 @@ test("board tasks and queue settings persist, stay bot-scoped, and support order
   assert.throws(() => store.setQueue({ concurrency: 0 }), /Concurrency/);
 });
 
+test("task priority controls runnable selection and persists", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-priority-"));
+  const store = new BoardStore(dataDir);
+  t.after(async () => { store.close(); await rm(dataDir, { recursive: true, force: true }); });
+
+  const low = store.create(1, { title: "Low", status: "runnable", priority: "low" });
+  const unset = store.create(1, { title: "Unset", status: "runnable" });
+  const high = store.create(1, { title: "High", status: "runnable", priority: "high" });
+
+  assert.equal(store.next()?.id, high.id);
+  store.setRun(1, high.id, "running", null);
+  assert.equal(store.next()?.id, unset.id);
+  store.setRun(1, unset.id, "running", null);
+  assert.equal(store.next()?.id, low.id);
+  assert.equal(store.get(1, high.id).priority, "high");
+  assert.equal(store.get(1, unset.id).priority, null);
+  assert.equal(store.get(1, low.id).priority, "low");
+  assert.throws(() => store.update(1, low.id, { priority: "urgent" }), /Priority/);
+  store.update(1, low.id, { priority: null });
+  assert.equal(store.get(1, low.id).priority, null);
+});
+
 test("task edits during a run preserve the outcome comment and require review", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-conflict-"));
   const store = new BoardStore(dataDir);

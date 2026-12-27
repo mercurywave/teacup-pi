@@ -4,6 +4,7 @@ export interface PositionedTask {
   id: string;
   status: BoardStatus;
   position: number;
+  priority?: "high" | "low" | null;
 }
 
 export interface TaggedTask {
@@ -11,6 +12,7 @@ export interface TaggedTask {
   status: BoardStatus;
   position: number;
   id: string;
+  priority?: "high" | "low" | null;
 }
 
 export interface SearchedTask {
@@ -40,12 +42,19 @@ export function filterTaggedTasks<T extends TaggedTask>(
   return tasks.filter((task) => task.status === status).filter((task) => {
     const tags = new Set(task.tags.map((tag) => tag.toLocaleLowerCase()));
     return [...include].every((tag) => tags.has(tag)) && ![...exclude].some((tag) => tags.has(tag));
-  }).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+  }).sort((a, b) => priorityRank(a.priority, status) - priorityRank(b.priority, status) || a.position - b.position || a.id.localeCompare(b.id));
+}
+
+function priorityRank(priority: "high" | "low" | null | undefined, status: BoardStatus): number {
+  if (status !== "runnable") return 0;
+  if (priority === "high") return 0;
+  if (priority === "low") return 2;
+  return 1;
 }
 
 export function columnTasks<T extends PositionedTask>(tasks: T[], status: BoardStatus): T[] {
   return tasks.filter((task) => task.status === status)
-    .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+    .sort((a, b) => priorityRank(a.priority, status) - priorityRank(b.priority, status) || a.position - b.position || a.id.localeCompare(b.id));
 }
 
 export function topColumnTasks<T extends PositionedTask>(tasks: T[], status: BoardStatus, limit = 10): T[] {

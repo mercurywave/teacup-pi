@@ -8,6 +8,8 @@ import {
   Activity,
   ArrowLeft,
   ArrowRight,
+  ArrowDown,
+  ArrowUp,
   Bot as BotIcon,
   BookOpen,
   CalendarClock,
@@ -222,6 +224,7 @@ interface BoardTask {
   runChatId: number | null;
   profileId: string | null;
   autoDone: boolean;
+  priority: "high" | "low" | null;
 }
 interface BoardProfile { id: string; name: string; model: string | null; thinkingLevel: ModelSettings["thinkingLevel"] }
 
@@ -535,6 +538,13 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
                     {boardStatuses.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                   </select>
                 </div>
+                <label className="board-status-card-priority">Priority
+                  <select value={task.priority ?? ""} disabled={busy} onChange={(event) => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { priority: event.target.value || null })}>
+                    <option value=""></option>
+                    <option value="high">High</option>
+                    <option value="low">Low</option>
+                  </select>
+                </label>
                 <label className="board-status-card-auto-done">
                   <input type="checkbox" checked={task.autoDone} disabled={busy} onChange={(event) => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { autoDone: event.target.checked })} />
                   Automatically move to Done
@@ -614,8 +624,9 @@ function Board({ bot }: { bot: BotSummary }) {
   const [newProfileId, setNewProfileId] = useState("");
   const [newTags, setNewTags] = useState<string[]>([]);
   const [newAutoDone, setNewAutoDone] = useState(false);
+  const [newPriority, setNewPriority] = useState<"high" | "low" | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; title: string; description: string; profileId: string; tags: string[]; autoDone: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; title: string; description: string; profileId: string; tags: string[]; autoDone: boolean; priority: "high" | "low" | null } | null>(null);
   const [comment, setComment] = useState("");
   const [transcript, setTranscript] = useState<string | null>(null);
   const transcriptRequest = useRef(0);
@@ -696,19 +707,19 @@ function Board({ bot }: { bot: BotSummary }) {
   }
   function closeTaskPanel() {
     if (busy) return;
-    if (editing && (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || editing.autoDone !== (selected?.autoDone ?? false) || !sameTags(editing.tags, selected?.tags ?? []) || comment.trim()) &&
+    if (editing && (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || editing.autoDone !== (selected?.autoDone ?? false) || editing.priority !== (selected?.priority ?? null) || !sameTags(editing.tags, selected?.tags ?? []) || comment.trim()) &&
         !window.confirm("Discard your task draft and comment?")) return;
     dismissTaskPanel();
   }
   const openTask = (task: BoardTask, trigger: HTMLButtonElement) => {
     if (editing?.id === task.id) return;
     if (editing && editing.id !== task.id &&
-        (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || editing.autoDone !== (selected?.autoDone ?? false) || !sameTags(editing.tags, selected?.tags ?? []) || comment.trim()) &&
+        (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || editing.autoDone !== (selected?.autoDone ?? false) || editing.priority !== (selected?.priority ?? null) || !sameTags(editing.tags, selected?.tags ?? []) || comment.trim()) &&
         !window.confirm("Discard your task draft and comment?")) return;
     taskPanelTrigger.current = trigger;
     transcriptRequest.current++;
     setNewTaskOpen(false);
-    setEditing({ id: task.id, title: task.title, description: task.description, profileId: task.profileId ?? "", tags: [...task.tags], autoDone: task.autoDone });
+    setEditing({ id: task.id, title: task.title, description: task.description, profileId: task.profileId ?? "", tags: [...task.tags], autoDone: task.autoDone, priority: task.priority });
     setComment("");
     setTranscript(null);
   };
@@ -975,7 +986,10 @@ function Board({ bot }: { bot: BotSummary }) {
                 {task.description && <p className="board-card-description">{task.description}</p>}
                 {task.tags.length > 0 && <div className="board-tags" aria-label="Tags">{task.tags.map((tag) => <span className="board-tag" key={tag}>{tag}</span>)}</div>}
                 {task.profileId && <p className="board-card-description">Profile: {(data.profiles ?? []).find((profile) => profile.id === task.profileId)?.name ?? "Unavailable"}</p>}
-                <div className="board-card-footer"><span className={`board-run-state board-run-state-${task.runState}`}><span />{task.runState.replace("_", " ")}</span>
+                <div className="board-card-footer"><div className="board-card-status-footer"><span className={`board-run-state board-run-state-${task.runState}`}><span />{task.runState.replace("_", " ")}</span>
+                  {task.priority === "high" && <ArrowUp className="board-priority-icon board-priority-high" size={13} aria-label="High priority" />}
+                  {task.priority === "low" && <ArrowDown className="board-priority-icon board-priority-low" size={13} aria-label="Low priority" />}
+                </div>
                   {task.comments.length > 0 && <span className="board-comment-count" aria-label={`${task.comments.length} comments`}><MessageCircle size={13} />{task.comments.length}</span>}</div>
                 {task.error && <p className="board-task-error">{task.error}</p>}
                 {(task.runState === "running" || task.runState === "needs_input" || task.runState === "interrupted") && <div className="board-actions">
@@ -997,14 +1011,15 @@ function Board({ bot }: { bot: BotSummary }) {
             <div className="board-detail-heading"><h2 id="board-task-panel-title">{editing ? "Task details" : "New task"}</h2><button type="button" disabled={busy} onClick={closeTaskPanel}>Close</button></div>
             {newTaskOpen && <form className="board-form" onSubmit={(event) => {
               event.preventDefault();
-              void mutate(`/api/board/tasks${query}`, "POST", { title: newTitle, description: newDescription, status: newStatus, profileId: newProfileId || null, tags: normalizeTags(newTags), autoDone: newAutoDone }).then((ok) => {
-                if (ok) { setNewTitle(""); setNewDescription(""); setNewStatus("ideas"); setNewProfileId(""); setNewTags([]); setNewAutoDone(false); }
+              void mutate(`/api/board/tasks${query}`, "POST", { title: newTitle, description: newDescription, status: newStatus, profileId: newProfileId || null, tags: normalizeTags(newTags), autoDone: newAutoDone, priority: newPriority }).then((ok) => {
+                if (ok) { setNewTitle(""); setNewDescription(""); setNewStatus("ideas"); setNewProfileId(""); setNewTags([]); setNewAutoDone(false); setNewPriority(null); }
               });
             }}>
               <label>Title<input autoFocus required disabled={busy} value={newTitle} onChange={(event) => setNewTitle(event.target.value)} /></label>
               <label>Description<textarea rows={3} disabled={busy} value={newDescription} onChange={(event) => setNewDescription(event.target.value)} /></label>
               <label>Tags<TagEditor tags={newTags} onChange={setNewTags} disabled={busy} /></label>
               <label>Status<select value={newStatus} disabled={busy} onChange={(event) => setNewStatus(event.target.value as BoardStatus)}>{boardStatuses.map((status) => <option key={status.id} value={status.id}>{status.label}</option>)}</select></label>
+              <label>Priority<select value={newPriority ?? ""} disabled={busy} onChange={(event) => setNewPriority(event.target.value ? event.target.value as "high" | "low" : null)}><option value=""></option><option value="high">High</option><option value="low">Low</option></select></label>
               <label>Profile<select value={newProfileId} disabled={busy} onChange={(event) => setNewProfileId(event.target.value)}><option value="">Use queue profile</option>{(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
               <label className="board-checkbox-row"><input type="checkbox" checked={newAutoDone} disabled={busy} onChange={(event) => setNewAutoDone(event.target.checked)} /><span>Automatically move to Done</span></label>
               <button type="submit" disabled={busy || !newTitle.trim()}>Create task</button>
@@ -1013,11 +1028,12 @@ function Board({ bot }: { bot: BotSummary }) {
               {!selected && <p role="alert">This task is no longer on the board. Your draft is preserved below.</p>}
               <form className="board-form" onSubmit={(event) => {
                 event.preventDefault();
-                void mutate(`${taskUrl(editing.id)}${query}`, "PUT", { title: editing.title, description: editing.description, profileId: editing.profileId || null, tags: normalizeTags(editing.tags), autoDone: editing.autoDone });
+                void mutate(`${taskUrl(editing.id)}${query}`, "PUT", { title: editing.title, description: editing.description, profileId: editing.profileId || null, tags: normalizeTags(editing.tags), autoDone: editing.autoDone, priority: editing.priority });
               }}>
                 <label>Title<input autoFocus required disabled={busy} value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} /></label>
                 <label>Description<textarea rows={5} disabled={busy} value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} /></label>
                 <label>Tags<TagEditor tags={editing.tags} onChange={(tags) => setEditing({ ...editing, tags })} disabled={busy} /></label>
+                <label>Priority<select value={editing.priority ?? ""} disabled={busy} onChange={(event) => setEditing({ ...editing, priority: event.target.value ? event.target.value as "high" | "low" : null })}><option value=""></option><option value="high">High</option><option value="low">Low</option></select></label>
                 <label>Profile<select value={editing.profileId} disabled={busy} onChange={(event) => setEditing({ ...editing, profileId: event.target.value })}><option value="">Use queue profile</option>{(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
                 <label className="board-checkbox-row"><input type="checkbox" checked={editing.autoDone} disabled={busy} onChange={(event) => setEditing({ ...editing, autoDone: event.target.checked })} /><span>Automatically move to Done</span></label>
                 <div className="board-actions"><button type="submit" disabled={busy || !selected || !editing.title.trim()}>Save task</button>
@@ -1032,7 +1048,7 @@ function Board({ bot }: { bot: BotSummary }) {
                       if (!ok) return;
                       if (!next) { dismissTaskPanel(); return; }
                       transcriptRequest.current++;
-                      setEditing({ id: next.id, title: next.title, description: next.description, profileId: next.profileId ?? "", tags: [...next.tags], autoDone: next.autoDone });
+                      setEditing({ id: next.id, title: next.title, description: next.description, profileId: next.profileId ?? "", tags: [...next.tags], autoDone: next.autoDone, priority: next.priority });
                       setComment("");
                       setTranscript(null);
                     });

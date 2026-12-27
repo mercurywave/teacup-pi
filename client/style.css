@@ -1171,6 +1171,19 @@ a.header-icon:hover {
     gap: 8px
 }
 
+.board-card-status-footer {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px
+}
+
+.board-priority-icon {
+    flex: none
+}
+
+.board-priority-high { color: #b65f55 }
+.board-priority-low { color: #6f7e99 }
+
 .board-task-title {
     flex: 1;
     padding: 0;

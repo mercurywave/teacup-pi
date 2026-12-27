@@ -48,6 +48,15 @@ test("board columns and status pages cap their task lists", async (t) => {
   assert.equal(paginatedColumnTasks(tasks, "ideas", 2, 20).length, 5);
 });
 
+test("runnable columns group high, unset, and low priority tasks", () => {
+  const tasks = [
+    { id: "1", status: "runnable" as const, position: 1, priority: "low" as const },
+    { id: "2", status: "runnable" as const, position: 2, priority: null },
+    { id: "3", status: "runnable" as const, position: 3, priority: "high" as const },
+  ];
+  assert.deepEqual(columnTasks(tasks, "runnable").map((task) => task.id), ["3", "2", "1"]);
+});
+
 test("board bucket tag filters include and exclude tags", () => {
   const tasks = [
     { id: "1", status: "review" as const, position: 1, tags: ["bug", "backend"] },
