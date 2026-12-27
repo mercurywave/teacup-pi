@@ -56,6 +56,10 @@ test("validates the registry and keeps applied apps on invalid reload", async (t
   await assert.rejects(readPlugins(dataDir, 3000), /inside the workspace/);
   await registry([{ ...plugin, command: "node server.js" }]);
   await assert.rejects(readPlugins(dataDir, 3000), /array/);
+  await registry([{ ...plugin, commands: [{ id: "build", name: "Build", command: [process.execPath, "-e", "process.exit(0)"] }] }]);
+  const withCommands = await readPlugins(dataDir, 3000);
+  assert.deepEqual(withCommands[0].commands?.map(({ id, name }) => ({ id, name })),
+    [{ id: "build", name: "Build" }]);
   // An app may name the bot it belongs to; the slug must resolve. The store is closed before the
   // temp directory is removed so its file handle does not block cleanup on Windows.
   const botStore = new BotStore(dataDir);
@@ -120,7 +124,15 @@ const ws = new WebSocketServer({ server });
 ws.on("connection", (socket, req) => socket.send(JSON.stringify({ url: req.url, cookie: req.headers.cookie })));
 server.listen(Number(process.env.PORT), process.env.HOST, () => console.log("ready"));
 `);
-  const plugin = { id: "my-app", name: "My App", port, cwd: ".", command: [process.execPath, "plugin.cjs"], bot: "bot" };
+  const plugin = {
+    id: "my-app",
+    name: "My App",
+    port,
+    cwd: ".",
+    command: [process.execPath, "plugin.cjs"],
+    bot: "bot",
+    commands: [{ id: "build", name: "Build", command: [process.execPath, "-e", "require('node:fs').writeFileSync('build-result.txt', 'ok')"] }],
+  };
   await writeFile(path.join(dataDir, "plugins.json"), JSON.stringify({ plugins: [plugin] }));
   const cli = (args: string[]) => exec(process.execPath, ["--import", "tsx", "server/plugin-cli.ts", ...args], {
     cwd: process.cwd(), env: { ...process.env, DATA_DIR: dataDir, PORT: "3000" },
@@ -141,6 +153,11 @@ server.listen(Number(process.env.PORT), process.env.HOST, () => console.log("rea
   // The bot binding reaches the API, and the app runs from the bot's private workspace.
   const listed = await (await fetch(`${base}/api/plugins`, { headers })).json() as { plugins: Array<{ id: string; bot?: string }> };
   assert.equal(listed.plugins[0].bot, "bot");
+  const listedWithCommands = await (await fetch(`${base}/api/plugins`, { headers })).json() as { plugins: Array<{ commands?: Array<{ id: string; name: string }> }> };
+  assert.deepEqual(listedWithCommands.plugins[0].commands, [{ id: "build", name: "Build" }]);
+  const commandResult = await fetch(`${base}/api/plugins/my-app/commands/build/run`, { method: "POST", headers });
+  assert.equal(commandResult.status, 200);
+  assert.equal(await readFile(path.join(botWorkspace, "build-result.txt"), "utf8"), "ok");
   const proxied = await (await fetch(`${base}/apps/my-app/`, { headers })).json() as { cwd: string };
   assert.equal(path.resolve(proxied.cwd), path.resolve(botWorkspace));
   const redirect = await fetch(`${base}/apps/my-app?x=1`, { headers, redirect: "manual" });

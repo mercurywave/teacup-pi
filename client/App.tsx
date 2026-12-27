@@ -1367,6 +1367,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(route.plugin);
   const [pluginReload, setPluginReload] = useState(0);
   const [pluginRestarting, setPluginRestarting] = useState(false);
+  const [pluginCommandRunning, setPluginCommandRunning] = useState<string | null>(null);
   // The bot whose apps dropdown is open, null when none is.
   const [botAppsOpen, setBotAppsOpen] = useState<number | null>(null);
   // Where the open menu is drawn, measured from its toggle: the menu is fixed to the viewport so
@@ -2275,6 +2276,22 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       setPluginRestarting(false);
     }
   };
+  const runPluginCommand = async (commandId: string) => {
+    if (!plugin || pluginCommandRunning) return;
+    setPluginCommandRunning(commandId);
+    try {
+      const result = await post<{ plugins: PluginStatus[]; output: string }>(
+        `/api/plugins/${encodeURIComponent(plugin.id)}/commands/${encodeURIComponent(commandId)}/run`
+      );
+      setPlugins(result.plugins);
+      setPluginError("");
+      setPluginReload((value) => value + 1);
+    } catch (failure) {
+      setPluginError(failure instanceof Error ? failure.message : "Could not run app command");
+    } finally {
+      setPluginCommandRunning(null);
+    }
+  };
   const selectedChat = chats.find((chat) => chat.id === selected);
   const selectedTitle = selectedChat ? chatLabel(selectedChat) : selected === null ? "Welcome to Teacup" : `Chat ${selected}`;
   const activeBot = bots.find((bot) => bot.id === botId);
@@ -2799,12 +2816,23 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               title="Open in a new tab"
               aria-label={`Open ${plugin.name} in a new tab`}
             ><ExternalLink size={15} /></a>}
-            {plugin?.status === "running" && <button onClick={() => setPluginReload((value) => value + 1)}>Reload</button>}
+            {plugin?.status === "running" && (plugin.commands?.length ?? 0) > 0 && <select
+              aria-label="App actions"
+              value=""
+              disabled={pluginCommandRunning !== null}
+              onChange={(event) => {
+                if (event.target.value) void runPluginCommand(event.target.value);
+              }}
+            >
+              <option value="" disabled>{pluginCommandRunning ? "Running…" : "Actions"}</option>
+              {plugin.commands?.map((command) => <option key={command.id} value={command.id}>{command.name}</option>)}
+            </select>}
             {plugin && <button onClick={() => void restartPlugin()} disabled={pluginRestarting}>
               {pluginRestarting ? "Restarting…" : "Restart"}
             </button>}
           </span>
         </header>
+        {pluginError && <p className="plugin-error" role="alert">{pluginError}</p>}
         {!plugin ? <p className="plugin-message">This app is no longer registered.</p> : plugin.status !== "running"
           ? <p className="plugin-message">App is {plugin.status}.{plugin.detail ? ` ${plugin.detail}` : ""}</p>
           : <iframe key={`${plugin.id}-${pluginReload}`} title={plugin.name} src={`/apps/${plugin.id}/`} />}

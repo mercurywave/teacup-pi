@@ -93,6 +93,8 @@ export interface PluginStatus {
   /** The slug of the bot this app belongs to; absent for an application-level app. */
   bot?: string;
   detail?: string;
+  /** Optional named commands registered by the app manifest. */
+  commands?: Array<{ id: string; name: string }>;
 }
 
 /** One entry in a workspace listing. `path` is relative to the workspace the listing describes. */

@@ -11,12 +11,19 @@ export interface Plugin {
   port: number;
   cwd: string;
   command: string[];
+  commands?: PluginCommand[];
   /**
    * The bot this app belongs to, or undefined for an application-level app. A bot-bound app's
    * `cwd` resolves inside that bot's private workspace; an application-level app's resolves inside
    * the shared workspace.
    */
   bot?: string;
+}
+
+export interface PluginCommand {
+  id: string;
+  name: string;
+  command: string[];
 }
 
 interface ProcessRecord {
@@ -93,9 +100,62 @@ export async function readPlugins(dataDir: string, serverPort: number, bots?: Bo
     if (!Array.isArray(command) || command.length === 0 || !command.every((arg: unknown) => typeof arg === "string" && !arg.includes("\0")) || !command[0]) {
       throw new Error(`${id}: command must be a nonempty array of strings`);
     }
+    let commands: PluginCommand[] | undefined;
+    const rawCommands = item.commands ?? item.actions;
+    if (rawCommands !== undefined) {
+      const commandEntries: Array<{ id?: unknown; name: unknown; command: unknown }> = [];
+      if (Array.isArray(rawCommands)) {
+        for (const entry of rawCommands) {
+          if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+            throw new Error(`${id}: commands must be an array of objects`);
+          }
+          const record = entry as Record<string, unknown>;
+          commandEntries.push({ id: record.id, name: record.name ?? record.label, command: record.command });
+        }
+      } else if (typeof rawCommands === "object" && rawCommands !== null) {
+        for (const [commandId, commandValue] of Object.entries(rawCommands as Record<string, unknown>)) {
+          if (Array.isArray(commandValue)) {
+            commandEntries.push({ id: commandId, name: commandId, command: commandValue });
+          } else if (typeof commandValue === "object" && commandValue !== null) {
+            const commandRecord = commandValue as Record<string, unknown>;
+            commandEntries.push({ id: commandId, name: commandRecord.name ?? commandRecord.label ?? commandId, command: commandRecord.command });
+          } else {
+            commandEntries.push({ id: commandId, name: commandId, command: commandValue });
+          }
+        }
+      } else {
+        throw new Error(`${id}: commands must be an array or object`);
+      }
+      const commandIds = new Set<string>();
+      commands = [];
+      for (const [index, entry] of commandEntries.entries()) {
+        const commandIdValue = entry.id;
+        let commandId: string;
+        if (commandIdValue === undefined) {
+          commandId = typeof entry.name === "string"
+            ? entry.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64)
+            : "";
+        } else {
+          commandId = typeof commandIdValue === "string" ? commandIdValue.trim() : "";
+        }
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(commandId) || commandId.length > 64 || commandIds.has(commandId)) {
+          throw new Error(`${id}: command ${index + 1} has an invalid or duplicate id`);
+        }
+        if (typeof entry.name !== "string" || !entry.name.trim() || entry.name.trim().length > 100) {
+          throw new Error(`${id}: command ${commandId} name must be nonempty text (at most 100 characters)`);
+        }
+        if (!Array.isArray(entry.command) || entry.command.length === 0
+          || !entry.command.every((arg: unknown) => typeof arg === "string" && !arg.includes("\0"))
+          || !entry.command[0]) {
+          throw new Error(`${id}: command ${commandId} must be a nonempty array of strings`);
+        }
+        commandIds.add(commandId);
+        commands.push({ id: commandId, name: entry.name.trim(), command: entry.command as string[] });
+      }
+    }
     ids.add(id);
     ports.add(port);
-    plugins.push({ id, name, port, cwd, command, ...(bot ? { bot } : {}) });
+    plugins.push({ id, name, port, cwd, command, ...(bot ? { bot } : {}), ...(commands?.length ? { commands } : {}) });
   }
   return plugins;
 }
@@ -120,7 +180,10 @@ export class PluginManager {
 
   list(): PluginStatus[] {
     return [...this.records.values()].map(({ plugin, status, detail }) => ({
-      id: plugin.id, name: plugin.name, status, ...(plugin.bot ? { bot: plugin.bot } : {}), ...(detail ? { detail } : {}),
+      id: plugin.id, name: plugin.name, status,
+      ...(plugin.bot ? { bot: plugin.bot } : {}),
+      ...(plugin.commands?.length ? { commands: plugin.commands.map(({ id, name }) => ({ id, name })) } : {}),
+      ...(detail ? { detail } : {}),
     }));
   }
 
@@ -167,6 +230,50 @@ export class PluginManager {
       if (!record) throw new Error(`Unknown plugin: ${id}`);
       if (action !== "start") await this.stopRecord(record);
       if (action !== "stop") this.startRecord(record);
+    });
+  }
+
+  runCommand(id: string, commandId: string): Promise<{ output: string; exitCode: number }> {
+    return this.enqueue(async () => {
+      if (this.closing) throw new Error("Plugin supervisor is shutting down");
+      const record = this.records.get(id);
+      if (!record) throw new Error(`Unknown plugin: ${id}`);
+      const command = record.plugin.commands?.find((item) => item.id === commandId);
+      if (!command) throw new Error(`Unknown command ${commandId} for plugin: ${id}`);
+      const bot = record.plugin.bot && this.bots ? this.bots.getBySlug(record.plugin.bot) : undefined;
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOST: "127.0.0.1",
+        PORT: String(record.plugin.port),
+        TEACUP_APP_BASE_PATH: `/apps/${id}/`,
+        ...(bot ? { TEACUP_GIT_BOT_ID: String(bot.id) } : {}),
+      };
+      if (!bot) delete env.TEACUP_GIT_BOT_ID;
+      delete env.LLM_API_KEY;
+      const workspace = record.plugin.bot && this.bots
+        ? path.join(botDirectory(this.dataDir, record.plugin.bot), "workspace")
+        : sharedWorkspace(this.dataDir);
+      return await new Promise<{ output: string; exitCode: number }>((resolve, reject) => {
+        const child = spawn(command.command[0], command.command.slice(1), {
+          cwd: path.resolve(workspace, record.plugin.cwd),
+          env,
+          stdio: ["ignore", "pipe", "pipe"],
+          detached: false,
+        });
+        let output = "";
+        const append = (chunk: Buffer) => { output = (output + chunk.toString()).slice(-16000); };
+        child.stdout?.on("data", append);
+        child.stderr?.on("data", append);
+        child.once("error", (error) => reject(error));
+        child.once("close", (code, signal) => {
+          const exitCode = code ?? (signal ? 128 : 1);
+          if (exitCode !== 0) {
+            reject(new Error(`${command.name} failed${signal ? ` with signal ${signal}` : ` with exit code ${exitCode}`}${output ? `:\n${output}` : ""}`));
+            return;
+          }
+          resolve({ output, exitCode });
+        });
+      });
     });
   }
 

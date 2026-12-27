@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import express from "express";
+import type { NextFunction, Request, Response } from "express";
 import httpProxy from "http-proxy";
 import { WebSocket, WebSocketServer } from "ws";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -452,6 +453,23 @@ export function createApp(harness: Harness, staticDir: string, options: {
       else next(error);
     }
   });
+  const runPluginCommand = async (req: Request, res: Response, _next: NextFunction) => {
+    if (!options.plugins) {
+      res.status(503).json({ error: "The app supervisor is unavailable." });
+      return;
+    }
+    try {
+      const pluginId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const commandId = Array.isArray(req.params.commandId) ? req.params.commandId[0] : req.params.commandId;
+      const result = await options.plugins.runCommand(pluginId, commandId);
+      res.json({ ...result, plugins: options.plugins.list() });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.startsWith("Unknown plugin:") || message.startsWith("Unknown command ")) res.status(404).json({ error: message });
+      else res.status(500).json({ error: message });
+    }
+  };
+  app.post("/api/plugins/:id/commands/:commandId/run", runPluginCommand);
   app.get("/api/startup-failure", async (_req, res) => {
     const failure = await (options.getStartupFailure?.() ?? Promise.resolve(null));
     res.json({ failure });

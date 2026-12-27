@@ -718,11 +718,15 @@ button:disabled {
     justify-content: space-between
 }
 
-/* The app header holds its reload/restart controls and the new-tab link at the right. */
+/* The app header holds its action, restart, and new-tab controls at the right. */
 .plugin-header-actions {
     display: flex;
     align-items: center;
     gap: 4px
+}
+
+.plugin-header-actions select {
+    max-width: 150px
 }
 
 /* The new-tab link is an anchor wearing the header-icon button's clothes. */
