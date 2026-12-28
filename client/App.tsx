@@ -406,6 +406,24 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
     }
   }
 
+  async function chatWithTask(task: BoardTask, draft?: { title: string; description: string; profileId: string; tags: string[]; autoDone: boolean; priority: "high" | "low" | null }) {
+    if (busy || task.status !== "ideas" || task.runState === "running") return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await boardRequest<{ id: number }>(
+        `/api/board/tasks/${encodeURIComponent(task.id)}/chat${query}`,
+        "POST",
+        draft ? { title: draft.title, description: draft.description, profileId: draft.profileId || null, tags: draft.tags, autoDone: draft.autoDone, priority: draft.priority } : undefined,
+      );
+      navigate(chatHref(bot.slug, result.id));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create chat");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function toggleTranscript(task: BoardTask) {
     if (openTranscripts.has(task.id)) {
       setOpenTranscripts((current) => {
@@ -550,6 +568,7 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
                   Automatically move to Done
                 </label>
                 <div className="board-status-card-quick-actions" aria-label="Task actions">
+                  {task.status === "ideas" && <button type="button" className="board-chat-action" title="Create a main chat from this idea and delete the task" aria-label="Create a main chat from this idea and delete the task" disabled={busy || task.runState === "running"} onClick={() => void chatWithTask(task)}><Send size={13} /><span>Chat</span></button>}
                   {task.status === "ideas" && <button type="button" disabled={busy || task.runState === "running"} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: "staging" })}>Stage</button>}
                   {task.status === "staging" && <button type="button" disabled={busy || task.runState === "running"} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: "runnable" })}>Run</button>}
                   {task.status === "runnable" && (task.runState === "needs_input" || task.runState === "interrupted") && <button type="button" disabled={busy} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/resume${query}`, "POST")}>Resume</button>}
@@ -688,6 +707,27 @@ function Board({ bot }: { bot: BotSummary }) {
       if (mounted.current) { setBusy(false); void load(); }
     }
     return success && mounted.current;
+  }
+
+  async function chatWithTask(task: BoardTask, draft?: { title: string; description: string; profileId: string; tags: string[]; autoDone: boolean; priority: "high" | "low" | null }) {
+    if (busyRef.current || task.status !== "ideas" || task.runState === "running") return;
+    busyRef.current = true;
+    requestId.current++;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await boardRequest<{ id: number }>(
+        `/api/board/tasks/${encodeURIComponent(task.id)}/chat${query}`,
+        "POST",
+        draft ? { title: draft.title, description: draft.description, profileId: draft.profileId || null, tags: draft.tags, autoDone: draft.autoDone, priority: draft.priority } : undefined,
+      );
+      navigate(chatHref(bot.slug, result.id));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create chat");
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) { setBusy(false); void load(); }
+    }
   }
 
   const taskUrl = (id: string) => `/api/board/tasks/${encodeURIComponent(id)}`;
@@ -1036,6 +1076,7 @@ function Board({ bot }: { bot: BotSummary }) {
                 <label>Priority<select value={editing.priority ?? ""} disabled={busy} onChange={(event) => setEditing({ ...editing, priority: event.target.value ? event.target.value as "high" | "low" : null })}><option value=""></option><option value="high">High</option><option value="low">Low</option></select></label>
                 <label>Profile<select value={editing.profileId} disabled={busy} onChange={(event) => setEditing({ ...editing, profileId: event.target.value })}><option value="">Use queue profile</option>{(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
                 <label className="board-checkbox-row"><input type="checkbox" checked={editing.autoDone} disabled={busy} onChange={(event) => setEditing({ ...editing, autoDone: event.target.checked })} /><span>Automatically move to Done</span></label>
+                {selected?.status === "ideas" && <div className="board-task-chat-action"><button type="button" className="board-chat-action" title="Create a main chat from this idea and delete the task" aria-label="Create a main chat from this idea and delete the task" disabled={busy || selected.runState === "running" || !editing.title.trim()} onClick={() => void chatWithTask(selected, editing)}><Send size={13} /><span>Chat</span></button></div>}
                 <div className="board-actions"><button type="submit" disabled={busy || !selected || !editing.title.trim()}>Save task</button>
                   <button type="button" disabled={busy || !selected} onClick={() => { if (window.confirm(`Delete "${selected?.title}"?`)) void mutate(`${taskUrl(editing.id)}${query}`, "DELETE").then((ok) => { if (ok) dismissTaskPanel(); }); }}>Delete task</button>
                   <button type="button" disabled={busy || !selected} onClick={() => void showTranscript(editing.id)}>View transcript</button>

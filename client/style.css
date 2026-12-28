@@ -1002,6 +1002,23 @@ a.header-icon:hover {
     color: inherit
 }
 
+.board-page button.board-chat-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: #496555;
+    color: #fff;
+    border-radius: 7px;
+    padding: 9px 12px;
+    font-weight: 600
+}
+
+.board-page button.board-chat-action:hover {
+    background: #587d62;
+    color: #fff
+}
+
 .board-queue-form {
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     align-items: end
@@ -1597,6 +1614,11 @@ a.header-icon:hover {
 
 .board-detail-heading h2 {
     margin: 0
+}
+
+.board-task-chat-action {
+    display: flex;
+    margin-bottom: 10px
 }
 
 .board-task-panel-backdrop {

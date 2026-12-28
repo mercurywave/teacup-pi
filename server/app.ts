@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import type { Duplex } from "node:stream";
 import { rm } from "node:fs/promises";
@@ -675,6 +676,55 @@ export function createApp(harness: Harness, staticDir: string, options: {
   app.delete("/api/board/tasks/:id", boardOperation((req, bot) => {
     options.board!.store.delete(bot.id, boardId(req));
     return { ok: true };
+  }));
+  app.post("/api/board/tasks/:id/chat", boardOperation(async (req, bot) => {
+    if (options.llmConfigured === false) throw new Error("LLM is not configured. Set LLM_BASE_URL to enable messages.");
+    if (!options.board) throw new Error("Board is unavailable");
+    const id = boardId(req);
+    const original = options.board.store.get(bot.id, id);
+    if (original.status !== "ideas") throw new Error("Only ideas can be converted to a chat");
+    if (original.runState === "running") throw new Error("Stop the task before converting it to a chat");
+    const draft = record(req.body);
+    const patch: Record<string, unknown> = {};
+    for (const key of ["title", "description", "profileId", "tags", "autoDone", "priority"]) {
+      if (Object.hasOwn(draft, key)) patch[key] = draft[key];
+    }
+    const task = options.board.store.update(bot.id, id, patch);
+
+    const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
+    const profile = options.board.store.taskProfile(task);
+    let model;
+    try {
+      model = await modelSettings.resolve(bot.id, profile?.model);
+    } catch (error) {
+      throw new Error(message(error));
+    }
+    const settings = modelSettings.effective(bot.id);
+    await harness.commit(async (tx) => configure(tx, conversation.id, {
+      model,
+      cwd: options.bots.paths(bot).workspace,
+      thinkingLevel: profile?.thinkingLevel ?? settings.thinkingLevel,
+      compaction: settings.compaction,
+      extensions: settings.codeModeEnabled ? null : { remove: [codeModeExtensionFor(harness)] },
+      instructions: await botInstructions(bot, options.dataDir, options.bots),
+    }), context);
+    const createdAt = new Date().toISOString();
+    chatMetadata.ensure(conversation.id, bot.id, createdAt);
+    options.board.store.setChatProfile(bot.id, conversation.id, task.profileId ?? options.board.store.queueProfile(bot.id));
+
+    const content = task.description.trim()
+      ? `${task.title}\n\n${task.description}`
+      : task.title;
+    const submission = await conversation.submit({
+      type: "input",
+      content,
+      requestId: `board-chat:${task.id}:${randomUUID()}`,
+      whenBusy: "steer",
+    }, context);
+    watchForReply(bot, conversation, submission.id);
+    options.board.store.delete(bot.id, id);
+    await broadcastSessions(bot);
+    return { id: conversation.id, botId: bot.id };
   }));
   app.post("/api/board/tasks/:id/comments", boardOperation((req, bot) =>
     options.board!.comment(bot.id, boardId(req), record(req.body).body, record(req.body).resubmit)));

@@ -429,6 +429,10 @@ test("the board HTTP and CLI control surfaces share bot-scoped tasks and hide ta
   });
   assert.equal(wrongProfile.status, 400);
   const task = await boardControlRequest(dataDir, { botId: opened.bot.id, action: "create", title: "From CLI" }) as { id: string };
+  const wrongStatus = await fetch(`${base}/api/board/tasks/${task.id}/chat?bot=${opened.bot.id}`, {
+    method: "POST", headers,
+  });
+  assert.equal(wrongStatus.status, 400);
   const moved = await fetch(`${base}/api/board/tasks/${task.id}?bot=${opened.bot.id}`, {
     method: "PUT", headers, body: JSON.stringify({ status: "runnable", profileId: profile.id }),
   });
