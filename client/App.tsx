@@ -23,6 +23,7 @@ import {
   GripVertical,
   LoaderCircle,
   MessageCircle,
+  Lightbulb,
   Moon,
   Paperclip,
   PanelsTopLeft,
@@ -1378,6 +1379,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [chatsBotId, setChatsBotId] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
+  const [ideaOpen, setIdeaOpen] = useState(false);
+  const [ideaTitle, setIdeaTitle] = useState("");
+  const [ideaDescription, setIdeaDescription] = useState("");
+  const [ideaSaving, setIdeaSaving] = useState(false);
   const [profilesRevision, setProfilesRevision] = useState(0);
   const [profileSaving, setProfileSaving] = useState<Set<string>>(() => new Set());
   const [chatsOpen, setChatsOpen] = useState(false);
@@ -1944,6 +1949,18 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     if (editingTitle) titleInputRef.current?.select();
   }, [editingTitle]);
 
+  useEffect(() => {
+    if (!ideaOpen) return;
+    const cancelOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setIdeaOpen(false);
+      setIdeaTitle("");
+      setIdeaDescription("");
+    };
+    document.addEventListener("keydown", cancelOnEscape);
+    return () => document.removeEventListener("keydown", cancelOnEscape);
+  }, [ideaOpen]);
+
   async function createChat() {
     setCreating(true);
     try {
@@ -1953,6 +1970,26 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not create chat");
     } finally { setCreating(false); }
+  }
+  async function createIdea(event: FormEvent) {
+    event.preventDefault();
+    if (botId === null || ideaSaving) return;
+    setIdeaSaving(true);
+    setError("");
+    try {
+      await boardRequest(`/api/board/tasks?bot=${encodeURIComponent(botId)}`, "POST", {
+        title: ideaTitle.trim() || "New idea",
+        description: ideaDescription,
+        status: "ideas",
+      });
+      setIdeaOpen(false);
+      setIdeaTitle("");
+      setIdeaDescription("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create idea");
+    } finally {
+      setIdeaSaving(false);
+    }
   }
   async function sendMessage(message: PendingMessage) {
     setCtrlEnterSubmit(false);
@@ -2551,6 +2588,32 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               </div>}
             </span>
             <button type="button" className="chat-new" title="New chat" aria-label="New chat" onClick={() => void createChat()} disabled={creating}><Plus size={15} /></button>
+            <span className="chat-idea-wrap">
+              <button type="button" className="chat-idea-trigger" title="Add an idea to the board" aria-label="Add an idea to the board" aria-expanded={ideaOpen} aria-haspopup="dialog"
+                disabled={botId === null || ideaSaving} onClick={() => {
+                  if (!ideaOpen) { setIdeaTitle(""); setIdeaDescription(""); }
+                  setIdeaOpen((open) => !open);
+                }}><Lightbulb size={16} /></button>
+              {ideaOpen && <div className="chat-idea-popover" role="dialog" aria-label="New idea">
+                <form onSubmit={(event) => void createIdea(event)} onKeyDown={(event) => {
+                  if (event.key === "Enter" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
+                    event.preventDefault();
+                    event.currentTarget.requestSubmit();
+                  }
+                }}>
+                  <label>Title<input autoFocus aria-label="Idea title" maxLength={200} value={ideaTitle} disabled={ideaSaving} onChange={(event) => setIdeaTitle(event.target.value)} /></label>
+                  <label>Description<textarea aria-label="Idea description" rows={3} value={ideaDescription} disabled={ideaSaving} onChange={(event) => setIdeaDescription(event.target.value)} /></label>
+                  <div className="chat-idea-actions">
+                    <button type="button" disabled={ideaSaving} onClick={() => {
+                      setIdeaOpen(false);
+                      setIdeaTitle("");
+                      setIdeaDescription("");
+                    }}>Cancel</button>
+                    <button type="submit" className="chat-idea-save" disabled={ideaSaving}>{ideaSaving ? "Saving…" : "Save"}</button>
+                  </div>
+                </form>
+              </div>}
+            </span>
           </div>
           <div className="chat-header-right">
             <select

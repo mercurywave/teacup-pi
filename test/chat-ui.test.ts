@@ -21,10 +21,16 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   assert.ok(address && typeof address !== "string");
   browser = await chromium.launch({ executablePath: browserPath, headless: true });
   const page = await browser.newPage();
+  const boardCreations: unknown[] = [];
+  const boardCreationBots: string[] = [];
   page.setDefaultTimeout(5000);
   page.on("pageerror", (error) => console.error("Browser error:", error));
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/board/tasks" && route.request().method() === "POST") {
+      boardCreations.push(route.request().postDataJSON());
+      boardCreationBots.push(url.searchParams.get("bot") ?? "");
+    }
     const body = url.pathname === "/api/plugins" ? { plugins: [] }
       : url.pathname === "/api/startup-failure" ? { failure: null }
       : url.pathname.endsWith("/context") ? { tokens: 116500, contextWindow: 1000000, percent: 11.65 }
@@ -76,6 +82,30 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   const base = `http://127.0.0.1:${address.port}`;
   await page.goto(`${base}/other?chat=20`, { waitUntil: "commit" });
   await page.getByRole("button", { name: "Earlier chat" }).waitFor();
+  const ideaButton = page.getByRole("button", { name: "Add an idea to the board" });
+  await ideaButton.click();
+  await page.getByRole("dialog", { name: "New idea" }).waitFor();
+  await page.locator("body").click({ position: { x: 300, y: 600 } });
+  await page.getByRole("dialog", { name: "New idea" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "New idea" }).waitFor({ state: "hidden" });
+  await ideaButton.click();
+  await page.getByLabel("Idea title").fill("A useful idea");
+  await page.getByLabel("Idea description").fill("Details for the board task");
+  await page.getByLabel("Idea description").press("Enter");
+  await page.getByRole("dialog", { name: "New idea" }).waitFor({ state: "hidden" });
+  assert.deepEqual(boardCreations[0], {
+    title: "A useful idea", description: "Details for the board task", status: "ideas",
+  });
+  await ideaButton.click();
+  await page.getByLabel("Idea title").press("Enter");
+  await page.getByRole("dialog", { name: "New idea" }).waitFor({ state: "hidden" });
+  assert.deepEqual(boardCreations[1], { title: "New idea", description: "", status: "ideas" });
+  await ideaButton.click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("dialog", { name: "New idea" }).waitFor({ state: "hidden" });
+  assert.deepEqual(boardCreationBots, ["2", "2"]);
+  assert.equal(boardCreations.length, 2);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.locator(".sidebar").isVisible(), false);
   assert.equal(await page.getByRole("link", { name: "Board" }).isVisible(), true);
