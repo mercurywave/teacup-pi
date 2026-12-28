@@ -119,6 +119,8 @@ The folder button in the chat header opens the current bot's working directory â
 
 Clicking a file opens a read-only preview rendered as plain text. The folder button beside the light/dark toggle in the sidebar opens the shared workspace (`/data/workspace`) instead, which every bot can reach.
 
+Bots can show images they create in chat by saving a JPEG, PNG, GIF, or WebP of up to 5 MiB in their private workspace and including a relative Markdown image path, such as `![Screenshot](./screenshots/example.png)`. Images are loaded from that bot's workspace; they remain visible in chat only while the file exists and has not been changed.
+
 Browsing is review only: the page cannot create, edit, rename, or delete anything, and a request can only ever name a path inside the workspace it was pointed at. Dot files are listed, while `node_modules`, `.git`, `.svn`, and `.hg` are skipped so a dependency tree cannot hide the rest of a workspace. A listing stops at 2000 entries and 12 levels deep, and a preview stops at 512 KiB; both say so rather than looking complete. Binary files, directories, and anything outside the workspace are refused with a reason.
 
 ### Scheduled routines

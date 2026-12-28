@@ -1,5 +1,7 @@
-import { open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { MAX_IMAGE_BYTES } from "../shared/protocol.js";
 
 /**
  * Workspace access for the file browser: bounded, rooted listing and preview, plus upload of files
@@ -55,6 +57,55 @@ export class FileError extends Error {
   constructor(reason: string, status = 400) {
     super(reason);
     this.status = status;
+  }
+}
+
+export function imageMimeType(bytes: Buffer): string | undefined {
+  if (bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return "image/jpeg";
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString("ascii"))) return "image/gif";
+  if (bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  return undefined;
+}
+
+/** Reads a bounded image from a bot workspace, without following links outside it. */
+export async function readWorkspaceImage(root: string, relative: string): Promise<{ data: Buffer; mimeType: string }> {
+  const base = await realpath(root);
+  const resolved = resolveInside(base, relative);
+  const target = await realpath(resolved);
+  resolveInside(base, path.relative(base, target));
+  const handle = await open(target, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
+  try {
+    // On Linux, check the opened file itself, not just the path checked before open.
+    if (process.platform === "linux") {
+      const opened = await realpath(`/proc/self/fd/${handle.fd}`);
+      resolveInside(base, path.relative(base, opened));
+    } else {
+      const current = await realpath(target);
+      resolveInside(base, path.relative(base, current));
+      const [openedStats, currentStats] = await Promise.all([handle.stat(), stat(current)]);
+      if (openedStats.dev !== currentStats.dev || openedStats.ino !== currentStats.ino) {
+        throw new FileError("The image changed while it was being opened");
+      }
+    }
+    const stats = await handle.stat();
+    if (!stats.isFile()) throw new FileError("That is not an image file");
+    if (stats.size > MAX_IMAGE_BYTES) throw new FileError("Images are limited to 5 MiB");
+    const buffer = Buffer.alloc(stats.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    if (length > MAX_IMAGE_BYTES) throw new FileError("Images are limited to 5 MiB");
+    if (length > stats.size) throw new FileError("The image changed while it was being read");
+    const data = buffer.subarray(0, length);
+    const mimeType = imageMimeType(data);
+    if (!mimeType) throw new FileError("Only JPEG, PNG, GIF and WebP images can be shown");
+    return { data, mimeType };
+  } finally {
+    await handle.close();
   }
 }
 

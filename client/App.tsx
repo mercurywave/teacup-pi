@@ -4146,6 +4146,23 @@ function TurnView({ block, bot }: { block: TurnBlock; bot?: BotSummary }) {
   </div>;
 }
 
+function WorkspaceImage({ src, alt }: { src: string | undefined; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <span role="img" aria-label={alt || "Image"}>Image unavailable{alt ? `: ${alt}` : ""}</span>;
+  return <img src={src} alt={alt} onError={() => setFailed(true)} />;
+}
+
 export function Message({ role, content, images = [], bot, action, children }: { role: "user" | "assistant"; content: string; images?: ImageAttachment[]; bot?: BotSummary; action?: React.ReactNode; children?: React.ReactNode }) {
-  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? <UserRound size={15} /> : <AssistantAvatar bot={bot} />}</div><div className="message-body"><div className="message-label">{role === "user" ? "You" : bot?.name ?? "Teacup"}{action}</div>{children}{content && <div className="message-content">{role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown> : content}</div>}{images.length > 0 && <div className="message-images">{images.map((image, index) => <img key={index} src={`data:${image.mimeType};base64,${image.data}`} alt={`Attached image ${index + 1}`} />)}</div>}</div></article>;
+  return <article className={`message ${role}`}><div className="avatar">{role === "user" ? <UserRound size={15} /> : <AssistantAvatar bot={bot} />}</div><div className="message-body"><div className="message-label">{role === "user" ? "You" : bot?.name ?? "Teacup"}{action}</div>{children}{content && <div className="message-content">{role === "assistant" ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+    img: ({ node: _node, src, alt, ...props }) => {
+      if (!src || /^(?:[a-z][a-z\d+.-]*:|\/|#|\?)/i.test(src)) return <img src={src} alt={alt} {...props} />;
+      let imageUrl: string | undefined;
+      try {
+        if (bot) imageUrl = `/api/files/image?${new URLSearchParams({ bot: String(bot.id), path: decodeURIComponent(src) })}`;
+      } catch {
+        imageUrl = undefined;
+      }
+      return <WorkspaceImage key={imageUrl ?? src} src={imageUrl} alt={alt ?? ""} />;
+    },
+  }}>{content}</ReactMarkdown> : content}</div>}{images.length > 0 && <div className="message-images">{images.map((image, index) => <img key={index} src={`data:${image.mimeType};base64,${image.data}`} alt={`Attached image ${index + 1}`} />)}</div>}</div></article>;
 }

@@ -29,6 +29,24 @@ test("keeps user text literal and does not render unsafe assistant HTML or URLs"
   assert.doesNotMatch(assistant, /href="javascript:/);
 });
 
+test("renders relative assistant images from the correct bot workspace in saved and live messages", () => {
+  const bot = { id: 12, slug: "test", name: "Test", createdAt: "", chatCount: 0, routineCount: 0, pinnedChats: [] };
+  const content = "![Screen](./screenshots/my%20image.png)\n\n![Remote](https://example.com/image.png)\n\n[Link](./notes.md)";
+  const message: AssistantMessage = {
+    role: "assistant", content: [{ type: "text", text: content }], api: "openai-completions", provider: "test", model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop", timestamp: 1,
+  };
+  const entry: EntryRecord = { id: 1 as EntryId, conversationId: 1 as ConversationId, kind: "pi.assistant", model: [message] };
+  const html = renderToStaticMarkup(createElement(Thread, { entries: [entry], busy: true, partial: content, bot }));
+  assert.equal((html.match(/src="\/api\/files\/image\?bot=12&amp;path=.%2Fscreenshots%2Fmy\+image\.png"/g) ?? []).length, 2);
+  assert.match(html, /src="https:\/\/example\.com\/image\.png"/);
+  assert.match(html, /href="\.\/notes\.md"/);
+  const noBot = renderToStaticMarkup(createElement(Message, { role: "assistant", content: "![Screen](./image.png)" }));
+  assert.match(noBot, /Image unavailable: Screen/);
+  assert.doesNotMatch(noBot, /\/api\/files\/image/);
+});
+
 test("shows a compaction marker without exposing the summary or hiding real user messages", () => {
   const entry = (id: number, kind: string, content: string): EntryRecord => ({
     id: id as EntryId,

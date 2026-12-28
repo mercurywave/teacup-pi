@@ -18,6 +18,7 @@ import type { RoutineManager } from "./routines.js";
 import { attachModelSettings, ModelSettingsService } from "./model-settings.js";
 import { BoardStore } from "./board-store.js";
 import { BUILT_IN_SKILLS_DIR } from "./skills.js";
+import { imageInstructions } from "./conversation-instructions.js";
 
 export { BUILT_IN_SKILLS_DIR } from "./skills.js";
 
@@ -45,7 +46,8 @@ Your bot name is "${bot.name}" and your bot slug is "${bot.slug}". Always use bo
 Your working directory is your private workspace. Use it for your own notes, drafts, and temporary experiments; anything outside it may be wiped on restart.
 Shared projects live in ${shared}: checked-out repositories, hosted apps, and startup.js. Name that directory explicitly when you mean shared work, and read from and write there only when the user asks for shared work.
 Never delete or restructure anything in ${shared} unless the user asks you to; other bots and hosted apps depend on it.
-The user typically interacts with you via a web UI that you can partially customize when asked.`.trimEnd();
+The user typically interacts with you via a web UI that you can partially customize when asked.
+${imageInstructions}`.trimEnd();
 }
 
 /**

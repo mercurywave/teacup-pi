@@ -12,7 +12,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, Cursor, EntryId, Harness } from "@earendil-works/pi-durable";
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type Bot, type BotList, type ChatSummary, type ImageAttachment, type ServerEvent } from "../shared/protocol.js";
 import { Auth } from "./auth.js";
-import { FileError, listWorkspace, readWorkspaceFile, saveUpload, unsafeRelativePath, type FileEntry } from "./files.js";
+import { FileError, imageMimeType, listWorkspace, readWorkspaceFile, readWorkspaceImage, saveUpload, unsafeRelativePath, type FileEntry } from "./files.js";
 import { MAX_SOUL_LENGTH, readSoul, writeSoul } from "./soul.js";
 import type { PluginManager } from "./plugins.js";
 import type { RoutineManager } from "./routines.js";
@@ -71,13 +71,7 @@ function validImage(value: unknown): value is ImageAttachment {
     || /[^A-Za-z0-9+/=]/.test(image.data)) return false;
   const bytes = Buffer.from(image.data, "base64");
   if (!bytes.length || bytes.length > MAX_IMAGE_BYTES || bytes.toString("base64") !== image.data) return false;
-  switch (image.mimeType) {
-    case "image/jpeg": return bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
-    case "image/png": return bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-    case "image/gif": return ["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString("ascii"));
-    case "image/webp": return bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
-    default: return false;
-  }
+  return imageMimeType(bytes) === image.mimeType;
 }
 
 function validOrigin(host: string | undefined, origin: string | undefined, allowedHosts: string[]): boolean {
@@ -851,6 +845,23 @@ export function createApp(harness: Harness, staticDir: string, options: {
     } catch (error) {
       // A file removed between the listing and the click is a missing file, not a fault.
       if ((error as NodeJS.ErrnoException).code === "ENOENT") { res.status(404).json({ error: "That file no longer exists" }); return; }
+      next(error);
+    }
+  });
+  app.get("/api/files/image", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    const requested = req.query.path;
+    if (typeof requested !== "string" || unsafeRelativePath(requested)) {
+      res.status(400).json({ error: "An image path inside the bot workspace is required" });
+      return;
+    }
+    try {
+      const image = await readWorkspaceImage(options.bots.paths(bot).workspace, requested);
+      res.set({ "Content-Type": image.mimeType, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" });
+      res.send(image.data);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") { res.status(404).json({ error: "That image no longer exists" }); return; }
       next(error);
     }
   });

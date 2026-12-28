@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer, get, type Server } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -668,6 +668,7 @@ test("persists the soul and applies changes to system prompts in existing chats"
   await send("soul-4");
   const system = (index: number) => JSON.stringify(bodies[index].messages.filter((item) => item.role === "system"));
   assert.match(system(0), new RegExp(DEFAULT_BOT_NAME));
+  assert.match(system(0), /!\[Screenshot\]\(\.\/screenshots\/example\.png\)/);
   assert.doesNotMatch(system(0), /<soul>/);
   assert.match(system(1), /Be delightfully concise/);
   assert.match(system(2), /Be patient/);
@@ -685,6 +686,55 @@ test("persists the soul and applies changes to system prompts in existing chats"
   await restored.submit({ type: "input", content: "Hello again", requestId: "soul-5" }, BACKGROUND_CONTEXT);
   await restored.waitForIdle(BACKGROUND_CONTEXT);
   assert.match(system(4), /Persist after restart/);
+  assert.match(system(4), /!\[Screenshot\]\(\.\/screenshots\/example\.png\)/);
+});
+
+test("serves bounded images from the selected bot workspace", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-workspace-image-"));
+  const { harness, bots } = await openDefaultHarness(readConfig({ DATA_DIR: dataDir }));
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots });
+  const base = `http://127.0.0.1:${await listen(app.server)}`;
+  t.after(async () => {
+    await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
+    app.closeNotificationSettings();
+    bots.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const workspace = bots.paths(bots.ensureDefault()).workspace;
+  const other = bots.create({ name: "Other" });
+  const otherWorkspace = bots.paths(other).workspace;
+  await mkdir(path.join(workspace, "screenshots"), { recursive: true });
+  await mkdir(otherWorkspace, { recursive: true });
+  const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=", "base64");
+  await writeFile(path.join(workspace, "screenshots", "test image.png"), image);
+  await writeFile(path.join(otherWorkspace, "other.png"), image);
+  await writeFile(path.join(workspace, "not-image.png"), "<svg></svg>");
+  await writeFile(path.join(workspace, "large.png"), Buffer.alloc(5 * 1024 * 1024 + 1));
+  assert.equal((await fetch(`${base}/api/files/image?path=test.png`)).status, 401);
+  const headers = { Cookie: await pair(base, dataDir), Origin: base };
+  const getImage = (target: string, bot?: number) => fetch(`${base}/api/files/image?${new URLSearchParams({ path: target, ...(bot ? { bot: String(bot) } : {}) })}`, { headers });
+  const response = await getImage("./screenshots/test image.png");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/png");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), image);
+  assert.equal((await getImage("other.png", other.id)).status, 200);
+  assert.equal((await getImage("other.png")).status, 404);
+  assert.equal((await getImage("screenshots/test image.png", other.id)).status, 404);
+  for (const target of ["../other.png", "/etc/passwd", "C:\\outside.png", "not-image.png", "large.png", "screenshots"]) {
+    assert.equal((await getImage(target)).status, 400, target);
+  }
+  assert.equal((await getImage("missing.png")).status, 404);
+  try {
+    await symlink(otherWorkspace, path.join(workspace, "outside"), process.platform === "win32" ? "junction" : "dir");
+    assert.equal((await getImage("outside/other.png")).status, 400);
+  } catch (error) {
+    if (!["EPERM", "EACCES", "ENOTSUP"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    t.diagnostic("Symlink creation is unavailable on this host");
+  }
 });
 
 test("browses workspace files read-only and refuses to leave the workspace", async (t) => {
