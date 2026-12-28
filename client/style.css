@@ -725,8 +725,57 @@ button:disabled {
     gap: 4px
 }
 
-.plugin-header-actions select {
-    max-width: 150px
+.plugin-actions-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px
+}
+
+.plugin-actions-menu {
+    position: fixed;
+    z-index: 100;
+    width: 180px;
+    max-height: 260px;
+    overflow: auto;
+    padding: 5px;
+    border: 1px solid #dfe2d8;
+    border-radius: 9px;
+    background: #f7f8f4;
+    box-shadow: 0 10px 26px #1f2a201f, 0 2px 6px #1f2a2014
+}
+
+.plugin-actions-menu button {
+    display: flex;
+    width: 100%;
+    min-height: 34px;
+    align-items: center;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #3f5b48;
+    font-size: 13px;
+    text-align: left
+}
+
+.plugin-actions-menu button:hover,
+.plugin-actions-menu button:focus-visible {
+    background: #e5ebe1
+}
+
+:root[data-theme="dark"] .plugin-actions-menu {
+    border-color: #454b41;
+    background: #2b312a;
+    box-shadow: 0 10px 26px #00000080, 0 2px 6px #00000040
+}
+
+:root[data-theme="dark"] .plugin-actions-menu button {
+    color: #e4e6df
+}
+
+:root[data-theme="dark"] .plugin-actions-menu button:hover,
+:root[data-theme="dark"] .plugin-actions-menu button:focus-visible {
+    background: #3b4437
 }
 
 /* The new-tab link is an anchor wearing the header-icon button's clothes. */

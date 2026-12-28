@@ -1368,6 +1368,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [pluginReload, setPluginReload] = useState(0);
   const [pluginRestarting, setPluginRestarting] = useState(false);
   const [pluginCommandRunning, setPluginCommandRunning] = useState<string | null>(null);
+  const [pluginActionsOpen, setPluginActionsOpen] = useState(false);
+  const [pluginActionsPos, setPluginActionsPos] = useState<{ top: number; left: number } | null>(null);
+  const pluginActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const pluginActionsMenuRef = useRef<HTMLDivElement | null>(null);
   // The bot whose apps dropdown is open, null when none is.
   const [botAppsOpen, setBotAppsOpen] = useState<number | null>(null);
   // Where the open menu is drawn, measured from its toggle: the menu is fixed to the viewport so
@@ -2292,6 +2296,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       setPluginCommandRunning(null);
     }
   };
+  useEffect(() => {
+    setPluginActionsOpen(false);
+    setPluginActionsPos(null);
+  }, [selectedPlugin, page]);
   const selectedChat = chats.find((chat) => chat.id === selected);
   const selectedTitle = selectedChat ? chatLabel(selectedChat) : selected === null ? "Welcome to Teacup" : `Chat ${selected}`;
   const activeBot = bots.find((bot) => bot.id === botId);
@@ -2326,6 +2334,38 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, []);
+  useEffect(() => {
+    if (!pluginActionsOpen) return;
+    pluginActionsMenuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    const close = (event: globalThis.MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (!pluginActionsMenuRef.current?.contains(target) && !pluginActionsTriggerRef.current?.contains(target)) {
+        setPluginActionsOpen(false);
+        setPluginActionsPos(null);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setPluginActionsOpen(false);
+      setPluginActionsPos(null);
+      pluginActionsTriggerRef.current?.focus();
+    };
+    const dismiss = () => {
+      setPluginActionsOpen(false);
+      setPluginActionsPos(null);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
+  }, [pluginActionsOpen]);
   return (
     <div className="layout">
       {startupFailure && <div className="startup-failure-banner" role="alert">
@@ -2816,17 +2856,31 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               title="Open in a new tab"
               aria-label={`Open ${plugin.name} in a new tab`}
             ><ExternalLink size={15} /></a>}
-            {plugin?.status === "running" && (plugin.commands?.length ?? 0) > 0 && <select
-              aria-label="App actions"
-              value=""
+            {plugin?.status === "running" && (plugin.commands?.length ?? 0) > 0 && <button
+              ref={pluginActionsTriggerRef}
+              type="button"
+              className="plugin-actions-trigger"
+              aria-label={`Actions for ${plugin.name}`}
+              aria-haspopup="menu"
+              aria-expanded={pluginActionsOpen}
               disabled={pluginCommandRunning !== null}
-              onChange={(event) => {
-                if (event.target.value) void runPluginCommand(event.target.value);
+              onClick={(event) => {
+                if (pluginActionsOpen) {
+                  setPluginActionsOpen(false);
+                  setPluginActionsPos(null);
+                  return;
+                }
+                const rect = event.currentTarget.getBoundingClientRect();
+                setPluginActionsPos({
+                  top: rect.bottom + 6,
+                  left: Math.max(8, Math.min(rect.right - 180, window.innerWidth - 188)),
+                });
+                setPluginActionsOpen(true);
               }}
             >
-              <option value="" disabled>{pluginCommandRunning ? "Running…" : "Actions"}</option>
-              {plugin.commands?.map((command) => <option key={command.id} value={command.id}>{command.name}</option>)}
-            </select>}
+              {pluginCommandRunning ? "Running…" : "Actions"}
+              <ChevronDown size={14} />
+            </button>}
             {plugin && <button onClick={() => void restartPlugin()} disabled={pluginRestarting}>
               {pluginRestarting ? "Restarting…" : "Restart"}
             </button>}
@@ -2837,6 +2891,31 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           ? <p className="plugin-message">App is {plugin.status}.{plugin.detail ? ` ${plugin.detail}` : ""}</p>
           : <iframe key={`${plugin.id}-${pluginReload}`} title={plugin.name} src={`/apps/${plugin.id}/`} />}
       </main>}
+      {pluginActionsOpen && pluginActionsPos && plugin && createPortal(
+        <div
+          ref={pluginActionsMenuRef}
+          className="plugin-actions-menu"
+          role="menu"
+          tabIndex={-1}
+          style={pluginActionsPos}
+        >
+          {plugin.commands?.map((command) => <button
+            key={command.id}
+            type="button"
+            role="menuitem"
+            disabled={pluginCommandRunning !== null}
+            onClick={() => {
+              setPluginActionsOpen(false);
+              setPluginActionsPos(null);
+              pluginActionsTriggerRef.current?.focus();
+              void runPluginCommand(command.id);
+            }}
+          >
+            {command.name}
+          </button>)}
+        </div>,
+        document.body
+      )}
       {newBotOpen && <div className="modal-backdrop">
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="new-bot-title" ref={newBotMenuRef}>
           <form onSubmit={(event) => void createBot(event)}>
