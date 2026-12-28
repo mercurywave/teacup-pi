@@ -152,7 +152,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
     return ids.reverse().flatMap((id) => {
       const metadata = chatMetadata.get(id);
       if (!metadata || metadata.botId !== bot.id || metadata.isTask) return [];
-      return [{ id, botId: bot.id, createdAt: metadata.createdAt, title: metadata.title, isRoutine: metadata.isRoutine }];
+      return [{ id, botId: bot.id, createdAt: metadata.createdAt, title: metadata.title, isRoutine: metadata.isRoutine, isPinned: metadata.isPinned }];
     });
   };
   /**
@@ -178,7 +178,19 @@ export function createApp(harness: Harness, staticDir: string, options: {
     return conversation;
   };
   const botList = async (): Promise<BotList> => ({
-    bots: options.bots.summaries({ chats: chatMetadata.counts(), routines: options.routines?.counts() ?? new Map() }),
+    bots: options.bots.summaries({ chats: chatMetadata.counts(), routines: options.routines?.counts() ?? new Map() }).map((bot) => ({
+      ...bot,
+      pinnedChats: chatMetadata.list(bot.id)
+        .filter((chat) => chat.isPinned && !chat.isTask)
+        .map((chat) => ({
+          id: chat.conversationId,
+          botId: chat.botId,
+          createdAt: chat.createdAt,
+          title: chat.title,
+          isRoutine: chat.isRoutine,
+          isPinned: chat.isPinned,
+        })),
+    })),
     activeBotId: defaultBot.id,
   });
   const broadcastBots = async () => {
@@ -1013,6 +1025,27 @@ export function createApp(harness: Harness, staticDir: string, options: {
       }
       const metadata = chatMetadata.setTitle(id, title.trim());
       res.json({ id, botId: bot.id, title: metadata.title, createdAt: metadata.createdAt });
+      await broadcastSessions(bot);
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.put("/api/sessions/:id/pin", async (req, res, next) => {
+    const bot = botOf(req, res);
+    if (!bot) return;
+    const id = parseId(req.params.id);
+    const isPinned = record(req.body).pinned;
+    if (typeof isPinned !== "boolean") {
+      res.status(400).json({ error: "Pinned must be a boolean" });
+      return;
+    }
+    try {
+      const metadata = chatMetadata.get(id);
+      if (!metadata || metadata.botId !== bot.id || metadata.isTask || !(await harness.conversation(id, context))) {
+        throw new Error("Chat not found");
+      }
+      chatMetadata.setPinned(id, bot.id, isPinned);
+      res.json({ id, botId: bot.id, isPinned });
       await broadcastSessions(bot);
     } catch (error) {
       next(error);

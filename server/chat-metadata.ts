@@ -9,6 +9,7 @@ export interface ChatMetadata {
   createdAt: string;
   isRoutine: boolean;
   isTask: boolean;
+  isPinned: boolean;
 }
 
 export function formatChatTitle(createdAt: string, timezone?: string): string {
@@ -31,6 +32,7 @@ interface ChatRow {
   created_at: string;
   is_routine: number;
   is_task: number;
+  is_pinned: number;
 }
 
 function rowMetadata(row: ChatRow): ChatMetadata {
@@ -41,6 +43,7 @@ function rowMetadata(row: ChatRow): ChatMetadata {
     createdAt: row.created_at,
     isRoutine: row.is_routine === 1,
     isTask: row.is_task === 1,
+    isPinned: row.is_pinned === 1,
   };
 }
 
@@ -63,7 +66,8 @@ export class ChatMetadataStore {
         title TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
-        is_routine INTEGER NOT NULL DEFAULT 0
+        is_routine INTEGER NOT NULL DEFAULT 0,
+        is_pinned INTEGER NOT NULL DEFAULT 0
       )
     `);
     const columnsForTitle = this.db.prepare("PRAGMA table_info(chat_metadata)").all() as Array<{ name: string }>;
@@ -81,6 +85,9 @@ export class ChatMetadataStore {
     }
     if (!columns.some((column) => column.name === "is_task")) {
       this.db.exec("ALTER TABLE chat_metadata ADD COLUMN is_task INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!columns.some((column) => column.name === "is_pinned")) {
+      this.db.exec("ALTER TABLE chat_metadata ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS chat_metadata_bot ON chat_metadata (bot_id)");
     this.db.exec(`
@@ -104,7 +111,7 @@ export class ChatMetadataStore {
       INSERT INTO chat_metadata (conversation_id, bot_id, title, created_at, updated_at, is_routine, title_is_auto)
       VALUES (?, ?, ?, ?, ?, 0, 1)
     `).run(conversationId, botId, title, timestamp, timestamp);
-    return { conversationId, botId, title, createdAt: timestamp, isRoutine: false, isTask: false };
+    return { conversationId, botId, title, createdAt: timestamp, isRoutine: false, isTask: false, isPinned: false };
   }
 
   setTimezone(timezone: string): void {
@@ -132,7 +139,7 @@ export class ChatMetadataStore {
 
   get(conversationId: number): ChatMetadata | undefined {
     const row = this.db.prepare(
-      "SELECT conversation_id, bot_id, title, created_at, is_routine, is_task FROM chat_metadata WHERE conversation_id = ?",
+      "SELECT conversation_id, bot_id, title, created_at, is_routine, is_task, is_pinned FROM chat_metadata WHERE conversation_id = ?",
     ).get(conversationId) as ChatRow | undefined;
     return row ? rowMetadata(row) : undefined;
   }
@@ -157,9 +164,17 @@ export class ChatMetadataStore {
   /** Chats of one bot, newest first. */
   list(botId: number): ChatMetadata[] {
     const rows = this.db.prepare(
-      "SELECT conversation_id, bot_id, title, created_at, is_routine, is_task FROM chat_metadata WHERE bot_id = ? ORDER BY conversation_id DESC",
+      "SELECT conversation_id, bot_id, title, created_at, is_routine, is_task, is_pinned FROM chat_metadata WHERE bot_id = ? ORDER BY conversation_id DESC",
     ).all(botId) as unknown as ChatRow[];
     return rows.map(rowMetadata);
+  }
+
+  setPinned(conversationId: number, botId: number, isPinned: boolean): ChatMetadata {
+    const metadata = this.get(conversationId);
+    if (!metadata || metadata.botId !== botId) throw new Error("Chat not found");
+    this.db.prepare("UPDATE chat_metadata SET is_pinned = ?, updated_at = ? WHERE conversation_id = ?")
+      .run(isPinned ? 1 : 0, new Date().toISOString(), conversationId);
+    return { ...metadata, isPinned };
   }
 
   markRoutine(conversationId: number, botId: number, createdAt?: string): ChatMetadata {

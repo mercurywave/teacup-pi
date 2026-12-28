@@ -24,6 +24,7 @@ import {
   LoaderCircle,
   MessageCircle,
   Lightbulb,
+  Pin,
   Moon,
   Paperclip,
   PanelsTopLeft,
@@ -1383,6 +1384,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDescription, setIdeaDescription] = useState("");
   const [ideaSaving, setIdeaSaving] = useState(false);
+  const [pinningChat, setPinningChat] = useState(false);
   const [profilesRevision, setProfilesRevision] = useState(0);
   const [profileSaving, setProfileSaving] = useState<Set<string>>(() => new Set());
   const [chatsOpen, setChatsOpen] = useState(false);
@@ -1793,6 +1795,9 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           const value = JSON.parse(String(event.data)) as ServerEvent;
           if (value.type === "bots") adoptBot(value.bots);
           else if (value.type === "sessions") {
+            setBots((current) => current.map((bot) => bot.id === value.botId
+              ? { ...bot, pinnedChats: value.ids.filter((chat) => chat.isPinned) }
+              : bot));
             if (value.botId !== botIdRef.current) return;
             setChats(value.ids);
             setChatsBotId(value.botId);
@@ -2095,6 +2100,30 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not rename chat");
+    }
+  }
+  async function togglePin() {
+    if (selected === null || !selectedChat || botId === null || pinningChat) return;
+    setPinningChat(true);
+    setError("");
+    try {
+      const result = await request<{ id: number; isPinned: boolean }>(`/api/sessions/${selected}/pin`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pinned: !selectedChat.isPinned, bot: botId }),
+      });
+      setChats((current) => current.map((chat) => chat.id === result.id ? { ...chat, isPinned: result.isPinned } : chat));
+      setBots((current) => current.map((bot) => {
+        if (bot.id !== botId) return bot;
+        const pinnedChats = result.isPinned
+          ? [...bot.pinnedChats.filter((chat) => chat.id !== result.id), { ...selectedChat, isPinned: true }].sort((a, b) => b.id - a.id)
+          : bot.pinnedChats.filter((chat) => chat.id !== result.id);
+        return { ...bot, pinnedChats };
+      }));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not update pinned chat");
+    } finally {
+      setPinningChat(false);
     }
   }
 
@@ -2468,44 +2497,54 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           ><Plus size={13} /></button>
         </div>
         <nav aria-label="Bots">
-          {bots.map((bot) => <div key={bot.id} className="bot-row">
-            <NavLink to={botHref(bot.slug)} className={`chat-link ${botId === bot.id ? "active" : ""}`}>{bot.avatarStyle && bot.avatarSeed ? <BotAvatar bot={bot} size="small" /> : <BotIcon size={15} />}<span>{bot.name}</span>{busyBots.has(bot.id) && <span className="bot-busy-dot" title={`${bot.name} has a reply waiting`} aria-label={`${bot.name} has a reply waiting`} />}</NavLink>
-            <button
-              type="button"
-              className="bot-new-chat"
-              aria-label={`New chat with ${bot.name}`}
-              title={`New chat with ${bot.name}`}
-              onClick={() => void newChatForBot(bot.id)}
-            ><Plus size={13} /></button>
-            {/* The bot's apps, in a dropdown below the bot. The button shows for any bot that has
-                apps, next to the new-chat +; a bot without apps gets no control at all. */}
-            {botAppsFor(bot.id).length > 0 && <div className="bot-apps" data-bot-apps={bot.id}
-              ref={(node) => {
-                if (node) botAppsNodes.current.set(bot.id, node);
-                else if (botAppsNodes.current.get(bot.id)) botAppsNodes.current.delete(bot.id);
-              }}
-            >
+          {bots.map((bot) => <div key={bot.id} className="bot-group">
+            <div className="bot-row">
+              <NavLink to={botHref(bot.slug)} className={`chat-link ${botId === bot.id && !(page === "chat" && bot.pinnedChats.some((chat) => chat.id === selected)) ? "active" : ""}`}>{bot.avatarStyle && bot.avatarSeed ? <BotAvatar bot={bot} size="small" /> : <BotIcon size={15} />}<span>{bot.name}</span>{busyBots.has(bot.id) && <span className="bot-busy-dot" title={`${bot.name} has a reply waiting`} aria-label={`${bot.name} has a reply waiting`} />}</NavLink>
               <button
                 type="button"
-                className="bot-apps-toggle"
-                aria-label={`Apps for ${bot.name}`}
-                title={`Apps for ${bot.name}`}
-                aria-haspopup="menu"
-                aria-expanded={botAppsOpen === bot.id}
-                onClick={(event) => {
-                  // The toggle only opens the menu; it never changes which bot is selected.
-                  if (botAppsOpen === bot.id) { setBotAppsOpen(null); return; }
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  setBotAppsMenuPos({ top: rect.bottom + 6, right: Math.max(12, window.innerWidth - rect.right) });
-                  setBotAppsOpen(bot.id);
+                className="bot-new-chat"
+                aria-label={`New chat with ${bot.name}`}
+                title={`New chat with ${bot.name}`}
+                onClick={() => void newChatForBot(bot.id)}
+              ><Plus size={13} /></button>
+              {/* The bot's apps, in a dropdown below the bot. The button shows for any bot that has
+                  apps, next to the new-chat +; a bot without apps gets no control at all. */}
+              {botAppsFor(bot.id).length > 0 && <div className="bot-apps" data-bot-apps={bot.id}
+                ref={(node) => {
+                  if (node) botAppsNodes.current.set(bot.id, node);
+                  else if (botAppsNodes.current.get(bot.id)) botAppsNodes.current.delete(bot.id);
                 }}
-              ><PanelsTopLeft size={13} /><ChevronDown size={12} /></button>
-              {botAppsOpen === bot.id && botAppsMenuPos && <div className="bot-apps-menu" role="menu"
-                style={{ top: botAppsMenuPos.top, right: botAppsMenuPos.right }}
               >
-                {botAppsFor(bot.id).map((item) => <NavLink key={item.id} to={routeHref({ page: "plugin", botSlug: bot.slug, chat: null, plugin: item.id, fileScope: "agent", filePath: null })} className={`chat-link ${page === "plugin" && route.botSlug === bot.slug && selectedPlugin === item.id ? "active" : ""}`} onClick={() => { setSelectedPlugin(item.id); setPluginReload((value) => value + 1); setBotAppsOpen(null); }}><PanelsTopLeft size={14} /><span>{item.name}</span><small>{item.status !== "running" ? item.status : ""}</small></NavLink>)}
-                {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
+                <button
+                  type="button"
+                  className="bot-apps-toggle"
+                  aria-label={`Apps for ${bot.name}`}
+                  title={`Apps for ${bot.name}`}
+                  aria-haspopup="menu"
+                  aria-expanded={botAppsOpen === bot.id}
+                  onClick={(event) => {
+                    // The toggle only opens the menu; it never changes which bot is selected.
+                    if (botAppsOpen === bot.id) { setBotAppsOpen(null); return; }
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setBotAppsMenuPos({ top: rect.bottom + 6, right: Math.max(12, window.innerWidth - rect.right) });
+                    setBotAppsOpen(bot.id);
+                  }}
+                ><PanelsTopLeft size={13} /><ChevronDown size={12} /></button>
+                {botAppsOpen === bot.id && botAppsMenuPos && <div className="bot-apps-menu" role="menu"
+                  style={{ top: botAppsMenuPos.top, right: botAppsMenuPos.right }}
+                >
+                  {botAppsFor(bot.id).map((item) => <NavLink key={item.id} to={routeHref({ page: "plugin", botSlug: bot.slug, chat: null, plugin: item.id, fileScope: "agent", filePath: null })} className={`chat-link ${page === "plugin" && route.botSlug === bot.slug && selectedPlugin === item.id ? "active" : ""}`} onClick={() => { setSelectedPlugin(item.id); setPluginReload((value) => value + 1); setBotAppsOpen(null); }}><PanelsTopLeft size={14} /><span>{item.name}</span><small>{item.status !== "running" ? item.status : ""}</small></NavLink>)}
+                  {pluginError && <p className="plugin-error" role="alert">App registry: {pluginError}</p>}
+                </div>}
               </div>}
+            </div>
+            {bot.pinnedChats.length > 0 && <div className="bot-pinned-chats" aria-label={`Pinned chats for ${bot.name}`}>
+              {bot.pinnedChats.map((chat) => <NavLink
+                key={chat.id}
+                to={chatHref(bot.slug, chat.id)}
+                className={`chat-link pinned-chat-link ${botId === bot.id && selected === chat.id ? "active" : ""}`}
+                title={chatLabel(chat)}
+              ><Pin size={13} /><span>{chatLabel(chat)}</span></NavLink>)}
             </div>}
           </div>)}
           {!bots.length && <p className="empty-sidebar">Your bots will appear here.</p>}
@@ -2581,8 +2620,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 ><Pencil size={14} /></button>}
               </>}
               {chatsOpen && <div className="chats-menu" role="menu" ref={chatsMenuRef}>
-                {chats.map((chat) => <button key={chat.id} role="menuitem" className={`chats-menu-item ${chat.id === selected ? "active" : ""}`} onClick={() => { gotoChat(chat.id); setChatsOpen(false); }}>
-                  {chat.isRoutine ? <CalendarClock size={14} /> : <MessageCircle size={14} />}<span>{chatLabel(chat)}</span>
+                {[...chats.filter((chat) => chat.isPinned), ...chats.filter((chat) => !chat.isPinned)].map((chat) => <button key={chat.id} role="menuitem" className={`chats-menu-item ${chat.id === selected ? "active" : ""}`} onClick={() => { gotoChat(chat.id); setChatsOpen(false); }}>
+                  {chat.isPinned ? <Pin size={14} /> : chat.isRoutine ? <CalendarClock size={14} /> : <MessageCircle size={14} />}<span>{chatLabel(chat)}</span>
                 </button>)}
                 {!chats.length && <p className="chats-menu-empty">No chats with this bot yet.</p>}
               </div>}
@@ -2614,6 +2653,15 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 </form>
               </div>}
             </span>
+            {page === "chat" && selectedChat && <button
+              type="button"
+              className="header-icon chat-pin-trigger"
+              title={selectedChat.isPinned ? "Unpin this conversation" : "Pin this conversation"}
+              aria-label={selectedChat.isPinned ? "Unpin this conversation" : "Pin this conversation"}
+              aria-pressed={selectedChat.isPinned}
+              disabled={pinningChat}
+              onClick={() => void togglePin()}
+            ><Pin size={16} /></button>}
           </div>
           <div className="chat-header-right">
             <select

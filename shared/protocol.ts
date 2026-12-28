@@ -22,6 +22,7 @@ export interface Bot {
 export interface BotSummary extends Bot {
   chatCount: number;
   routineCount: number;
+  pinnedChats: ChatSummary[];
 }
 
 export interface BotList {
@@ -66,6 +67,7 @@ export interface ChatSummary {
   createdAt: string | null;
   title: string | null;
   isRoutine: boolean;
+  isPinned: boolean;
 }
 
 export type ServerEvent =

@@ -374,18 +374,42 @@ test("starts the UI and chat storage without model configuration", async (t) => 
   assert.equal(renamed.status, 200);
   assert.equal((await renamed.json() as { title: string }).title, "Project planning");
   const sessions = await fetch(`${base}/api/sessions`, { headers: { Origin: base, Cookie: cookie } });
-  const listed = await sessions.json() as { ids: Array<{ id: number; botId: number; title: string; createdAt: string; isRoutine: boolean }> };
+  const listed = await sessions.json() as { ids: Array<{ id: number; botId: number; title: string; createdAt: string; isRoutine: boolean; isPinned: boolean }> };
   const chat = listed.ids.find((item) => item.id === id);
   assert.equal(chat?.title, "Project planning");
   assert.equal(typeof chat?.createdAt, "string");
   assert.equal(chat?.isRoutine, false);
+  assert.equal(chat?.isPinned, false);
   assert.equal(chat?.botId, bots.ensureDefault().id);
+  const pinHeaders = { "Content-Type": "application/json", Origin: base, Cookie: cookie };
+  assert.equal((await fetch(`${base}/api/sessions/${id}/pin`, {
+    method: "PUT", headers: pinHeaders, body: JSON.stringify({ pinned: "yes" }),
+  })).status, 400);
+  const pinned = await fetch(`${base}/api/sessions/${id}/pin`, {
+    method: "PUT", headers: pinHeaders, body: JSON.stringify({ pinned: true }),
+  });
+  assert.equal(pinned.status, 200);
+  assert.deepEqual(await pinned.json(), { id, botId: bots.ensureDefault().id, isPinned: true });
+  const botList = await (await fetch(`${base}/api/bots`, { headers: { Origin: base, Cookie: cookie } })).json() as {
+    bots: Array<{ id: number; pinnedChats: Array<{ id: number; botId: number; createdAt: string; title: string; isRoutine: boolean; isPinned: boolean }> }>;
+  };
+  assert.deepEqual(botList.bots.find((bot) => bot.id === bots.ensureDefault().id)?.pinnedChats, [
+    { id, botId: bots.ensureDefault().id, createdAt: chat?.createdAt, title: "Project planning", isRoutine: false, isPinned: true },
+  ]);
 
   const metadataStore = new ChatMetadataStore(dataDir);
   metadataStore.markRoutine(id, bots.ensureDefault().id);
   const routineSessions = await fetch(`${base}/api/sessions`, { headers: { Origin: base, Cookie: cookie } });
-  const routineListed = await routineSessions.json() as { ids: Array<{ id: number; isRoutine: boolean }> };
-  assert.equal(routineListed.ids.find((item) => item.id === id)?.isRoutine, true);
+  const routineListed = await routineSessions.json() as { ids: Array<{ id: number; botId: number; createdAt: string; title: string; isRoutine: boolean; isPinned: boolean }> };
+  assert.deepEqual(routineListed.ids.find((item) => item.id === id), {
+    id, botId: bots.ensureDefault().id, createdAt: chat?.createdAt, title: "Project planning", isRoutine: true, isPinned: true,
+  });
+  const unpinned = await fetch(`${base}/api/sessions/${id}/pin`, {
+    method: "PUT", headers: pinHeaders, body: JSON.stringify({ pinned: false }),
+  });
+  assert.equal(unpinned.status, 200);
+  const afterUnpin = await fetch(`${base}/api/sessions`, { headers: { Origin: base, Cookie: cookie } });
+  assert.equal(((await afterUnpin.json()) as { ids: Array<{ id: number; isPinned: boolean }> }).ids.find((item) => item.id === id)?.isPinned, false);
   metadataStore.close();
   const message = await fetch(`${base}/api/sessions/${id}/messages`, {
     method: "POST",
@@ -1143,6 +1167,12 @@ test("creates the default bot, keeps per-bot state apart, and reports the bot se
   assert.equal((await fetch(`${base}/api/sessions/${helperChat.id}`, {
     method: "PUT", headers, body: JSON.stringify({ title: "Stolen" }),
   })).status, 404);
+  assert.equal((await fetch(`${base}/api/sessions/${helperChat.id}/pin`, {
+    method: "PUT", headers, body: JSON.stringify({ pinned: true }),
+  })).status, 404);
+  assert.equal((await fetch(`${base}/api/sessions/${helperChat.id}/pin`, {
+    method: "PUT", headers, body: JSON.stringify({ pinned: true, bot: helper.id }),
+  })).status, 200);
   assert.equal((await fetch(`${base}/api/sessions/${helperChat.id}/stop`, {
     method: "POST", headers, body: JSON.stringify({ bot: helper.id }),
   })).status, 200);

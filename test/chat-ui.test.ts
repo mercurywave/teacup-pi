@@ -23,6 +23,7 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   const page = await browser.newPage();
   const boardCreations: unknown[] = [];
   const boardCreationBots: string[] = [];
+  const pinChanges: boolean[] = [];
   page.setDefaultTimeout(5000);
   page.on("pageerror", (error) => console.error("Browser error:", error));
   await page.route("**/api/**", async (route) => {
@@ -30,6 +31,12 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
     if (url.pathname === "/api/board/tasks" && route.request().method() === "POST") {
       boardCreations.push(route.request().postDataJSON());
       boardCreationBots.push(url.searchParams.get("bot") ?? "");
+    }
+    if (/^\/api\/sessions\/\d+\/pin$/.test(url.pathname) && route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as { pinned: boolean };
+      pinChanges.push(body.pinned);
+      await route.fulfill({ json: { id: Number(url.pathname.split("/")[3]), isPinned: body.pinned } });
+      return;
     }
     const body = url.pathname === "/api/plugins" ? { plugins: [] }
       : url.pathname === "/api/startup-failure" ? { failure: null }
@@ -41,12 +48,14 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
 
   await page.addInitScript({ content: `
     const bots = [
-      { id: 1, slug: "bot", name: "Default", chatCount: 0, routineCount: 0 },
-      { id: 2, slug: "other", name: "Other", chatCount: 2, routineCount: 0 },
+      { id: 1, slug: "bot", name: "Default", chatCount: 0, routineCount: 0, pinnedChats: [] },
+      { id: 2, slug: "other", name: "Other", chatCount: 2, routineCount: 0, pinnedChats: [
+        { id: 20, botId: 2, title: "Earlier chat", createdAt: null, isRoutine: false, isPinned: true },
+      ] },
     ];
     const sessions = [
-      { id: 21, botId: 2, title: "Newest chat", createdAt: null, isRoutine: false },
-      { id: 20, botId: 2, title: "Earlier chat", createdAt: null, isRoutine: false },
+      { id: 21, botId: 2, title: "Newest chat", createdAt: null, isRoutine: false, isPinned: false },
+      { id: 20, botId: 2, title: "Earlier chat", createdAt: null, isRoutine: false, isPinned: true },
     ];
     class FakeSocket {
       static OPEN = 1;
@@ -82,6 +91,23 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   const base = `http://127.0.0.1:${address.port}`;
   await page.goto(`${base}/other?chat=20`, { waitUntil: "commit" });
   await page.getByRole("button", { name: "Earlier chat" }).waitFor();
+  const pinnedSidebarChat = page.locator(".bot-pinned-chats").getByRole("link", { name: "Earlier chat" });
+  await pinnedSidebarChat.waitFor();
+  const botSidebarLink = page.locator(".bot-row .chat-link").filter({ hasText: "Other" });
+  assert.ok((await pinnedSidebarChat.getAttribute("class"))?.includes("active"));
+  assert.ok(!(await botSidebarLink.getAttribute("class"))?.includes("active"));
+  await page.getByRole("button", { name: "Earlier chat" }).click();
+  const historyItems = page.locator(".chats-menu-item");
+  assert.deepEqual(await historyItems.allTextContents(), ["Earlier chat", "Newest chat"]);
+  assert.equal(await historyItems.first().locator("svg").count(), 1);
+  await page.getByRole("button", { name: "Unpin this conversation" }).click();
+  await pinnedSidebarChat.waitFor({ state: "detached" });
+  assert.ok((await botSidebarLink.getAttribute("class"))?.includes("active"));
+  assert.deepEqual(pinChanges, [false]);
+  await page.getByRole("button", { name: "Pin this conversation" }).click();
+  await pinnedSidebarChat.waitFor();
+  assert.ok(!(await botSidebarLink.getAttribute("class"))?.includes("active"));
+  assert.deepEqual(pinChanges, [false, true]);
   const ideaButton = page.getByRole("button", { name: "Add an idea to the board" });
   await ideaButton.click();
   await page.getByRole("dialog", { name: "New idea" }).waitFor();
@@ -108,6 +134,7 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   assert.equal(boardCreations.length, 2);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.locator(".sidebar").isVisible(), false);
+  assert.equal(await page.getByRole("button", { name: "Pin this conversation" }).isVisible(), false);
   assert.equal(await page.getByRole("link", { name: "Board" }).isVisible(), true);
   const composerFits = await page.locator(".composer").evaluate((composer) => {
     const rect = composer.getBoundingClientRect();
@@ -209,7 +236,7 @@ test("bot settings manage profiles that the board can select", { skip: !browserP
           this.readyState = 1;
           this.onopen?.();
           this.onmessage?.({ data: JSON.stringify({ type: "bots", bots: {
-            bots: [{ id: 1, slug: "bot", name: "Bot", chatCount: 0, routineCount: 0 }], activeBotId: 1
+            bots: [{ id: 1, slug: "bot", name: "Bot", chatCount: 0, routineCount: 0, pinnedChats: [] }], activeBotId: 1
           } }) });
         }, 0);
       }
@@ -333,7 +360,7 @@ test("chat profile selection follows the selected chat and survives reload", { s
     await route.fulfill({ json: body });
   });
   await page.addInitScript({ content: `
-    const bots = [{ id: 1, slug: "bot", name: "Bot", chatCount: 2, routineCount: 0 }];
+    const bots = [{ id: 1, slug: "bot", name: "Bot", chatCount: 2, routineCount: 0, pinnedChats: [] }];
     const sessions = [
       { id: 20, botId: 1, title: "First chat", createdAt: null, isRoutine: false },
       { id: 21, botId: 1, title: "Second chat", createdAt: null, isRoutine: false }
