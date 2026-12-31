@@ -18,6 +18,15 @@ test("stats routes round-trip globally and for a bot", () => {
   }
 });
 
+test("Git review routes separate shared and bot workspaces", () => {
+  for (const botSlug of [null, "research-helper"] as const) {
+    const route = { page: "git", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null } as const;
+    const href = routeHref(route);
+    assert.equal(href, botSlug ? "/research-helper/git" : "/git");
+    assert.deepEqual(parseRoute(href), route);
+  }
+});
+
 test("board routes preserve the bot and ignore chat selection", () => {
   const route = { page: "board", botSlug: "research-helper", chat: null, plugin: null, fileScope: "agent", filePath: null } as const;
   assert.equal(botHref(route.botSlug, "board"), "/research-helper/board");

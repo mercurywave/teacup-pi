@@ -48,8 +48,10 @@ import {
   UserRound,
   Wrench,
   X,
+  GitBranch,
+  RefreshCw,
 } from "lucide-react";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSkill, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent, type StatsRange, type StatsSnapshot, type StatsTotals } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSkill, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type GitReviewSnapshot, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent, type StatsRange, type StatsSnapshot, type StatsTotals } from "../shared/protocol.js";
 import { NavLink, botHref, chatHref, navigate, parseRoute, routeHref, useRoute } from "./routing.js";
 import { replyNotification, runNotificationInOneTab } from "./notifications.js";
 import { columnTasks, dropPosition, filterSearchedTasks, filterTaggedTasks, paginatedColumnTasks, topColumnTasks, type BoardStatus } from "./board.js";
@@ -1260,6 +1262,87 @@ const STATS_RANGES: Array<{ value: StatsRange; label: string }> = [
 
 function formatStatsCost(value: number, responses: number): string {
   return responses ? `$${value.toFixed(value < 0.01 ? 4 : 2)}` : "—";
+}
+
+function GitReviewPage({ bot }: { bot?: Pick<BotSummary, "id" | "name" | "slug"> }) {
+  const [snapshot, setSnapshot] = useState<GitReviewSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    const query = bot ? `?scope=agent&bot=${encodeURIComponent(bot.id)}` : "?scope=shared";
+    void request<GitReviewSnapshot>(`/api/git/status${query}`)
+      .then((result) => { if (active) setSnapshot(result); })
+      .catch((failure: unknown) => { if (active) setError(failure instanceof Error ? failure.message : "Could not load Git status"); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [bot?.id, reload]);
+
+  const repositories = snapshot?.repositories ?? [];
+  const changedFiles = repositories.reduce((total, repository) => total + repository.files.length, 0);
+  const aheadCommits = repositories.reduce((total, repository) => total + repository.ahead, 0);
+
+  return <main className="main git-main">
+    <header>
+      <NavLink to={botHref(bot?.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
+      <strong>{bot ? `${bot.name} Git review` : "Shared Git review"}</strong>
+    </header>
+    <div className="git-page">
+      <div className="git-heading">
+        <div>
+          <span className="stats-eyebrow"><GitBranch size={14} /> {bot ? `${bot.name.toLocaleUpperCase()} WORKSPACE` : "SHARED WORKSPACE"}</span>
+          <h1>{bot ? `${bot.name}'s changes` : "Shared project changes"}</h1>
+          <p>Review uncommitted files and commits ahead of each repository's configured upstream.</p>
+        </div>
+        <button type="button" className="git-refresh" onClick={() => setReload((value) => value + 1)} disabled={loading}>
+          <RefreshCw size={15} className={loading && snapshot ? "spinning" : ""} /> Refresh
+        </button>
+      </div>
+      {error && <div className="error" role="alert">Git status could not be loaded: {error}<button type="button" onClick={() => setReload((value) => value + 1)}>Retry</button></div>}
+      {snapshot && <>
+        <div className="git-summary">
+          <article className="git-summary-card"><span>Repositories</span><strong>{repositories.length}</strong></article>
+          <article className={changedFiles ? "git-summary-card attention" : "git-summary-card"}><span>Uncommitted files</span><strong>{changedFiles}</strong></article>
+          <article className={aheadCommits ? "git-summary-card attention" : "git-summary-card"}><span>Commits ahead</span><strong>{aheadCommits}</strong></article>
+        </div>
+        <p className="git-upstream-note">Ahead/behind compares with the last-fetched upstream state; this page does not contact remotes.</p>
+        {snapshot.truncated && <p className="git-discovery-note" role="status">Showing the first 100 repositories found. Discovery checks each workspace root and its immediate folders only.</p>}
+        {!repositories.length && <div className="git-empty">
+          <GitBranch size={22} />
+          <strong>No Git repositories found</strong>
+          <p>Repositories are checked at this workspace root and one folder below.</p>
+        </div>}
+        <div className="git-repositories">
+          {repositories.map((repository) => <section className="git-repository" key={repository.path}>
+            <div className="git-repository-heading">
+              <div className="git-repository-title">
+                <h2>{repository.path === "." ? "Workspace root" : repository.path}</h2>
+                <p><GitBranch size={13} /> {repository.branch ?? "Branch unavailable"}
+                  {repository.upstream ? <span className="git-upstream">{repository.upstream} · {repository.ahead} ahead · {repository.behind} behind</span> : <span className="git-upstream">No upstream configured</span>}
+                </p>
+              </div>
+              <span className={`git-repository-badge ${repository.files.length || repository.ahead ? "attention" : ""}`}>
+                {repository.files.length ? `${repository.files.length} changed` : "Working tree clean"}
+              </span>
+            </div>
+            {repository.error && <p className="git-repository-error" role="alert">{repository.error}</p>}
+            {repository.files.length > 0 && <ul className="git-file-list" aria-label={`Changed files in ${repository.name}`}>
+              {repository.files.map((file) => <li key={`${file.status}:${file.path}`}>
+                <span className={`git-file-status ${file.kind}`} title={file.status}>{file.status.replace(/ /g, "·")}</span>
+                <span className="git-file-path" title={file.path}>{file.path}</span>
+                <span className="git-file-kind">{file.kind}</span>
+              </li>)}
+            </ul>}
+          </section>)}
+        </div>
+        <p className="git-updated">Updated {new Date(snapshot.generatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>
+      </>}
+      {loading && !snapshot && <p className="git-loading">Checking workspace repositories…</p>}
+    </div>
+  </main>;
 }
 
 function StatsDashboard({ bot }: { bot?: Pick<BotSummary, "id" | "name" | "slug"> }) {
@@ -2726,6 +2809,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           >
             <FolderOpen size={15} />
           </NavLink>
+          <NavLink to="/git" className="theme-toggle" title="Shared workspace Git review" ariaLabel="Shared workspace Git review"
+            pressed={page === "git" && route.botSlug === null}>
+            <GitBranch size={15} />
+          </NavLink>
           <NavLink to="/stats" className="theme-toggle" title="LLM stats across bots" ariaLabel="LLM stats across bots"
             pressed={page === "stats" && route.botSlug === null}>
             <Activity size={15} />
@@ -2879,6 +2966,12 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 role="menuitem"
                 onClick={() => setHeaderMenuOpen(false)}
               ><Activity size={14} /><span>Stats</span></NavLink>}
+              {botSlug && <NavLink
+                to={botHref(botSlug, "git")}
+                className="chats-menu-item"
+                role="menuitem"
+                onClick={() => setHeaderMenuOpen(false)}
+              ><GitBranch size={14} /><span>Git review</span></NavLink>}
               {activeBot && activeBot.slug !== "bot" && <button
                 type="button"
                 role="menuitem"
@@ -3100,6 +3193,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       </main>}
       {page === "stats" && (!route.botSlug || activeBot?.slug === route.botSlug) && <StatsDashboard
         key={route.botSlug ? `bot-${activeBot?.id ?? route.botSlug}` : "all-bots"}
+        bot={route.botSlug && activeBot ? activeBot : undefined}
+      />}
+      {page === "git" && (!route.botSlug || activeBot?.slug === route.botSlug) && <GitReviewPage
+        key={route.botSlug ? `bot-${activeBot?.id ?? route.botSlug}` : "shared"}
         bot={route.botSlug && activeBot ? activeBot : undefined}
       />}
       {page === "apps" && <main className="main apps-main">

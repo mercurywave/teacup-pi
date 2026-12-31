@@ -28,6 +28,7 @@ import { botInstructions } from "./conversation-instructions.js";
 import type { BoardManager } from "./board.js";
 import { BUILT_IN_SKILLS_DIR, listBotSkills } from "./skills.js";
 import { collectStats } from "./stats.js";
+import { listGitRepositories } from "./git-review.js";
 
 /** The longest reply a notification carries, so a long answer stays a summary. */
 const NOTIFICATION_BODY_LIMIT = 400;
@@ -786,6 +787,26 @@ export function createApp(harness: Harness, staticDir: string, options: {
     if (!bot) return undefined;
     return options.bots.paths(bot).workspace;
   };
+  app.get("/api/git/status", async (req, res, next) => {
+    const scope = req.query.scope;
+    let root: string;
+    if (scope === "shared") {
+      root = sharedWorkspace(options.dataDir);
+    } else if (scope === "agent" || scope === undefined) {
+      const bot = botOf(req, res);
+      if (!bot) return;
+      root = options.bots.paths(bot).workspace;
+    } else {
+      res.status(400).json({ error: "Git status must be requested for an agent or the shared workspace" });
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json(await listGitRepositories(root));
+    } catch (error) {
+      next(error);
+    }
+  });
   app.get("/api/soul", async (req, res, next) => {
     const bot = botOf(req, res);
     if (!bot) return;

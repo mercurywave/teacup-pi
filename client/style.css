@@ -4277,7 +4277,422 @@ a.theme-toggle {
     .sidebar {
         display: none
     }
+}
 
+    .git-main {
+        min-width: 0
+    }
+
+    .git-page {
+        flex: 1;
+        width: min(100%, 1100px);
+        margin: 0 auto;
+        padding: 34px clamp(18px, 3.6vw, 48px) 48px;
+        overflow: auto
+    }
+
+    .git-heading,
+    .git-repository-heading {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 18px
+    }
+
+    .git-heading {
+        margin-bottom: 22px
+    }
+
+    .git-heading h1 {
+        margin: 9px 0 5px;
+        color: #30362f;
+        font-family: "DM Serif Display", serif;
+        font-size: clamp(27px, 3vw, 36px);
+        font-weight: 400;
+        letter-spacing: -.02em
+    }
+
+    .git-heading p {
+        margin: 0;
+        color: #858a7f;
+        font-size: 13px
+    }
+
+    .git-refresh {
+        display: inline-flex;
+        flex: 0 0 auto;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 36px;
+        padding: 0 12px;
+        border: 1px solid #dfdfd6;
+        border-radius: 8px;
+        background: #fff;
+        color: #53664f;
+        font-size: 12px;
+        font-weight: 600
+    }
+
+    .git-refresh:hover {
+        background: #f1f5ee
+    }
+
+    .git-refresh .spinning {
+        animation: git-spin .9s linear infinite
+    }
+
+    @keyframes git-spin {
+        to { transform: rotate(360deg) }
+    }
+
+    .git-summary {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 9px
+    }
+
+    .git-summary-card {
+        display: flex;
+        min-height: 88px;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 16px;
+        border: 1px solid #e5e5dd;
+        border-radius: 11px;
+        background: #fff;
+        box-shadow: 0 4px 14px rgb(38 45 35 / 3%)
+    }
+
+    .git-summary-card span {
+        color: #788075;
+        font-size: 12px;
+        font-weight: 600
+    }
+
+    .git-summary-card strong {
+        color: #30372f;
+        font-size: 24px;
+        font-variant-numeric: tabular-nums;
+        line-height: 1
+    }
+
+    .git-summary-card.attention {
+        border-color: #e7d8bd;
+        background: linear-gradient(145deg, #fbf7ee, #fff 80%)
+    }
+
+    .git-summary-card.attention strong {
+        color: #946a32
+    }
+
+    .git-upstream-note,
+    .git-discovery-note,
+    .git-updated {
+        color: #92978d;
+        font-size: 11px;
+        line-height: 1.5
+    }
+
+    .git-upstream-note {
+        margin: 0 2px 18px
+    }
+
+    .git-discovery-note {
+        margin: 0 0 14px
+    }
+
+    .git-repositories {
+        display: grid;
+        gap: 12px
+    }
+
+    .git-repository {
+        min-width: 0;
+        padding: 17px 19px;
+        border: 1px solid #e5e5dd;
+        border-radius: 12px;
+        background: #fff;
+        box-shadow: 0 4px 14px rgb(38 45 35 / 3%)
+    }
+
+    .git-repository-heading {
+        align-items: center
+    }
+
+    .git-repository-title {
+        min-width: 0
+    }
+
+    .git-repository-title h2 {
+        margin: 0 0 7px;
+        color: #343a32;
+        font-size: 15px;
+        font-weight: 650;
+        overflow-wrap: anywhere
+    }
+
+    .git-repository-title p {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 7px;
+        margin: 0;
+        color: #777f73;
+        font-size: 11px
+    }
+
+    .git-repository-title p svg {
+        flex: 0 0 auto;
+        color: #788b73
+    }
+
+    .git-upstream {
+        color: #92978d
+    }
+
+    .git-repository-badge {
+        flex: 0 0 auto;
+        padding: 5px 8px;
+        border: 1px solid #dce5d9;
+        border-radius: 999px;
+        background: #f2f7f0;
+        color: #567453;
+        font-size: 10px;
+        font-weight: 650;
+        white-space: nowrap
+    }
+
+    .git-repository-badge.attention {
+        border-color: #eadcbe;
+        background: #fbf5e9;
+        color: #936b35
+    }
+
+    .git-file-list {
+        display: grid;
+        gap: 1px;
+        margin: 14px 0 0;
+        padding: 0;
+        list-style: none
+    }
+
+    .git-file-list li {
+        display: flex;
+        min-width: 0;
+        align-items: center;
+        gap: 10px;
+        min-height: 34px;
+        padding: 5px 8px;
+        border-top: 1px solid #f0f0ea;
+        font-size: 12px
+    }
+
+    .git-file-status {
+        display: inline-grid;
+        width: 26px;
+        height: 21px;
+        flex: 0 0 auto;
+        place-items: center;
+        border-radius: 5px;
+        background: #f0f2ed;
+        color: #65725f;
+        font-family: ui-monospace, monospace;
+        font-size: 10px;
+        font-weight: 700
+    }
+
+    .git-file-status.added,
+    .git-file-status.untracked {
+        background: #edf5e9;
+        color: #4d7a45
+    }
+
+    .git-file-status.deleted,
+    .git-file-status.conflict {
+        background: #faeeeb;
+        color: #a55243
+    }
+
+    .git-file-path {
+        min-width: 0;
+        flex: 1;
+        overflow: hidden;
+        color: #42483f;
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        text-overflow: ellipsis;
+        white-space: nowrap
+    }
+
+    .git-file-kind {
+        flex: 0 0 auto;
+        color: #92978d;
+        font-size: 10px
+    }
+
+    .git-repository-error {
+        margin: 13px 0 0;
+        color: #a55243;
+        font-size: 12px;
+        overflow-wrap: anywhere
+    }
+
+    .git-empty,
+    .git-loading {
+        padding: 34px 18px;
+        color: #858a7f;
+        text-align: center
+    }
+
+    .git-empty {
+        display: grid;
+        justify-items: center;
+        gap: 8px;
+        border: 1px dashed #dfe2d9;
+        border-radius: 12px;
+        background: #fff
+    }
+
+    .git-empty svg {
+        color: #84947e
+    }
+
+    .git-empty strong {
+        color: #4f584c;
+        font-size: 14px
+    }
+
+    .git-empty p {
+        margin: 0;
+        font-size: 12px
+    }
+
+    .git-updated {
+        margin: 14px 2px 0;
+        text-align: right
+    }
+
+    :root[data-theme="dark"] .git-heading h1,
+    :root[data-theme="dark"] .git-repository-title h2,
+    :root[data-theme="dark"] .git-summary-card strong,
+    :root[data-theme="dark"] .git-file-path {
+        color: #e0e3da
+    }
+
+    :root[data-theme="dark"] .git-heading p,
+    :root[data-theme="dark"] .git-repository-title p,
+    :root[data-theme="dark"] .git-upstream,
+    :root[data-theme="dark"] .git-summary-card span,
+    :root[data-theme="dark"] .git-file-kind,
+    :root[data-theme="dark"] .git-upstream-note,
+    :root[data-theme="dark"] .git-discovery-note,
+    :root[data-theme="dark"] .git-updated,
+    :root[data-theme="dark"] .git-empty,
+    :root[data-theme="dark"] .git-loading {
+        color: #a0a69a
+    }
+
+    :root[data-theme="dark"] .git-refresh,
+    :root[data-theme="dark"] .git-summary-card,
+    :root[data-theme="dark"] .git-repository,
+    :root[data-theme="dark"] .git-empty {
+        border-color: #343933;
+        background: #20231f;
+        color: #dddeda
+    }
+
+    :root[data-theme="dark"] .git-summary-card.attention {
+        border-color: #5d4c31;
+        background: linear-gradient(145deg, #3b3224, #20231f 80%)
+    }
+
+    :root[data-theme="dark"] .git-summary-card.attention strong,
+    :root[data-theme="dark"] .git-repository-badge.attention {
+        color: #d4b276
+    }
+
+    :root[data-theme="dark"] .git-repository-badge {
+        border-color: #3d5540;
+        background: #27352a;
+        color: #a6c1a7
+    }
+
+    :root[data-theme="dark"] .git-repository-badge.attention {
+        border-color: #5d4c31;
+        background: #3b3224
+    }
+
+    :root[data-theme="dark"] .git-file-list li {
+        border-color: #343933
+    }
+
+    :root[data-theme="dark"] .git-file-status {
+        background: #30352f;
+        color: #bac5b4
+    }
+
+    :root[data-theme="dark"] .git-file-status.added,
+    :root[data-theme="dark"] .git-file-status.untracked {
+        background: #273a2a;
+        color: #a6c99d
+    }
+
+    :root[data-theme="dark"] .git-file-status.deleted,
+    :root[data-theme="dark"] .git-file-status.conflict {
+        background: #402a26;
+        color: #e3a28c
+    }
+
+    @media(max-width:650px) {
+        .git-page {
+            padding: 22px 14px 34px
+        }
+
+        .git-heading {
+            align-items: flex-end;
+            gap: 10px
+        }
+
+        .git-heading h1 {
+            font-size: 26px
+        }
+
+        .git-summary {
+            gap: 7px
+        }
+
+        .git-summary-card {
+            min-height: 77px;
+            padding: 11px
+        }
+
+        .git-summary-card span {
+            font-size: 10px
+        }
+
+        .git-summary-card strong {
+            font-size: 21px
+        }
+
+        .git-repository {
+            padding: 14px
+        }
+
+        .git-repository-heading {
+            align-items: flex-start;
+            flex-direction: column
+        }
+
+        .git-file-list li {
+            gap: 7px;
+            padding-right: 2px;
+            padding-left: 2px
+        }
+    }
+
+@media(max-width:650px) {
     .chat-header {
         height: 66px;
         min-height: 66px;

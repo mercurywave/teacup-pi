@@ -180,6 +180,29 @@ export interface FileContent {
   truncated: boolean;
 }
 
+export interface GitFileChange {
+  path: string;
+  status: string;
+  kind: "added" | "copied" | "deleted" | "modified" | "renamed" | "conflict" | "untracked";
+}
+
+export interface GitRepositoryStatus {
+  name: string;
+  path: string;
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  files: GitFileChange[];
+  error?: string;
+}
+
+export interface GitReviewSnapshot {
+  generatedAt: string;
+  repositories: GitRepositoryStatus[];
+  truncated: boolean;
+}
+
 export interface Routine {
   id: string;
   botId: number;

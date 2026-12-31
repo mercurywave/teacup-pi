@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import WebSocket from "ws";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -813,6 +814,74 @@ test("browses workspace files read-only and refuses to leave the workspace", asy
   // Each bot's workspace is its own; the second bot's is empty until it works.
   assert.deepEqual(await (await fetch(`${base}/api/files?bot=${other.id}`, { headers })).json(), { directory: bots.paths(other).workspace, entries: [], truncated: false });
   assert.equal((await fetch(`${base}/api/files?bot=nope`, { headers })).status, 404);
+});
+
+test("reviews Git status only in the shared or selected bot workspace", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-git-review-"));
+  const config = readConfig({ DATA_DIR: dataDir });
+  const { harness, bots } = await openDefaultHarness(config);
+  const app = createApp(harness, dataDir, { auth: new Auth(dataDir), dataDir, bots });
+  const base = `http://127.0.0.1:${await listen(app.server)}`;
+  const agent = bots.ensureDefault();
+  const other = bots.create({ name: "Other" });
+  const sharedRepo = path.join(dataDir, "workspace", "shared-project");
+  const agentRepo = bots.paths(agent).workspace;
+  const otherRepo = path.join(bots.paths(other).workspace, "private-project");
+
+  async function initRepository(directory: string, ahead = false) {
+    await mkdir(directory, { recursive: true });
+    execFileSync("git", ["init", "--quiet", directory]);
+    execFileSync("git", ["-C", directory, "config", "user.name", "Teacup Test"]);
+    execFileSync("git", ["-C", directory, "config", "user.email", "teacup-test@example.invalid"]);
+    await writeFile(path.join(directory, "tracked.txt"), "before\n");
+    execFileSync("git", ["-C", directory, "add", "tracked.txt"]);
+    execFileSync("git", ["-C", directory, "commit", "--quiet", "-m", "initial"]);
+    if (ahead) {
+      const remote = `${directory}-remote.git`;
+      execFileSync("git", ["init", "--bare", "--quiet", remote]);
+      execFileSync("git", ["-C", directory, "remote", "add", "origin", remote]);
+      execFileSync("git", ["-C", directory, "push", "--quiet", "--set-upstream", "origin", "HEAD"]);
+      await writeFile(path.join(directory, "ahead.txt"), "ahead\n");
+      execFileSync("git", ["-C", directory, "add", "ahead.txt"]);
+      execFileSync("git", ["-C", directory, "commit", "--quiet", "-m", "ahead"]);
+    }
+    await writeFile(path.join(directory, "tracked.txt"), "after\n");
+    await writeFile(path.join(directory, "untracked.txt"), "new\n");
+  }
+
+  t.after(async () => {
+    if (app.server.listening) await new Promise<void>((resolve) => app.server.close(() => resolve()));
+    await harness.close(BACKGROUND_CONTEXT);
+    app.closeChatMetadata();
+    app.closeNotificationSettings();
+    bots.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  assert.equal((await fetch(`${base}/api/git/status`)).status, 401);
+  const cookie = await pair(base, dataDir);
+  const headers = { Cookie: cookie, Origin: base };
+  await initRepository(sharedRepo, true);
+  await initRepository(agentRepo);
+  await initRepository(otherRepo);
+
+  const shared = await (await fetch(`${base}/api/git/status?scope=shared`, { headers })).json() as {
+    repositories: Array<{ path: string; ahead: number; files: Array<{ path: string; kind: string }> }>;
+  };
+  assert.deepEqual(shared.repositories.map((repository) => repository.path), ["shared-project"]);
+  assert.equal(shared.repositories[0].ahead, 1);
+  assert.deepEqual(shared.repositories[0].files.map((file) => `${file.path}:${file.kind}`).sort(), ["tracked.txt:modified", "untracked.txt:untracked"]);
+
+  const agentStatus = await (await fetch(`${base}/api/git/status?scope=agent&bot=${agent.id}`, { headers })).json() as {
+    repositories: Array<{ path: string; files: Array<{ path: string; kind: string }> }>;
+  };
+  assert.deepEqual(agentStatus.repositories.map((repository) => repository.path), ["."]);
+  assert.deepEqual(agentStatus.repositories[0].files.map((file) => file.kind).sort(), ["modified", "untracked"]);
+
+  const otherStatus = await (await fetch(`${base}/api/git/status?scope=agent&bot=${other.id}`, { headers })).json() as {
+    repositories: Array<{ path: string }>;
+  };
+  assert.deepEqual(otherStatus.repositories.map((repository) => repository.path), ["private-project"]);
 });
 
 test("uploads dropped files into the workspace without replacing what is there", async (t) => {
