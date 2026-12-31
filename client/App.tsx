@@ -3032,7 +3032,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               ><Activity size={14} /><span>Stats</span></NavLink>}
               {botSlug && <NavLink
                 to={botHref(botSlug, "git")}
-                className="chats-menu-item"
+                className="chats-menu-item header-menu-desktop-only"
                 role="menuitem"
                 onClick={() => setHeaderMenuOpen(false)}
               ><GitBranch size={14} /><span>Git review</span></NavLink>}
