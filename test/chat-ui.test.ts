@@ -244,9 +244,12 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   await page.waitForURL(`${base}/other`);
   await page.goto(`${base}/other/files`, { waitUntil: "commit" });
   await page.locator(".file-directory").waitFor();
+  assert.equal(await page.getByRole("link", { name: "Back to chat" }).getAttribute("href"), "/other");
   await page.locator(".file-directory").click();
   await page.locator(".file-link").filter({ hasText: "guide.md" }).click();
   await page.getByRole("heading", { name: "Guide", exact: true }).waitFor();
+  const backToFolder = page.getByRole("link", { name: "Back to folder" });
+  assert.equal(await backToFolder.getAttribute("href"), "/other/files");
   await page.locator(".file-markdown img").waitFor();
   assert.equal(await page.locator(".file-markdown img").evaluate((image) => (image as HTMLImageElement).naturalWidth), 1);
   const breadcrumbs = page.getByRole("navigation", { name: "Breadcrumb" });
@@ -254,10 +257,15 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   assert.equal(await page.getByRole("button", { name: "Refresh files" }).count(), 1);
   assert.equal(await page.getByRole("button", { name: "Copy file path" }).count(), 1);
   assert.equal(await page.locator(".file-preview-heading").count(), 0);
+  await backToFolder.click();
+  await page.waitForURL(`${base}/other/files`);
+  assert.equal(await page.locator(".file-directory").getAttribute("aria-expanded"), "true");
+  await page.locator(".file-link").filter({ hasText: "guide.md" }).click();
+  await page.getByRole("heading", { name: "Guide", exact: true }).waitFor();
   const refreshedContent = page.waitForResponse((response) => response.url().includes("/api/files/content"));
   await page.getByRole("button", { name: "Refresh files" }).click();
   await refreshedContent;
-  assert.equal(fileContentRequests, 2);
+  assert.equal(fileContentRequests, 3);
   await breadcrumbs.getByRole("link", { name: "docs" }).click();
   await page.waitForURL(`${base}/other/files`);
   await page.locator(".file-link").filter({ hasText: "preview.png" }).waitFor();
@@ -267,6 +275,12 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   await breadcrumbs.getByRole("link", { name: "Other workspace" }).click();
   await page.waitForURL(`${base}/other/files`);
   assert.equal(await page.locator(".file-directory").getAttribute("aria-expanded"), "true");
+  await page.goto(`${base}/other/plugins/test-app`, { waitUntil: "commit" });
+  const backToBot = page.getByRole("link", { name: "Back to chat" });
+  await backToBot.waitFor();
+  assert.equal(await backToBot.getAttribute("href"), "/other");
+  await backToBot.click();
+  await page.waitForURL(`${base}/other`);
 });
 
 test("bot settings manage profiles that the board can select", { skip: !browserPath, timeout: 30000 }, async (t) => {

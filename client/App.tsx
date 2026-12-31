@@ -3407,6 +3407,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       />}
       {page === "plugin" && <main className="main plugin-main">
         <header>
+          {route.botSlug && <NavLink to={botHref(route.botSlug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>}
           <strong>{plugin?.name ?? "App"}</strong>
           <span className="plugin-header-actions">
             {plugin?.status === "running" && <a
@@ -4215,7 +4216,9 @@ function FilesBrowser({ scope, botName, botId, botSlug, tree, loading, error, ex
 
   return <main className={`main files-main${dragActive ? " files-drop-active" : ""}`} {...dropZoneProps}>
     <PageHeader
-      leading={<NavLink to={botHref(botSlug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>}
+      leading={previewing
+        ? <NavLink to={browserHref} className="header-icon" title="Back to folder" ariaLabel="Back to folder"><ArrowUp size={16} /></NavLink>
+        : <NavLink to={botHref(botSlug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>}
       breadcrumbs={breadcrumbs}
       summary={file ? `${formatSize(file.size)} · modified ${new Date(file.modifiedAt).toLocaleString()}` : undefined}
       actions={<>
