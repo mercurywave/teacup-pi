@@ -2458,6 +2458,22 @@ header strong {
     display: none
 }
 
+.header-menu-wrap {
+    position: relative
+}
+
+.header-actions-menu {
+    min-width: 205px
+}
+
+.header-actions-menu .header-menu-mobile-only {
+    display: none
+}
+
+.header-actions-menu .header-menu-desktop-only {
+    display: flex
+}
+
 .chat-header-bot-wrap {
     position: relative;
     display: flex;
@@ -2641,6 +2657,10 @@ a.theme-toggle {
     color: inherit;
     border-radius: 7px;
     padding: 7px 9px
+}
+
+.chat-history-mobile {
+    display: none
 }
 
 .chat-title:hover {
@@ -4267,16 +4287,38 @@ a.theme-toggle {
 
     .chat-header-left {
         flex: 1 1 auto;
-        gap: 2px
+        gap: 2px;
+        min-width: 0
     }
 
     .chat-title-row {
-        flex: 1 1 auto
+        flex: 0 0 40px;
+        order: 2
+    }
+
+    .chat-title-row .chats-menu {
+        position: fixed;
+        top: 72px;
+        left: 50%;
+        width: max-content;
+        max-width: calc(100vw - 24px);
+        transform: translateX(-50%)
     }
 
     .chat-title {
-        max-width: 100%;
-        padding: 8px 5px
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        padding: 0
+    }
+
+    .chat-title strong,
+    .chat-title-chevron {
+        display: none
+    }
+
+    .chat-history-mobile {
+        display: block
     }
 
     .chat-title-edit {
@@ -4286,12 +4328,17 @@ a.theme-toggle {
     .chat-new {
         flex: none;
         width: 40px;
-        height: 40px
+        height: 40px;
+        order: 1
     }
 
     .chat-idea-trigger {
         width: 40px;
         height: 40px
+    }
+
+    .chat-idea-wrap {
+        order: 3
     }
 
     .chat-pin-trigger {
@@ -4305,44 +4352,63 @@ a.theme-toggle {
 
     .chat-header-right {
         flex: 0 0 auto;
-        gap: 2px
+        gap: 2px;
+        margin-left: 0
+    }
+
+    .chat-header-bot-wrap {
+        flex: 0 1 auto;
+        gap: 3px;
+        margin-right: 0
+    }
+
+    .chat-header-bot-wrap > .bot-avatar {
+        width: 24px;
+        height: 24px
+    }
+
+    .chat-header-bot,
+    .chat-header-bot-wrap .chat-profile {
+        display: none
     }
 
     .mobile-bot-select {
         display: block;
-        width: 104px;
-        max-width: 30vw;
+        width: 84px;
+        max-width: 26vw;
         min-width: 0;
         height: 40px;
-        padding: 0 22px 0 8px;
-        border: 1px solid #e4e3db;
+        padding: 0 18px 0 2px;
+        border: 0;
         border-radius: 7px;
-        background: #fff;
+        background: transparent;
         color: #302f2a;
         font: inherit;
         font-size: 13px
     }
 
-    .chat-header-bot-wrap,
     .chat-header-right > .muted,
-    .chat-header-right > .header-icon[aria-label="Workspace files"],
-    .chat-header-right > .header-icon[aria-label="Routines"],
+    .chat-header-right > .header-icon[aria-label="Apps"],
+    .chat-header-right > .header-icon[aria-label="Board"],
     .chat-header-right > .header-icon[aria-label="Bot settings"] {
         display: none
     }
 
-    .chat-header-right > .header-icon[aria-label="Board"] {
-        width: 40px;
-        height: 40px
+    .header-actions-menu .header-menu-mobile-only {
+        display: flex
+    }
+
+    .header-actions-menu .header-menu-desktop-only {
+        display: none
+    }
+
+    .header-actions-menu {
+        right: 0
     }
 
     .main header {
         padding: 15px;
         height: 66px
-    }
-
-    .chat-header-bot {
-        max-width: 65px
     }
 
     .skills-page {
@@ -4371,8 +4437,6 @@ a.theme-toggle {
     }
 
     :root[data-theme="dark"] .mobile-bot-select {
-        border-color: #454c43;
-        background: #20231f;
         color: #dddeda
     }
 

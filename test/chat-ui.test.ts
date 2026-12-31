@@ -132,10 +132,58 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   await page.getByRole("dialog", { name: "New idea" }).waitFor({ state: "hidden" });
   assert.deepEqual(boardCreationBots, ["2", "2"]);
   assert.equal(boardCreations.length, 2);
+  const desktopHeaderOrder = await page.locator(".chat-header").evaluate((header) => [
+    ".chat-header-left > .chat-header-bot-wrap",
+    ".chat-header-left .chat-profile",
+    ".chat-header-left > .chat-title-row",
+    ".chat-header-left .chat-title-edit",
+    ".chat-header-left > .chat-new",
+    ".chat-header-left > .chat-idea-wrap",
+    ".chat-header-left > .chat-pin-trigger",
+    ".chat-header-right > .header-menu-wrap",
+    ".chat-header-right > a[aria-label='Apps']",
+    ".chat-header-right > a[aria-label='Board']",
+    ".chat-header-right > button[aria-label='Bot settings']",
+  ].map((selector) => {
+    const element = header.querySelector(selector);
+    return element ? element.getBoundingClientRect().left : null;
+  }));
+  assert.ok(desktopHeaderOrder.every((left, index) => left !== null && (index === 0 || left > desktopHeaderOrder[index - 1]!)));
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.locator(".sidebar").isVisible(), false);
   assert.equal(await page.getByRole("button", { name: "Pin this conversation" }).isVisible(), false);
-  assert.equal(await page.getByRole("link", { name: "Board" }).isVisible(), true);
+  const mobileActions = page.getByRole("button", { name: "More chat actions" });
+  assert.equal(await mobileActions.isVisible(), true);
+  const mobileHeaderOrder = await page.locator(".chat-header").evaluate((header) => [
+    ".chat-header-left > .chat-header-bot-wrap",
+    ".chat-header-left > .chat-new",
+    ".chat-header-left > .chat-title-row",
+    ".chat-header-left > .chat-idea-wrap",
+    ".chat-header-right > .header-menu-wrap",
+  ].map((selector) => {
+    const element = header.querySelector(selector);
+    return element ? element.getBoundingClientRect().left : null;
+  }));
+  assert.ok(mobileHeaderOrder.every((left, index) => left !== null && (index === 0 || left > mobileHeaderOrder[index - 1]!)));
+  await mobileActions.click();
+  const mobileMenu = page.getByRole("menu").filter({ has: page.getByRole("menuitem", { name: "Unpin this conversation" }) });
+  assert.equal(await mobileMenu.getByRole("menuitem", { name: "Unpin this conversation" }).isVisible(), true);
+  assert.equal(await mobileMenu.getByRole("menuitem", { name: "Board" }).isVisible(), true);
+  assert.equal(await mobileMenu.getByRole("menuitem", { name: "Apps" }).isVisible(), true);
+  assert.equal(await mobileMenu.getByRole("menuitem", { name: "Bot settings" }).isVisible(), true);
+  assert.equal(await page.getByRole("link", { name: "Board" }).isVisible(), false);
+  await page.keyboard.press("Escape");
+  assert.equal(await mobileMenu.isVisible(), false);
+  await page.getByRole("button", { name: /Recent chat history/ }).click();
+  assert.deepEqual(await page.locator(".chats-menu-item").allTextContents(), ["Earlier chat", "Newest chat"]);
+  const historyMenuBounds = await page.locator(".chats-menu").evaluate((menu) => {
+    const { left, right } = menu.getBoundingClientRect();
+    return { left, right, center: (left + right) / 2, viewport: window.innerWidth };
+  });
+  assert.ok(historyMenuBounds.left >= 12);
+  assert.ok(historyMenuBounds.right <= historyMenuBounds.viewport - 12);
+  assert.ok(Math.abs(historyMenuBounds.center - historyMenuBounds.viewport / 2) <= 1);
+  await page.keyboard.press("Escape");
   const composerFits = await page.locator(".composer").evaluate((composer) => {
     const rect = composer.getBoundingClientRect();
     return rect.left >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight;

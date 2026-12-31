@@ -16,6 +16,7 @@ import {
   Columns3,
   Check,
   ChevronDown,
+  History,
   Dices,
   FileText,
   Folder,
@@ -1385,6 +1386,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [ideaDescription, setIdeaDescription] = useState("");
   const [ideaSaving, setIdeaSaving] = useState(false);
   const [pinningChat, setPinningChat] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [profilesRevision, setProfilesRevision] = useState(0);
   const [profileSaving, setProfileSaving] = useState<Set<string>>(() => new Set());
   const [chatsOpen, setChatsOpen] = useState(false);
@@ -1452,7 +1454,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [newBotSlug, setNewBotSlug] = useState("");
   const [newBotAvatarStyle, setNewBotAvatarStyle] = useState<AvatarStyle | "">("");
   const [newBotAvatarSeed, setNewBotAvatarSeed] = useState("");
-  const [botMenuOpen, setBotMenuOpen] = useState(false);
   const [botNameDraft, setBotNameDraft] = useState("");
   const [botAvatarStyle, setBotAvatarStyle] = useState<AvatarStyle | "">("");
   const [botAvatarSeed, setBotAvatarSeed] = useState("");
@@ -1468,8 +1469,9 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const chatsMenuRef = useRef<HTMLDivElement | null>(null);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const newBotMenuRef = useRef<HTMLDivElement | null>(null);
-  const botMenuRef = useRef<HTMLDivElement | null>(null);
+  const deleteBotModalRef = useRef<HTMLDivElement | null>(null);
   const botsRef = useRef(bots);
   botsRef.current = bots;
   // Whether the browser has already been asked for notification permission this session.
@@ -2209,7 +2211,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   function openBotSettings() {
     const current = bots.find((bot) => bot.id === botIdRef.current);
     if (!current) return;
-    setBotMenuOpen(false);
+    setHeaderMenuOpen(false);
     setBotNameDraft(current.name);
     setBotAvatarStyle(current.avatarStyle ?? "");
     setBotAvatarSeed(current.avatarSeed ?? "");
@@ -2255,7 +2257,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     try {
       await request(`/api/bots/${current.id}`, { method: "DELETE" });
       setDeleteBotOpen(false);
-      setBotMenuOpen(false);
+      setHeaderMenuOpen(false);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not delete bot");
     } finally { setDeletingBot(false); }
@@ -2305,18 +2307,18 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     };
   }, [newBotOpen]);
 
-  // The bot menu and its pop-overs close on outside clicks and Escape, like the others.
+  // The header menu and its delete confirmation close on outside clicks and Escape.
   useEffect(() => {
-    if (!botMenuOpen && !deleteBotOpen) return;
+    if (!headerMenuOpen && !deleteBotOpen) return;
     const close = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (!botMenuRef.current?.contains(target)) setBotMenuOpen(false);
-      if (deleteBotOpen && !botMenuRef.current?.contains(target)) setDeleteBotOpen(false);
+      if (!headerMenuRef.current?.contains(target)) setHeaderMenuOpen(false);
+      if (deleteBotOpen && !deleteBotModalRef.current?.contains(target)) setDeleteBotOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (deleteBotOpen) setDeleteBotOpen(false);
-      else setBotMenuOpen(false);
+      else setHeaderMenuOpen(false);
     };
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", onKey);
@@ -2324,7 +2326,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", onKey);
     };
-  }, [botMenuOpen, deleteBotOpen]);
+  }, [headerMenuOpen, deleteBotOpen]);
 
   // The chat dropdown closes when you click outside it, exactly like a native menu.
   useEffect(() => {
@@ -2593,6 +2595,32 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       <main className="main" hidden={page !== "chat"}>
         <header className="chat-header">
           <div className="chat-header-left">
+            {activeBot && <div className="chat-header-bot-wrap">
+              <BotAvatar bot={activeBot} />
+              <span className="chat-header-bot">{activeBot.name}</span>
+              <select
+                className="mobile-bot-select"
+                aria-label="Choose bot"
+                value={botId ?? ""}
+                disabled={!bots.length}
+                onChange={(event) => {
+                  const selectedBot = bots.find((bot) => String(bot.id) === event.target.value);
+                  if (selectedBot) chooseBot(selectedBot.id);
+                }}
+              >
+                {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+              </select>
+              {page === "chat" && selected !== null && selectedChat && !selectedChat.isRoutine && <ChatProfileSelector
+                key={`${activeBot.id}-${selected}`} botId={activeBot.id} chatId={selected}
+                disabled={busy || sending || pending !== null || profileSaving.has(`${activeBot.id}:${selected}`)} revision={profilesRevision}
+                onSaving={(id, chatId, saving) => setProfileSaving((current) => {
+                  const next = new Set(current);
+                  if (saving) next.add(`${id}:${chatId}`);
+                  else next.delete(`${id}:${chatId}`);
+                  return next;
+                })}
+              />}
+            </div>}
             <span className="chat-title-row">
               {editingTitle && selected !== null ? <input
                 ref={titleInputRef}
@@ -2610,12 +2638,14 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 <button
                   type="button"
                   className="chat-title"
+                  aria-label={`Recent chat history: ${selectedTitle}`}
                   aria-haspopup="menu"
                   aria-expanded={chatsOpen}
                   onClick={() => setChatsOpen((open) => !open)}
                 >
                   <strong>{selectedTitle}</strong>
-                  <ChevronDown size={14} />
+                  <History className="chat-history-mobile" size={16} />
+                  <ChevronDown className="chat-title-chevron" size={14} />
                 </button>
                 {selected !== null && <button
                   type="button"
@@ -2670,83 +2700,68 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
             ><Pin size={16} /></button>}
           </div>
           <div className="chat-header-right">
-            <select
-              className="mobile-bot-select"
-              aria-label="Choose bot"
-              value={botId ?? ""}
-              disabled={!bots.length}
-              onChange={(event) => {
-                const selectedBot = bots.find((bot) => String(bot.id) === event.target.value);
-                if (selectedBot) chooseBot(selectedBot.id);
-              }}
-            >
-              {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
-            </select>
-            {!connected && snapshot && <span className="muted" role="status">Reconnecting…</span>}
-            {activeBot && <span className="chat-header-bot-wrap">
-              <BotAvatar bot={activeBot} />
-              <span className="chat-header-bot">{activeBot.name}</span>
-              {page === "chat" && selected !== null && selectedChat && !selectedChat.isRoutine && <ChatProfileSelector
-                key={`${activeBot.id}-${selected}`} botId={activeBot.id} chatId={selected}
-                disabled={busy || sending || pending !== null || profileSaving.has(`${activeBot.id}:${selected}`)} revision={profilesRevision}
-                onSaving={(id, chatId, saving) => setProfileSaving((current) => {
-                  const next = new Set(current);
-                  if (saving) next.add(`${id}:${chatId}`);
-                  else next.delete(`${id}:${chatId}`);
-                  return next;
-                })}
-              />}
+            <div className="header-menu-wrap" ref={headerMenuRef}>
               <button
                 type="button"
                 className="header-icon"
-                title="Bot options"
-                aria-label="Bot options"
+                title="More chat actions"
+                aria-label="More chat actions"
                 aria-haspopup="menu"
-                aria-expanded={botMenuOpen}
-                onClick={() => setBotMenuOpen((open) => !open)}
-              ><MoreHorizontal size={16} /></button>
-              {botMenuOpen && <div className="bot-menu" role="menu" ref={botMenuRef}>
-                <NavLink
-                  to={botHref(activeBot.slug, "routines")}
-                  className="chats-menu-item"
+              aria-expanded={headerMenuOpen}
+              onClick={() => setHeaderMenuOpen((open) => !open)}
+              ><MoreHorizontal size={20} /></button>
+            {headerMenuOpen && <div className="header-actions-menu bot-menu" role="menu">
+              <NavLink
+                to={routeHref({ page: "files", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null })}
+                className="chats-menu-item header-menu-desktop-only"
+                role="menuitem"
+                onClick={() => { setFileScope("agent"); setHeaderMenuOpen(false); }}
+              ><FolderOpen size={14} /><span>Workspace files</span></NavLink>
+              {botSlug && <NavLink
+                to={botHref(botSlug, "routines")}
+                className="chats-menu-item header-menu-desktop-only"
+                role="menuitem"
+                onClick={() => setHeaderMenuOpen(false)}
+              ><CalendarClock size={14} /><span>Routines</span></NavLink>}
+              {botSlug && <NavLink
+                to={botHref(botSlug, "skills")}
+                className="chats-menu-item header-menu-desktop-only"
+                role="menuitem"
+                onClick={() => setHeaderMenuOpen(false)}
+              ><BookOpen size={14} /><span>Skills</span></NavLink>}
+              {activeBot && activeBot.slug !== "bot" && <button
+                type="button"
+                role="menuitem"
+                className="chats-menu-item danger header-menu-desktop-only"
+                onClick={() => { setHeaderMenuOpen(false); setDeleteBotOpen(true); }}
+              ><Trash2 size={14} /><span>Delete bot</span></button>}
+              {selectedChat && <button
+                type="button"
+                className="chats-menu-item header-menu-mobile-only"
                   role="menuitem"
-                  onClick={() => setBotMenuOpen(false)}
-                ><CalendarClock size={14} /><span>Routines</span></NavLink>
-                <NavLink
-                  to={botHref(activeBot.slug, "skills")}
-                  className="chats-menu-item"
+                  disabled={pinningChat}
+                onClick={() => { setHeaderMenuOpen(false); void togglePin(); }}
+                ><Pin size={14} /><span>{selectedChat.isPinned ? "Unpin this conversation" : "Pin this conversation"}</span></button>}
+                {botSlug && <NavLink
+                  to={botHref(botSlug, "board")}
+                className="chats-menu-item header-menu-mobile-only"
                   role="menuitem"
-                  onClick={() => setBotMenuOpen(false)}
-                ><BookOpen size={14} /><span>Skills</span></NavLink>
-                {activeBot.slug !== "bot" && <button role="menuitem" className="chats-menu-item danger" onClick={() => {
-                  setBotMenuOpen(false);
-                  setDeleteBotOpen(true);
-                }}><Trash2 size={14} /><span>Delete bot</span></button>}
+                onClick={() => setHeaderMenuOpen(false)}
+                ><Columns3 size={14} /><span>Board</span></NavLink>}
+                <NavLink
+                  to={botHref(botSlug, "apps")}
+                className="chats-menu-item header-menu-mobile-only"
+                  role="menuitem"
+                onClick={() => setHeaderMenuOpen(false)}
+                ><PanelsTopLeft size={14} /><span>Apps</span></NavLink>
+                <button
+                  type="button"
+                className="chats-menu-item header-menu-mobile-only"
+                  role="menuitem"
+                onClick={() => { setHeaderMenuOpen(false); openBotSettings(); }}
+                ><Settings size={14} /><span>Bot settings</span></button>
               </div>}
-              {deleteBotOpen && <div className="modal-backdrop">
-                <div className="modal" role="dialog" aria-modal="true" aria-labelledby="delete-bot-title" ref={botMenuRef}>
-                  <div className="modal-heading">
-                    <div>
-                      <strong id="delete-bot-title">Delete {activeBot.name}?</strong>
-                      <p>This permanently removes the bot, its {activeBot.chatCount} chat{activeBot.chatCount === 1 ? "" : "s"}, its routines, and its soul, workspace, and skills. This cannot be undone.</p>
-                    </div>
-                    <button type="button" className="modal-close" aria-label="Close" onClick={() => setDeleteBotOpen(false)} disabled={deletingBot}><X size={16} /></button>
-                  </div>
-                  <div className="modal-actions">
-                    <button type="button" onClick={() => setDeleteBotOpen(false)} disabled={deletingBot}>Cancel</button>
-                    <button type="button" className="danger" onClick={() => void deleteBot()} disabled={deletingBot}>{deletingBot ? "Deleting…" : "Delete bot"}</button>
-                  </div>
-                </div>
-              </div>}
-            </span>}
-            <NavLink
-              to={routeHref({ page: "files", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null })}
-              className="header-icon"
-              title="Workspace files"
-              ariaLabel="Workspace files"
-              pressed={page === "files" && fileScope === "agent"}
-              onClick={() => setFileScope("agent")}
-            ><FolderOpen size={16} /></NavLink>
+            </div>
             <NavLink
               to={botHref(botSlug, "apps")}
               className="header-icon"
@@ -2769,6 +2784,22 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               aria-pressed={page === "bot-settings"}
               onClick={openBotSettings}
             ><Settings size={16} /></button>
+            {!connected && snapshot && <span className="muted" role="status">Reconnecting…</span>}
+            {activeBot && deleteBotOpen && <div className="modal-backdrop">
+              <div className="modal" role="dialog" aria-modal="true" aria-labelledby="delete-bot-title" ref={deleteBotModalRef}>
+                <div className="modal-heading">
+                  <div>
+                    <strong id="delete-bot-title">Delete {activeBot.name}?</strong>
+                    <p>This permanently removes the bot, its {activeBot.chatCount} chat{activeBot.chatCount === 1 ? "" : "s"}, its routines, and its soul, workspace, and skills. This cannot be undone.</p>
+                  </div>
+                  <button type="button" className="modal-close" aria-label="Close" onClick={() => setDeleteBotOpen(false)} disabled={deletingBot}><X size={16} /></button>
+                </div>
+                <div className="modal-actions">
+                  <button type="button" onClick={() => setDeleteBotOpen(false)} disabled={deletingBot}>Cancel</button>
+                  <button type="button" className="danger" onClick={() => void deleteBot()} disabled={deletingBot}>{deletingBot ? "Deleting…" : "Delete bot"}</button>
+                </div>
+              </div>
+            </div>}
           </div>
         </header>
         {error && <div className="error" role="alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
