@@ -8,7 +8,7 @@ import React, { useEffect, useState, type MouseEvent, type ReactNode } from "rea
  */
 
 /** The pages the app can show. */
-export type Page = "chat" | "files" | "plugin" | "routines" | "skills" | "board" | "board-status" | "global-settings" | "bot-settings";
+export type Page = "chat" | "apps" | "files" | "plugin" | "routines" | "skills" | "board" | "board-status" | "global-settings" | "bot-settings";
 
 export interface Route {
   page: Page;
@@ -29,7 +29,7 @@ export interface Route {
  * The first segments that name an application page rather than a bot. A path starting with one of
  * these is an app-level page; anything else names a bot and continues under it.
  */
-const APP_SEGMENTS = new Set(["files", "plugins", "routines", "settings"]);
+const APP_SEGMENTS = new Set(["apps", "files", "plugins", "routines", "settings"]);
 
 /**
  * Parses a pathname into a route. Bot-scoped pages lead with the bot's slug — `/<slug>`,
@@ -43,6 +43,8 @@ export function parseRoute(pathname: string, search = ""): Route {
   const [first, ...rest] = segments;
   if (first !== undefined && APP_SEGMENTS.has(first)) {
     switch (first) {
+      case "apps":
+        return { page: "apps", botSlug: null, chat: null, plugin: null, fileScope: "agent", filePath: null };
       case "files": {
         const scope = rest[0] === "shared" && new URLSearchParams(search).get("scope") !== "agent" ? "shared" : "agent";
         const path = rest.slice(scope === "shared" ? 1 : 0).join("/");
@@ -66,6 +68,8 @@ export function parseRoute(pathname: string, search = ""): Route {
   switch (rest[0]) {
     case "settings":
       return { page: "bot-settings", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
+    case "apps":
+      return { page: "apps", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "routines":
       return { page: "routines", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "skills":
@@ -96,6 +100,8 @@ function numeric(value: string | undefined): number | null {
 /** Builds the href for a route. Every segment is encoded, so file paths pass through untouched. */
 export function routeHref(route: Route): string {
   switch (route.page) {
+    case "apps":
+      return route.botSlug ? botHref(route.botSlug, "apps") : "/apps";
     case "files": {
       const path = route.filePath ? `/${route.filePath.split("/").map(encodeURIComponent).join("/")}` : "";
       // The shared workspace outlives any bot, so it keeps its app-level address; an agent's
@@ -136,8 +142,9 @@ export function routeHref(route: Route): string {
  * The address of a bot's page. Without a `section` it is the bot's chat — optionally naming one
  * chat with `?chat=`, so each conversation switch is its own history entry under the same bot.
  */
-export function botHref(slug: string | null | undefined, section?: "settings" | "routines" | "skills" | "plugins" | "board"): string {
+export function botHref(slug: string | null | undefined, section?: "apps" | "settings" | "routines" | "skills" | "plugins" | "board"): string {
   const base = slug ? `/${encodeURIComponent(slug)}` : "/";
+  if (section === "apps") return `${base === "/" ? "" : base}/apps`;
   if (section === "settings") return `${base === "/" ? "" : base}/settings`;
   if (section === "routines") return `${base === "/" ? "" : base}/routines`;
   if (section === "skills") return `${base === "/" ? "" : base}/skills`;

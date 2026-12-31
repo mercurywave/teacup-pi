@@ -225,6 +225,16 @@ button:disabled {
     margin: 0 7px 12px
 }
 
+.sidebar-label-link {
+    display: block;
+    text-decoration: none
+}
+
+.sidebar-label-link:hover,
+.sidebar-label-link[aria-pressed="true"] {
+    color: #3f5b48
+}
+
 .sidebar-label-row {
     position: relative;
     display: flex;
@@ -835,6 +845,88 @@ a.header-icon:hover {
 .routines-page h1 {
     font-family: "DM Serif Display", serif;
     font-weight: 400
+}
+
+.apps-page {
+    width: 100%;
+    max-width: 850px;
+    margin: 0 auto;
+    padding: 35px 30px;
+    overflow: auto
+}
+
+.apps-page h1 {
+    font-family: "DM Serif Display", serif;
+    font-weight: 400
+}
+
+.apps-list {
+    display: grid;
+    gap: 12px
+}
+
+.app-card {
+    border: 1px solid #e4e3db;
+    border-radius: 9px;
+    background: #fff;
+    padding: 16px
+}
+
+.app-card-heading,
+.app-card-links {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px
+}
+
+.app-card-heading h2 {
+    margin: 0 0 7px;
+    font-size: 16px
+}
+
+.app-status {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: capitalize
+}
+
+.app-status.running {
+    color: #4f7656
+}
+
+.app-status.failed {
+    color: #a45236
+}
+
+.app-status.stopped,
+.app-status.starting {
+    color: #8a7545
+}
+
+.app-detail {
+    margin: 12px 0 0;
+    color: #74776d;
+    font-size: 12px;
+    overflow-wrap: anywhere
+}
+
+.app-card-links {
+    justify-content: flex-start;
+    margin-top: 14px
+}
+
+.app-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #3f5b48;
+    font-size: 13px;
+    text-decoration: none
+}
+
+.app-link:hover {
+    text-decoration: underline
 }
 
 .board-page {
@@ -3988,6 +4080,26 @@ a.theme-toggle {
 :root[data-theme="dark"] .routine-card {
     background: #20231f;
     border-color: #343933
+}
+
+:root[data-theme="dark"] .app-card {
+    background: #20231f;
+    border-color: #343933
+}
+
+:root[data-theme="dark"] .app-status.running,
+:root[data-theme="dark"] .app-link {
+    color: #b9cbbd
+}
+
+:root[data-theme="dark"] .app-detail,
+:root[data-theme="dark"] .sidebar-label-link:hover,
+:root[data-theme="dark"] .sidebar-label-link[aria-pressed="true"] {
+    color: #aaafa4
+}
+
+:root[data-theme="dark"] .app-status.failed {
+    color: #edb5a2
 }
 
 :root[data-theme="dark"] .credentials-page p,

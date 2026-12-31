@@ -52,6 +52,15 @@ test("bot app routes preserve the bot and app IDs in their URL", () => {
 
 });
 
+test("app manager routes round-trip globally and for a bot", () => {
+  for (const botSlug of [null, "research-helper"] as const) {
+    const route = { page: "apps", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null } as const;
+    const href = routeHref(route);
+    assert.equal(href, botSlug ? "/research-helper/apps" : "/apps");
+    assert.deepEqual(parseRoute(href), route);
+  }
+});
+
 test("file routes round-trip nested paths and URL-special characters", () => {
   for (const [botSlug, fileScope, filePath, expected] of [
     ["research-helper", "agent", "notes/deep/plan #1?.md", "/research-helper/files/notes/deep/plan%20%231%3F.md"],

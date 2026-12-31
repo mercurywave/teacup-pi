@@ -1414,7 +1414,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   const [pluginError, setPluginError] = useState("");
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(route.plugin);
   const [pluginReload, setPluginReload] = useState(0);
-  const [pluginRestarting, setPluginRestarting] = useState(false);
+  const [restartingPlugins, setRestartingPlugins] = useState<Set<string>>(new Set());
   const [pluginCommandRunning, setPluginCommandRunning] = useState<string | null>(null);
   const [pluginActionsOpen, setPluginActionsOpen] = useState(false);
   const [pluginActionsPos, setPluginActionsPos] = useState<{ top: number; left: number } | null>(null);
@@ -2373,18 +2373,22 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
   }, [route.fileScope]);
 
   const plugin = plugins.find((item) => item.id === selectedPlugin);
-  const restartPlugin = async () => {
-    if (!plugin || pluginRestarting) return;
-    setPluginRestarting(true);
+  const restartPlugin = async (pluginId: string) => {
+    if (restartingPlugins.has(pluginId)) return;
+    setRestartingPlugins((current) => new Set(current).add(pluginId));
     try {
-      const result = await post<{ plugins: PluginStatus[] }>(`/api/plugins/${encodeURIComponent(plugin.id)}/restart`);
+      const result = await post<{ plugins: PluginStatus[] }>(`/api/plugins/${encodeURIComponent(pluginId)}/restart`);
       setPlugins(result.plugins);
       setPluginError("");
-      setPluginReload((value) => value + 1);
+      if (selectedPlugin === pluginId) setPluginReload((value) => value + 1);
     } catch (failure) {
       setPluginError(failure instanceof Error ? failure.message : "Could not restart app");
     } finally {
-      setPluginRestarting(false);
+      setRestartingPlugins((current) => {
+        const next = new Set(current);
+        next.delete(pluginId);
+        return next;
+      });
     }
   };
   const runPluginCommand = async (commandId: string) => {
@@ -2419,6 +2423,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     return slug === undefined ? [] : plugins.filter((item) => item.bot === slug);
   };
   const globalApps = plugins.filter((item) => item.bot === undefined);
+  const managerBot = route.botSlug === null ? undefined : bots.find((item) => item.slug === route.botSlug);
+  const managerApps = route.botSlug === null ? globalApps : plugins.filter((item) => item.bot === route.botSlug);
   // Each bot's apps wrapper registers itself, so the outside-click check knows which one is open.
   const botAppsNodes = useRef(new Map<number, HTMLDivElement>());
 
@@ -2551,7 +2557,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         </nav>
         {/* Application-level apps — registry entries without a `bot` — outlive every bot, so they
             keep their own always-visible section. A bot's apps live in the dropdown under the bot. */}
-        <div className="sidebar-label">APPS</div>
+        <NavLink to="/apps" className="sidebar-label sidebar-label-link" pressed={page === "apps" && route.botSlug === null}>APPS</NavLink>
         <div className="plugin-list">
           {globalApps.map((item) => <NavLink key={item.id} to={routeHref({ page: "plugin", botSlug: null, chat: null, plugin: item.id, fileScope: "agent", filePath: null })} className={`chat-link ${page === "plugin" && route.botSlug === null && selectedPlugin === item.id ? "active" : ""}`} onClick={() => { setSelectedPlugin(item.id); setPluginReload((value) => value + 1); }}><PanelsTopLeft size={15} /><span>{item.name}</span><small>{item.status !== "running" ? item.status : ""}</small></NavLink>)}
           {!globalApps.length && !pluginError && <p className="empty-sidebar">No apps registered.</p>}
@@ -2701,6 +2707,12 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               ><MoreHorizontal size={16} /></button>
               {botMenuOpen && <div className="bot-menu" role="menu" ref={botMenuRef}>
                 <NavLink
+                  to={botHref(activeBot.slug, "routines")}
+                  className="chats-menu-item"
+                  role="menuitem"
+                  onClick={() => setBotMenuOpen(false)}
+                ><CalendarClock size={14} /><span>Routines</span></NavLink>
+                <NavLink
                   to={botHref(activeBot.slug, "skills")}
                   className="chats-menu-item"
                   role="menuitem"
@@ -2736,12 +2748,12 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               onClick={() => setFileScope("agent")}
             ><FolderOpen size={16} /></NavLink>
             <NavLink
-              to={botHref(botSlug, "routines")}
+              to={botHref(botSlug, "apps")}
               className="header-icon"
-              title="Routines"
-              ariaLabel="Routines"
-              pressed={page === "routines"}
-            ><CalendarClock size={16} /></NavLink>
+              title="Apps"
+              ariaLabel="Apps"
+              pressed={page === "apps"}
+            ><PanelsTopLeft size={16} /></NavLink>
             {botSlug && <NavLink
               to={botHref(botSlug, "board")}
               className="header-icon"
@@ -2905,6 +2917,41 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           <DevicePairingSection />
         </div>
       </main>}
+      {page === "apps" && <main className="main apps-main">
+        <header>
+          <NavLink to={botHref(managerBot?.slug ?? activeBot?.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
+          <strong>{managerBot ? `${managerBot.name} apps` : "Apps"}</strong>
+        </header>
+        <div className="apps-page">
+          <h1>{managerBot ? `Apps for ${managerBot.name}` : "Application apps"}</h1>
+          {pluginError && <div className="error" role="alert">App registry: {pluginError}</div>}
+          {!managerApps.length ? <p className="muted">{managerBot ? "No apps registered for this bot." : "No global apps registered."}</p> :
+            <div className="apps-list">
+              {managerApps.map((item) => <article className="app-card" key={item.id}>
+                <div className="app-card-heading">
+                  <div>
+                    <h2>{item.name}</h2>
+                    <span className={`app-status ${item.status}`}>Server {item.status}</span>
+                  </div>
+                  <button type="button" onClick={() => void restartPlugin(item.id)} disabled={restartingPlugins.has(item.id)}>
+                    {restartingPlugins.has(item.id) ? "Restarting…" : "Restart"}
+                  </button>
+                </div>
+                {item.detail && <p className="app-detail">{item.detail}</p>}
+                <div className="app-card-links">
+                  <NavLink
+                    to={routeHref({ page: "plugin", botSlug: route.botSlug, chat: null, plugin: item.id, fileScope: "agent", filePath: null })}
+                    className="app-link"
+                    onClick={() => { setSelectedPlugin(item.id); setPluginReload((value) => value + 1); }}
+                  ><PanelsTopLeft size={14} />Open embedded</NavLink>
+                  <a className="app-link" href={`/apps/${encodeURIComponent(item.id)}/`} target="_blank" rel="noreferrer">
+                    <ExternalLink size={14} />Open standalone
+                  </a>
+                </div>
+              </article>)}
+            </div>}
+        </div>
+      </main>}
       {page === "routines" && <main className="main routines-main">
         <header>
           <NavLink to={botHref(activeBot?.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
@@ -3033,8 +3080,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
               {pluginCommandRunning ? "Running…" : "Actions"}
               <ChevronDown size={14} />
             </button>}
-            {plugin && <button onClick={() => void restartPlugin()} disabled={pluginRestarting}>
-              {pluginRestarting ? "Restarting…" : "Restart"}
+            {plugin && <button onClick={() => void restartPlugin(plugin.id)} disabled={restartingPlugins.has(plugin.id)}>
+              {restartingPlugins.has(plugin.id) ? "Restarting…" : "Restart"}
             </button>}
           </span>
         </header>
