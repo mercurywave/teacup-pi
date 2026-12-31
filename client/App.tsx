@@ -101,6 +101,69 @@ function readImage(file: File): Promise<DraftImage> {
   });
 }
 
+function imagePayload(images: DraftImage[]): ImageAttachment[] {
+  return images.map(({ type, mimeType, data }) => ({ type, mimeType, data }));
+}
+
+function BoardImageComposer({ images, onChange, disabled, onError, onReadingChange, compact = false, children }: {
+  images: DraftImage[];
+  onChange: (images: DraftImage[]) => void;
+  disabled: boolean;
+  onError: (message: string) => void;
+  onReadingChange?: (reading: boolean) => void;
+  compact?: boolean;
+  children: React.ReactNode;
+}) {
+  const [reading, setReading] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  async function attach(files: FileList | readonly File[] | null) {
+    if (!files?.length) return;
+    const selected = Array.from(files);
+    if (images.length + selected.length > MAX_IMAGES
+      || images.reduce((total, image) => total + image.size, 0) + selected.reduce((total, file) => total + file.size, 0) > MAX_IMAGE_BYTES
+      || selected.some((file) => !IMAGE_TYPES.some((type) => type === file.type) || !file.size)) {
+      onError("Choose up to 4 JPEG, PNG, GIF or WebP images, 5 MiB total.");
+      return;
+    }
+    setReading(true);
+    onReadingChange?.(true);
+    onError("");
+    try { onChange([...images, ...await Promise.all(selected.map(readImage))]); }
+    catch (failure) { onError(failure instanceof Error ? failure.message : "Could not read images"); }
+    finally { setReading(false); onReadingChange?.(false); }
+  }
+
+  return <div className={`board-image-composer${compact ? " board-image-composer-compact" : ""}`}
+    onPaste={(event) => {
+      const files = Array.from(event.clipboardData.items)
+        .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+        .map((item) => item.getAsFile())
+        .filter((file): file is File => file !== null);
+      if (files.length) { event.preventDefault(); void attach(files); }
+    }}
+    onDragOver={(event) => {
+      if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+    }}
+    onDrop={(event) => {
+      if (!event.dataTransfer.files.length) return;
+      event.preventDefault();
+      void attach(event.dataTransfer.files);
+    }}>
+    {children}
+    {images.length > 0 && <div className="board-image-thumbnails">{images.map((image, index) => <div className="board-image-thumbnail" key={`${image.name}-${index}`}>
+      <img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} />
+      <button type="button" aria-label={`Remove ${image.name}`} disabled={disabled || reading} onClick={() => onChange(images.filter((_, imageIndex) => imageIndex !== index))}><X size={12} /></button>
+    </div>)}</div>}
+    <input ref={input} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden disabled={disabled || reading || images.length >= MAX_IMAGES}
+      onChange={(event) => { void attach(event.target.files); event.target.value = ""; }} />
+    <div className="board-image-actions">
+      <button type="button" disabled={disabled || reading || images.length >= MAX_IMAGES} onClick={() => input.current?.click()}><Paperclip size={13} /> Attach images</button>
+      <span>{reading ? "Reading images…" : "Paste or drop images here"}</span>
+    </div>
+  </div>;
+}
+
 function chatLabel(chat: ChatSummary): string {
   if (chat.title?.trim()) return chat.title;
   if (!chat.createdAt) return `Chat ${chat.id}`;
@@ -230,7 +293,7 @@ interface BoardTask {
   error: string | null;
   createdAt: string;
   updatedAt: string;
-  comments: { id: string; author: string; body: string; createdAt: string }[];
+  comments: { id: string; author: string; body: string; createdAt: string; images: ImageAttachment[] }[];
   runChatId: number | null;
   profileId: string | null;
   autoDone: boolean;
@@ -365,6 +428,8 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [commentImageDrafts, setCommentImageDrafts] = useState<Record<string, DraftImage[]>>({});
+  const [commentImageReading, setCommentImageReading] = useState<Record<string, boolean>>({});
   const [transcripts, setTranscripts] = useState<Record<string, string>>({});
   const [openTranscripts, setOpenTranscripts] = useState<Set<string>>(() => new Set());
   const transcriptRequests = useRef(new Set<string>());
@@ -600,30 +665,40 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
             {task.runState === "running" && <button type="button" disabled={busy} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/stop${query}`, "POST")}>Stop</button>}
             {(task.runState === "needs_input" || task.runState === "interrupted") && <button type="button" disabled={busy} onClick={() => void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/resume${query}`, "POST")}>Resume</button>}
             <div className="board-status-card-actions"><button type="button" disabled={busy} aria-expanded={openTranscripts.has(task.id)} onClick={() => toggleTranscript(task)}>{openTranscripts.has(task.id) ? "Hide transcript" : "View transcript"}</button>
-              {status === "review" && <button type="button" disabled={busy} onClick={() => {
-                if ((commentDrafts[task.id] ?? "").trim() && !window.confirm("Discard your comment draft?")) return;
+              {status === "review" && <button type="button" disabled={busy || commentImageReading[task.id]} onClick={() => {
+                  if (((commentDrafts[task.id] ?? "").trim() || commentImageDrafts[task.id]?.length) && !window.confirm("Discard your comment draft?")) return;
                 const index = tasks.findIndex((item) => item.id === task.id);
                 const next = tasks[index + 1];
                 void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}${query}`, "PUT", { status: "done" }).then((ok) => {
                   if (!ok) return;
                   setCommentDrafts((current) => ({ ...current, [task.id]: "" }));
+                    setCommentImageDrafts((current) => ({ ...current, [task.id]: [] }));
                   if (next) { setNextReview(next.id); setPage(Math.floor(index / pageSize) + 1); }
                 });
               }}>Done and Next</button>}</div>
             {openTranscripts.has(task.id) && transcripts[task.id] !== undefined && <pre className="board-transcript">{transcripts[task.id]}</pre>}
             <h3>Comments</h3>
-            {!task.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{task.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><BoardCommentBody body={item.body} botId={bot.id} /></li>)}</ul>}
+            {!task.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{task.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><BoardCommentBody body={item.body} images={item.images} botId={bot.id} /></li>)}</ul>}
             <form className="board-form board-status-comment" onSubmit={(event) => {
               event.preventDefault();
               const body = commentDrafts[task.id] ?? "";
-              if (!body.trim()) return;
+              const images = commentImageDrafts[task.id] ?? [];
+              if (commentImageReading[task.id] || (!body.trim() && !images.length)) return;
               const submitter = (event.nativeEvent as SubmitEvent).submitter;
               const resubmit = submitter instanceof HTMLButtonElement && submitter.value === "resubmit";
-              void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/comments${query}`, "POST", { body, resubmit }).then((ok) => { if (ok) setCommentDrafts((current) => ({ ...current, [task.id]: "" })); });
+              void mutate(`/api/board/tasks/${encodeURIComponent(task.id)}/comments${query}`, "POST", { body, images: imagePayload(images), resubmit }).then((ok) => {
+                if (ok) {
+                  setCommentDrafts((current) => ({ ...current, [task.id]: "" }));
+                  setCommentImageDrafts((current) => ({ ...current, [task.id]: [] }));
+                }
+              });
             }}>
-              <label>Add comment<textarea rows={3} disabled={busy} value={commentDrafts[task.id] ?? ""} onChange={(event) => setCommentDrafts((current) => ({ ...current, [task.id]: event.target.value }))} /></label>
-              <div className="board-actions"><button type="submit" disabled={busy || !(commentDrafts[task.id] ?? "").trim()}>Post comment</button>
-                {task.status === "review" && <button type="submit" value="resubmit" disabled={busy || !(commentDrafts[task.id] ?? "").trim()}>Post comment and resubmit</button>}</div>
+              <BoardImageComposer images={commentImageDrafts[task.id] ?? []} onChange={(images) => setCommentImageDrafts((current) => ({ ...current, [task.id]: images }))} disabled={busy} onError={setError}
+                onReadingChange={(reading) => setCommentImageReading((current) => ({ ...current, [task.id]: reading }))}>
+                <label>Add comment<textarea rows={3} disabled={busy} value={commentDrafts[task.id] ?? ""} onChange={(event) => setCommentDrafts((current) => ({ ...current, [task.id]: event.target.value }))} /></label>
+              </BoardImageComposer>
+              <div className="board-actions"><button type="submit" disabled={busy || commentImageReading[task.id] || (!(commentDrafts[task.id] ?? "").trim() && !(commentImageDrafts[task.id]?.length))}>Post comment</button>
+                {task.status === "review" && <button type="submit" value="resubmit" disabled={busy || commentImageReading[task.id] || (!(commentDrafts[task.id] ?? "").trim() && !(commentImageDrafts[task.id]?.length))}>Post comment and resubmit</button>}</div>
             </form>
           </article>)}
           {!visibleTasks.length && <p className="muted">{searchText.trim() || activeTagFilterCount > 0 ? "No tasks match the current filters." : "No tasks in this bucket."}</p>}
@@ -649,6 +724,8 @@ function Board({ bot }: { bot: BotSummary }) {
   const mounted = useRef(false);
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
+  const [newTaskImages, setNewTaskImages] = useState<DraftImage[]>([]);
+  const [newTaskImagesReading, setNewTaskImagesReading] = useState(false);
   const [newStatus, setNewStatus] = useState<BoardStatus>("ideas");
   const [newProfileId, setNewProfileId] = useState("");
   const [newTags, setNewTags] = useState<string[]>([]);
@@ -658,6 +735,8 @@ function Board({ bot }: { bot: BotSummary }) {
   const [editing, setEditing] = useState<{ id: string; title: string; description: string; profileId: string; tags: string[]; autoDone: boolean; priority: "high" | "low" | null } | null>(null);
   const [taskSetupExpanded, setTaskSetupExpanded] = useState(false);
   const [comment, setComment] = useState("");
+  const [commentImages, setCommentImages] = useState<DraftImage[]>([]);
+  const [commentImagesReading, setCommentImagesReading] = useState(false);
   const [transcript, setTranscript] = useState<string | null>(null);
   const transcriptRequest = useRef(0);
   const taskPanelRef = useRef<HTMLElement>(null);
@@ -757,15 +836,16 @@ function Board({ bot }: { bot: BotSummary }) {
     taskPanelTrigger.current?.focus();
   }
   function closeTaskPanel() {
-    if (busy) return;
-    if (editing && (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || editing.autoDone !== (selected?.autoDone ?? false) || editing.priority !== (selected?.priority ?? null) || !sameTags(editing.tags, selected?.tags ?? []) || comment.trim()) &&
+    if (busy || newTaskImagesReading || commentImagesReading) return;
+    if (editing && (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || editing.autoDone !== (selected?.autoDone ?? false) || editing.priority !== (selected?.priority ?? null) || !sameTags(editing.tags, selected?.tags ?? []) || comment.trim() || commentImages.length) &&
         !window.confirm("Discard your task draft and comment?")) return;
     dismissTaskPanel();
   }
   const openTask = (task: BoardTask, trigger: HTMLButtonElement) => {
+    if (commentImagesReading) return;
     if (editing?.id === task.id) return;
     if (editing && editing.id !== task.id &&
-        (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || editing.autoDone !== (selected?.autoDone ?? false) || editing.priority !== (selected?.priority ?? null) || !sameTags(editing.tags, selected?.tags ?? []) || comment.trim()) &&
+        (editing.title !== selected?.title || editing.description !== selected?.description || editing.profileId !== (selected?.profileId ?? "") || editing.autoDone !== (selected?.autoDone ?? false) || editing.priority !== (selected?.priority ?? null) || !sameTags(editing.tags, selected?.tags ?? []) || comment.trim() || commentImages.length) &&
         !window.confirm("Discard your task draft and comment?")) return;
     taskPanelTrigger.current = trigger;
     transcriptRequest.current++;
@@ -773,6 +853,7 @@ function Board({ bot }: { bot: BotSummary }) {
     setEditing({ id: task.id, title: task.title, description: task.description, profileId: task.profileId ?? "", tags: [...task.tags], autoDone: task.autoDone, priority: task.priority });
     setTaskSetupExpanded(task.status === "ideas");
     setComment("");
+    setCommentImages([]);
     setTranscript(null);
   };
   useEffect(() => {
@@ -800,7 +881,7 @@ function Board({ bot }: { bot: BotSummary }) {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [taskPanelOpen, editing, selected, comment, busy]);
+  }, [taskPanelOpen, editing, selected, comment, commentImages, newTaskImagesReading, commentImagesReading, busy]);
   function finishDrag() {
     const current = dragRef.current;
     updateDrag(null);
@@ -1060,21 +1141,24 @@ function Board({ bot }: { bot: BotSummary }) {
           if (event.target === event.currentTarget) closeTaskPanel();
         }}>
           <section className="board-detail board-task-panel" role="dialog" aria-modal="true" aria-labelledby="board-task-panel-title" ref={taskPanelRef}>
-            <div className="board-detail-heading"><h2 id="board-task-panel-title">{editing ? "Task details" : "New task"}</h2><button type="button" disabled={busy} onClick={closeTaskPanel}>Close</button></div>
+            <div className="board-detail-heading"><h2 id="board-task-panel-title">{editing ? "Task details" : "New task"}</h2><button type="button" disabled={busy || newTaskImagesReading || commentImagesReading} onClick={closeTaskPanel}>Close</button></div>
             {newTaskOpen && <form className="board-form" onSubmit={(event) => {
               event.preventDefault();
-              void mutate(`/api/board/tasks${query}`, "POST", { title: newTitle, description: newDescription, status: newStatus, profileId: newProfileId || null, tags: normalizeTags(newTags), autoDone: newAutoDone, priority: newPriority }).then((ok) => {
-                if (ok) { setNewTitle(""); setNewDescription(""); setNewStatus("ideas"); setNewProfileId(""); setNewTags([]); setNewAutoDone(false); setNewPriority(null); }
+              if (newTaskImagesReading) return;
+              void mutate(`/api/board/tasks${query}`, "POST", { title: newTitle, description: newDescription, images: imagePayload(newTaskImages), status: newStatus, profileId: newProfileId || null, tags: normalizeTags(newTags), autoDone: newAutoDone, priority: newPriority }).then((ok) => {
+                if (ok) { setNewTitle(""); setNewDescription(""); setNewTaskImages([]); setNewStatus("ideas"); setNewProfileId(""); setNewTags([]); setNewAutoDone(false); setNewPriority(null); }
               });
             }}>
               <label>Title<input autoFocus required disabled={busy} value={newTitle} onChange={(event) => setNewTitle(event.target.value)} /></label>
-              <label>Description<textarea rows={3} disabled={busy} value={newDescription} onChange={(event) => setNewDescription(event.target.value)} /></label>
+              <BoardImageComposer compact images={newTaskImages} onChange={setNewTaskImages} disabled={busy} onError={setError} onReadingChange={setNewTaskImagesReading}>
+                <label>Description<textarea rows={3} disabled={busy} value={newDescription} onChange={(event) => setNewDescription(event.target.value)} /></label>
+              </BoardImageComposer>
               <label>Tags<TagEditor tags={newTags} onChange={setNewTags} disabled={busy} /></label>
               <label>Status<select value={newStatus} disabled={busy} onChange={(event) => setNewStatus(event.target.value as BoardStatus)}>{boardStatuses.map((status) => <option key={status.id} value={status.id}>{status.label}</option>)}</select></label>
               <label>Priority<select value={newPriority ?? ""} disabled={busy} onChange={(event) => setNewPriority(event.target.value ? event.target.value as "high" | "low" : null)}><option value=""></option><option value="high">High</option><option value="low">Low</option></select></label>
               <label>Profile<select value={newProfileId} disabled={busy} onChange={(event) => setNewProfileId(event.target.value)}><option value="">Use queue profile</option>{(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
               <label className="board-checkbox-row"><input type="checkbox" checked={newAutoDone} disabled={busy} onChange={(event) => setNewAutoDone(event.target.checked)} /><span>Automatically move to Done</span></label>
-              <button type="submit" disabled={busy || !newTitle.trim()}>Create task</button>
+              <button type="submit" disabled={busy || newTaskImagesReading || !newTitle.trim()}>Create task</button>
             </form>}
             {editing && <>
               {!selected && <p role="alert">This task is no longer on the board. Your draft is preserved below.</p>}
@@ -1099,7 +1183,7 @@ function Board({ bot }: { bot: BotSummary }) {
                   <button type="button" disabled={busy || !selected} onClick={() => { if (window.confirm(`Delete "${selected?.title}"?`)) void mutate(`${taskUrl(editing.id)}${query}`, "DELETE").then((ok) => { if (ok) dismissTaskPanel(); }); }}>Delete task</button>
                   <button type="button" disabled={busy || !selected} onClick={() => void showTranscript(editing.id)}>View transcript</button>
                   {selected?.status === "review" && <button type="button" disabled={busy} onClick={() => {
-                    if ((editing.title !== selected.title || editing.description !== selected.description || editing.profileId !== (selected.profileId ?? "") || editing.autoDone !== selected.autoDone || !sameTags(editing.tags, selected.tags) || comment.trim()) &&
+                    if ((editing.title !== selected.title || editing.description !== selected.description || editing.profileId !== (selected.profileId ?? "") || editing.autoDone !== selected.autoDone || !sameTags(editing.tags, selected.tags) || comment.trim() || commentImages.length) &&
                         !window.confirm("Discard your task draft and comment?")) return;
                     const tasks = columnTasks(data.tasks, "review");
                     const next = tasks[tasks.findIndex((task) => task.id === selected.id) + 1];
@@ -1110,22 +1194,28 @@ function Board({ bot }: { bot: BotSummary }) {
                       setEditing({ id: next.id, title: next.title, description: next.description, profileId: next.profileId ?? "", tags: [...next.tags], autoDone: next.autoDone, priority: next.priority });
                       setTaskSetupExpanded(next.status === "ideas");
                       setComment("");
+                      setCommentImages([]);
                       setTranscript(null);
                     });
                   }}>Done and Next</button>}</div>
               </form>
               {transcript !== null && <pre className="board-transcript">{transcript || "No transcript yet."}</pre>}
               <h3>Comments</h3>
-              {!selected?.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{selected.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><BoardCommentBody body={item.body} botId={bot.id} /></li>)}</ul>}
+              {!selected?.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{selected.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><BoardCommentBody body={item.body} images={item.images} botId={bot.id} /></li>)}</ul>}
               <form className="board-form" onSubmit={(event) => {
                 event.preventDefault();
+                if (commentImagesReading) return;
                 const submitter = (event.nativeEvent as SubmitEvent).submitter;
                 const resubmit = submitter instanceof HTMLButtonElement && submitter.value === "resubmit";
-                void mutate(`${taskUrl(editing.id)}/comments${query}`, "POST", { body: comment, resubmit }).then((ok) => { if (ok) setComment(""); });
+                void mutate(`${taskUrl(editing.id)}/comments${query}`, "POST", { body: comment, images: imagePayload(commentImages), resubmit }).then((ok) => {
+                  if (ok) { setComment(""); setCommentImages([]); }
+                });
               }}>
-                <label>Add comment<textarea autoFocus={Boolean(selected && selected.status !== "ideas")} rows={3} disabled={busy} value={comment} onChange={(event) => setComment(event.target.value)} /></label>
-                <div className="board-actions"><button type="submit" disabled={busy || !selected || !comment.trim()}>Post comment</button>
-                  {selected?.status === "review" && <button type="submit" value="resubmit" disabled={busy || !comment.trim()}>Post comment and resubmit</button>}</div>
+                <BoardImageComposer images={commentImages} onChange={setCommentImages} disabled={busy} onError={setError} onReadingChange={setCommentImagesReading}>
+                  <label>Add comment<textarea autoFocus={Boolean(selected && selected.status !== "ideas")} rows={3} disabled={busy} value={comment} onChange={(event) => setComment(event.target.value)} /></label>
+                </BoardImageComposer>
+                <div className="board-actions"><button type="submit" disabled={busy || commentImagesReading || !selected || (!comment.trim() && !commentImages.length)}>Post comment</button>
+                    {selected?.status === "review" && <button type="submit" value="resubmit" disabled={busy || commentImagesReading || (!comment.trim() && !commentImages.length)}>Post comment and resubmit</button>}</div>
               </form>
             </>}
           </section>
@@ -4616,13 +4706,14 @@ function WorkspaceImage({ src, alt }: { src: string | undefined; alt: string }) 
   return <img src={src} alt={alt} onError={() => setFailed(true)} />;
 }
 
-export function BoardCommentBody({ body, botId }: { body: string; botId: number }) {
-  return <div className="board-comment-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+export function BoardCommentBody({ body, images = [], botId }: { body: string; images?: ImageAttachment[]; botId: number }) {
+  return <div className="board-comment-body">{body && <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
     img: ({ node: _node, src, alt }) => <WorkspaceImage
       src={src ? markdownImageUrl(src, "comment.md", "agent", botId) : undefined}
       alt={alt ?? ""}
     />,
-  }}>{body}</ReactMarkdown></div>;
+  }}>{body}</ReactMarkdown>}{images.length > 0 && <div className="board-comment-attachments">{images.map((image, index) =>
+    <img key={index} src={`data:${image.mimeType};base64,${image.data}`} alt={`Attached image ${index + 1}`} />)}</div>}</div>;
 }
 
 export function Message({ role, content, images = [], bot, action, children }: { role: "user" | "assistant"; content: string; images?: ImageAttachment[]; bot?: BotSummary; action?: React.ReactNode; children?: React.ReactNode }) {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { configure, type ConversationId, type Harness } from "@earendil-works/pi-durable";
+import type { ImageAttachment } from "../shared/protocol.js";
 import { BoardStore, type BoardProfile, type BoardTask } from "./board-store.js";
 import { type BotStore } from "./bots.js";
 import { ChatMetadataStore } from "./chat-metadata.js";
@@ -110,9 +111,9 @@ export class BoardManager {
     return result;
   }
 
-  comment(botId: number, id: string, body: unknown, resubmit: unknown): BoardTask {
+  comment(botId: number, id: string, body: unknown, resubmit: unknown, images?: unknown): BoardTask {
     if (resubmit !== undefined && typeof resubmit !== "boolean") throw new Error("Resubmit must be true or false");
-    const result = this.store.userComment(botId, id, body, resubmit === true);
+    const result = this.store.userComment(botId, id, body, resubmit === true, images);
     this.kick();
     return result;
   }
@@ -154,7 +155,8 @@ export class BoardManager {
       extensions: effective.codeModeEnabled ? null : { remove: [codeModeExtensionFor(this.harness)] },
       instructions: `${await botInstructions(bot, this.dataDir, this.bots)}\n\n# Board instructions\n${this.store.instructions(bot.id)}`,
     }), context);
-    const comments = task.comments.map((comment) => `[${comment.author}] ${comment.body}`).join("\n\n");
+    const comments = task.comments.map((comment) =>
+      `[${comment.author}] ${comment.body}${comment.images.length ? `\n[${comment.images.length} image attachment(s)]` : ""}`).join("\n\n");
     const prompt = `Work on this Teacup board task. Investigate missing context, but ask for clarification if needed.
 Task ID: ${task.id}
 Title: ${task.title}
@@ -179,7 +181,9 @@ Use valid single-line JSON. Your summary will be posted as a task comment. Do no
     const queue = this.store.queue();
     let continuation = 0;
     let timeouts = 0;
-    let input = prompt;
+    let input: string | Array<{ type: "text"; text: string } | ImageAttachment> = task.comments.some((comment) => comment.images.length)
+      ? [{ type: "text", text: prompt }, ...task.comments.flatMap((comment) => comment.images)]
+      : prompt;
     for (;;) {
       if (active.stopRequested || this.closing) {
         this.store.setRun(bot.id, task.id, "interrupted", "Stopped by user or server shutdown.");

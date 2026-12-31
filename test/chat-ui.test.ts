@@ -27,7 +27,9 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
     { id: "idea-task", botId: 2, title: "Idea task", description: "", tags: [], status: "ideas", position: 1, runState: "idle", error: null, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", comments: [], runChatId: null, profileId: null, autoDone: false, priority: null },
     { id: "review-task", botId: 2, title: "Review task", description: "", tags: [], status: "review", position: 1, runState: "idle", error: null, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", comments: [], runChatId: null, profileId: null, autoDone: false, priority: null },
   ];
+  const imageData = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=";
   const pinChanges: boolean[] = [];
+  const boardComments: unknown[] = [];
   let fileContentRequests = 0;
   page.setDefaultTimeout(5000);
   page.on("pageerror", (error) => console.error("Browser error:", error));
@@ -37,12 +39,15 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
       boardCreations.push(route.request().postDataJSON());
       boardCreationBots.push(url.searchParams.get("bot") ?? "");
     }
+    if (/^\/api\/board\/tasks\/[^/]+\/comments$/.test(url.pathname) && route.request().method() === "POST") {
+      boardComments.push(route.request().postDataJSON());
+    }
     if (url.pathname === "/api/files/content") fileContentRequests++;
     if (url.pathname === "/api/files/image") {
       await route.fulfill({
         status: 200,
         contentType: "image/png",
-        body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=", "base64"),
+        body: Buffer.from(imageData, "base64"),
       });
       return;
     }
@@ -159,12 +164,40 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   const taskSetup = taskDialog.locator(".board-task-setup");
   assert.equal(await taskSetup.getAttribute("open"), null);
   assert.equal(await taskDialog.getByLabel("Add comment").evaluate((input) => document.activeElement === input), true);
-  assert.equal(await taskDialog.evaluate((panel) => panel.getBoundingClientRect().width), 600);
+  assert.ok(Math.abs((await taskDialog.evaluate((panel) => panel.getBoundingClientRect().width)) - 600) < 0.1);
   await taskSetup.locator("summary").click();
   assert.equal(await taskSetup.getAttribute("open"), "");
+  await taskDialog.getByLabel("Add comment").evaluate((textarea, encoded) => {
+    const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], "pasted.png", { type: "image/png" }));
+    textarea.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }));
+  }, imageData);
+  await taskDialog.getByRole("button", { name: "Remove pasted.png" }).waitFor();
+  await taskDialog.getByRole("button", { name: "Post comment", exact: true }).click();
+  assert.deepEqual((boardComments[0] as { images: Array<{ data: string }> }).images.map((image) => image.data), [imageData]);
   await taskDialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Idea task", exact: true }).click();
   assert.equal(await page.getByRole("dialog", { name: "Task details" }).locator(".board-task-setup").getAttribute("open"), "");
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  const newTaskDialog = page.getByRole("dialog", { name: "New task" });
+  const composer = newTaskDialog.locator(".board-image-composer");
+  await composer.evaluate((element, encoded) => {
+    const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], "dropped.png", { type: "image/png" }));
+    element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+  }, imageData);
+  await newTaskDialog.getByRole("button", { name: "Remove dropped.png" }).waitFor();
+  assert.equal(await composer.locator(".board-image-thumbnail").evaluate((element) => element.getBoundingClientRect().width), 40);
+  await newTaskDialog.getByRole("button", { name: "Remove dropped.png" }).click();
+  await composer.locator("input[type=file]").setInputFiles({
+    name: "created.png", mimeType: "image/png", buffer: Buffer.from(imageData, "base64"),
+  });
+  await newTaskDialog.getByLabel("Title").fill("Task with image");
+  await newTaskDialog.getByRole("button", { name: "Create task" }).click();
+  assert.deepEqual((boardCreations[2] as { images: Array<{ data: string }> }).images.map((image) => image.data), [imageData]);
   await page.goto(`${base}/other?chat=20`, { waitUntil: "commit" });
   await page.getByRole("button", { name: "Earlier chat" }).waitFor();
   const desktopHeaderOrder = await page.locator(".chat-header").evaluate((header) => [

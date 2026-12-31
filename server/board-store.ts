@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ModelSettings } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type ImageAttachment, type ModelSettings } from "../shared/protocol.js";
+import { imageMimeType } from "./files.js";
 
 export const boardStatuses = ["ideas", "staging", "runnable", "review", "done"] as const;
 export type BoardStatus = typeof boardStatuses[number];
@@ -26,7 +27,7 @@ export interface BoardTask {
   updatedAt: string; runChatId: number | null; revision: number; profileId: string | null;
   autoDone: boolean; priority: TaskPriority;
   tags: string[];
-  comments: Array<{ id: string; author: string; body: string; createdAt: string }>;
+  comments: Array<{ id: string; author: string; body: string; createdAt: string; images: ImageAttachment[] }>;
 }
 
 export interface QueueSettings {
@@ -79,6 +80,27 @@ function priority(value: unknown): TaskPriority {
   throw new Error("Priority must be high, low, or unset");
 }
 
+function images(value: unknown): ImageAttachment[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_IMAGES) throw new Error(`A comment can have up to ${MAX_IMAGES} images`);
+  let totalBytes = 0;
+  return value.map((value) => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("Invalid image attachment");
+    const image = value as Record<string, unknown>;
+    if (image.type !== "image" || typeof image.mimeType !== "string"
+      || !IMAGE_TYPES.some((type) => type === image.mimeType) || typeof image.data !== "string"
+      || image.data.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 || /[^A-Za-z0-9+/=]/.test(image.data)) {
+      throw new Error("Invalid image attachment");
+    }
+    const bytes = Buffer.from(image.data, "base64");
+    if (!bytes.length || bytes.length > MAX_IMAGE_BYTES || bytes.toString("base64") !== image.data
+      || imageMimeType(bytes) !== image.mimeType) throw new Error("Invalid image attachment");
+    totalBytes += bytes.length;
+    if (totalBytes > MAX_IMAGE_BYTES) throw new Error(`Images are limited to ${MAX_IMAGE_BYTES / (1024 * 1024)} MiB total`);
+    return { type: "image", mimeType: image.mimeType, data: image.data };
+  });
+}
+
 export class BoardStore {
   private readonly db: DatabaseSync;
 
@@ -95,7 +117,8 @@ export class BoardStore {
       );
       CREATE INDEX IF NOT EXISTS tasks_bot ON tasks(bot_id, status, position);
       CREATE TABLE IF NOT EXISTS task_comments (
-        id TEXT PRIMARY KEY, task_id TEXT NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL,
+        images TEXT NOT NULL DEFAULT '[]'
       );
       CREATE INDEX IF NOT EXISTS task_comments_task ON task_comments(task_id, created_at);
       CREATE TABLE IF NOT EXISTS board_instructions (bot_id INTEGER PRIMARY KEY, instructions TEXT NOT NULL);
@@ -119,11 +142,14 @@ export class BoardStore {
     if (!columns.some((column) => column.name === "profile_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN profile_id TEXT");
     if (!columns.some((column) => column.name === "auto_done")) this.db.exec("ALTER TABLE tasks ADD COLUMN auto_done INTEGER NOT NULL DEFAULT 0");
     if (!columns.some((column) => column.name === "priority")) this.db.exec("ALTER TABLE tasks ADD COLUMN priority TEXT");
+    const commentColumns = this.db.prepare("PRAGMA table_info(task_comments)").all() as Array<{ name: string }>;
+    if (!commentColumns.some((column) => column.name === "images")) this.db.exec("ALTER TABLE task_comments ADD COLUMN images TEXT NOT NULL DEFAULT '[]'");
   }
 
   private fromRow(row: TaskRow): BoardTask {
-    const comments = this.db.prepare("SELECT id, author, body, created_at AS createdAt FROM task_comments WHERE task_id = ? ORDER BY rowid")
-      .all(row.id) as unknown as BoardTask["comments"];
+    const comments = (this.db.prepare("SELECT id, author, body, created_at AS createdAt, images FROM task_comments WHERE task_id = ? ORDER BY rowid")
+      .all(row.id) as unknown as Array<Omit<BoardTask["comments"][number], "images"> & { images: string }>)
+      .map((comment) => ({ ...comment, images: JSON.parse(comment.images) as ImageAttachment[] }));
     const tags = (this.db.prepare("SELECT tag FROM task_tags WHERE task_id = ? ORDER BY tag COLLATE NOCASE")
       .all(row.id) as unknown as Array<{ tag: string }>).map((item) => item.tag);
     return {
@@ -161,12 +187,17 @@ export class BoardStore {
     const shouldAutoDone = input.autoDone === undefined ? false : autoDone(input.autoDone);
     const taskPriority = input.priority === undefined ? null : priority(input.priority);
     const taskTags = input.tags === undefined ? [] : tags(input.tags);
+    const taskImages = images(input.images);
     const now = new Date().toISOString();
     const row = this.db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS position FROM tasks WHERE bot_id = ? AND status = ?")
       .get(botId, column) as { position: number };
     this.db.prepare("INSERT INTO tasks (id, bot_id, title, description, status, position, created_at, updated_at, profile_id, auto_done, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(id, botId, title, description, column, row.position, now, now, profileId, shouldAutoDone ? 1 : 0, taskPriority);
     this.replaceTags(id, taskTags);
+    if (taskImages.length) {
+      this.db.prepare("INSERT INTO task_comments (id, task_id, author, body, created_at, images) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(randomUUID(), id, "user", "", now, JSON.stringify(taskImages));
+    }
     return this.get(botId, id);
   }
 
@@ -217,22 +248,26 @@ export class BoardStore {
     return this.get(botId, id);
   }
 
-  comment(botId: number, id: string, body: unknown, author = "user"): BoardTask {
+  comment(botId: number, id: string, body: unknown, author = "user", imageValue?: unknown): BoardTask {
     this.get(botId, id);
-    const content = text(body, "Comment", 100000, true);
-    this.db.prepare("INSERT INTO task_comments VALUES (?, ?, ?, ?, ?)").run(randomUUID(), id, author, content, new Date().toISOString());
+    const attachments = images(imageValue);
+    const content = text(body ?? "", "Comment", 100000, attachments.length === 0);
+    this.db.prepare("INSERT INTO task_comments (id, task_id, author, body, created_at, images) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(randomUUID(), id, author, content, new Date().toISOString(), JSON.stringify(attachments));
     return this.get(botId, id);
   }
 
-  userComment(botId: number, id: string, body: unknown, resubmit: boolean): BoardTask {
+  userComment(botId: number, id: string, body: unknown, resubmit: boolean, imageValue?: unknown): BoardTask {
     const task = this.get(botId, id);
-    const content = text(body, "Comment", 100000, true);
+    const attachments = images(imageValue);
+    const content = text(body ?? "", "Comment", 100000, attachments.length === 0);
     if (resubmit && task.status !== "review") throw new Error("Only review tasks can be resubmitted");
     if (resubmit && task.runState === "running") throw new Error("Stop the task before moving it");
     const now = new Date().toISOString();
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db.prepare("INSERT INTO task_comments VALUES (?, ?, ?, ?, ?)").run(randomUUID(), id, "user", content, now);
+      this.db.prepare("INSERT INTO task_comments (id, task_id, author, body, created_at, images) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(randomUUID(), id, "user", content, now, JSON.stringify(attachments));
       if (resubmit) {
         this.db.prepare(`UPDATE tasks SET status = 'runnable', run_state = 'idle', error = NULL, updated_at = ?,
           position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE bot_id = ? AND status = 'runnable') WHERE id = ?`)

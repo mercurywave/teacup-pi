@@ -240,6 +240,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
     });
   });
   app.use("/api/sessions/:id/messages", express.json({ limit: "8mb" }));
+  app.use("/api/board/tasks", express.json({ limit: "8mb" }));
   app.use("/api/git-credentials", express.json({ limit: "128kb" }), (error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const tooLarge = typeof error === "object" && error !== null && "type" in error && error.type === "entity.too.large";
     res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? "Request is too large" : "Invalid request body" });
@@ -755,7 +756,7 @@ export function createApp(harness: Harness, staticDir: string, options: {
     return { id: conversation.id, botId: bot.id };
   }));
   app.post("/api/board/tasks/:id/comments", boardOperation((req, bot) =>
-    options.board!.comment(bot.id, boardId(req), record(req.body).body, record(req.body).resubmit)));
+    options.board!.comment(bot.id, boardId(req), record(req.body).body, record(req.body).resubmit, record(req.body).images)));
   app.post("/api/board/actions", boardOperation((req, bot) =>
     options.board!.bulkAction(bot.id, record(req.body).action)));
   app.post("/api/board/tasks/:id/stop", boardOperation((req, bot) => options.board!.stop(bot.id, boardId(req))));

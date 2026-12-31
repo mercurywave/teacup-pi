@@ -89,9 +89,11 @@ test("renders Markdown images in board comments from the task bot workspace", ()
   const html = renderToStaticMarkup(createElement(BoardCommentBody, {
     botId: 12,
     body: "See ![Screenshot](./screenshots/result.png) and ![Remote](https://example.com/image.png).",
+    images: [{ type: "image", mimeType: "image/png", data: "dGVzdA==" }],
   }));
   assert.match(html, /src="\/api\/files\/image\?path=screenshots%2Fresult\.png&amp;bot=12"/);
   assert.match(html, /src="https:\/\/example\.com\/image\.png"/);
+  assert.match(html, /src="data:image\/png;base64,dGVzdA=="/);
   const outside = renderToStaticMarkup(createElement(BoardCommentBody, { botId: 12, body: "![Outside](../outside.png)" }));
   assert.match(outside, /Image unavailable: Outside/);
 });

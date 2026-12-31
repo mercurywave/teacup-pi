@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { test } from "node:test";
@@ -13,6 +13,8 @@ const exec = promisify(execFile);
 test("board CLI sends bot-scoped requests and reports errors", { timeout: 60_000 }, async (t) => {
   const dataDir = path.resolve(`board-cli-test-${randomUUID()}`);
   await mkdir(path.join(dataDir, "config"), { recursive: true });
+  const imageData = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=", "base64");
+  await writeFile(path.join(dataDir, "task.png"), imageData);
   const requests: unknown[] = [];
   const server = createServer(async (req, res) => {
     let body = "";
@@ -44,6 +46,10 @@ test("board CLI sends bot-scoped requests and reports errors", { timeout: 60_000
     [["list"], { action: "list" }],
     [["create", "Title", "Description", "staging"], { action: "create", title: "Title", description: "Description", status: "staging" }],
     [["create", "Tagged", "Description", "ideas", '["bug","backend"]'], { action: "create", title: "Tagged", description: "Description", status: "ideas", tags: ["bug", "backend"] }],
+    [["create", "With image", "", "ideas", "[]", "unset", JSON.stringify([path.relative(process.cwd(), path.join(dataDir, "task.png"))])], {
+      action: "create", title: "With image", description: "", status: "ideas", tags: [], priority: null,
+      images: [{ type: "image", mimeType: "image/png", data: imageData.toString("base64") }],
+    }],
     [["update", id, '{"title":"New","position":1.5}'], { action: "update", id, patch: { title: "New", position: 1.5 } }],
     [["transfer", id, "Helper Bot"], { action: "transfer", id, botName: "Helper Bot" }],
   ];

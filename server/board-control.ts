@@ -34,7 +34,7 @@ export async function openBoardControl(dataDir: string, manager: BoardManager, b
       let body = "";
       for await (const chunk of req) {
         body += String(chunk);
-        if (body.length > 512000) throw new Error("Control request too large");
+        if (body.length > 8 * 1024 * 1024) throw new Error("Control request too large");
       }
       const input = object(JSON.parse(body));
       if (typeof input.botId !== "number" || !Number.isSafeInteger(input.botId) || !bots.get(input.botId)) throw new Error("Bot not found");

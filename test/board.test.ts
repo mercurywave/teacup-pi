@@ -197,6 +197,27 @@ test("user comments resume only tasks needing input and resubmission is atomic",
   assert.equal(store.next([waiting.id])?.id, review.id);
 });
 
+test("task and comment images persist as user attachments", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-images-"));
+  let store = new BoardStore(dataDir);
+  t.after(async () => { store.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const image = {
+    type: "image" as const,
+    mimeType: "image/png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=",
+  };
+  const task = store.create(1, { title: "Image task", images: [image] });
+  assert.equal(task.comments[0].author, "user");
+  assert.deepEqual(task.comments[0].images, [image]);
+  assert.deepEqual(store.userComment(1, task.id, "", false, [image]).comments[1].images, [image]);
+  assert.throws(() => store.userComment(1, task.id, "", false), /Comment/);
+  assert.throws(() => store.create(1, { title: "Invalid image", images: [{ ...image, mimeType: "image/jpeg" }] }), /Invalid image/);
+
+  store.close();
+  store = new BoardStore(dataDir);
+  assert.deepEqual(store.get(1, task.id).comments.map((comment) => comment.images), [[image], [image]]);
+});
+
 test("bulk board actions are ordered, bot-scoped, and leave running tasks alone", async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "teacup-board-bulk-"));
   const store = new BoardStore(dataDir);
@@ -282,7 +303,12 @@ test("global queue pauses across bots and continues an incomplete task in the sa
     await rm(dataDir, { recursive: true, force: true });
   });
   board.store.setQueue({ paused: true });
-  const first = board.store.create(firstBot.id, { title: "First task", status: "runnable", profileId: taskProfile.id });
+  const taskImage = {
+    type: "image",
+    mimeType: "image/png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=",
+  };
+  const first = board.store.create(firstBot.id, { title: "First task", status: "runnable", profileId: taskProfile.id, images: [taskImage] });
   const second = board.store.create(secondBot.id, { title: "Second task", status: "runnable" });
   await board.start();
   await new Promise((resolve) => setTimeout(resolve, 100));
@@ -298,6 +324,7 @@ test("global queue pauses across bots and continues an incomplete task in the sa
   assert.equal(requests, 3);
   assert.equal(maxActive, 1);
   assert.equal(JSON.parse(bodies[0]).model, "task-model");
+  assert.ok(bodies[0].includes(taskImage.data));
   assert.equal(JSON.parse(bodies[0]).reasoning_effort, "low");
   assert.match(bodies[0], /do not call teacup-board comment, update, or move/);
   assert.match(bodies[0], /Your summary will be posted as a task comment/);
@@ -306,7 +333,8 @@ test("global queue pauses across bots and continues an incomplete task in the sa
   assert.equal(JSON.parse(bodies[2]).model, "mock");
   assert.match(bodies[1], /Still working/);
   const completed = board.store.get(firstBot.id, first.id);
-  assert.equal(completed.comments[0].body, "Finished and checked. ![Screenshot](./screenshots/result.png)");
+  assert.deepEqual(completed.comments[0].images, [taskImage]);
+  assert.equal(completed.comments[1].body, "Finished and checked. ![Screenshot](./screenshots/result.png)");
   assert.ok(completed.runChatId);
   const metadata = new ChatMetadataStore(dataDir);
   try { assert.equal(metadata.get(completed.runChatId)?.isTask, true); } finally { metadata.close(); }
@@ -452,9 +480,12 @@ test("the board HTTP and CLI control surfaces share bot-scoped tasks and hide ta
   assert.equal(board.store.get(opened.bot.id, task.id).profileId, null);
   board.store.setRun(opened.bot.id, task.id, "needs_input", "Question");
   const comment = await fetch(`${base}/api/board/tasks/${task.id}/comments?bot=${opened.bot.id}`, {
-    method: "POST", headers, body: JSON.stringify({ body: "Answer" }),
+    method: "POST", headers, body: JSON.stringify({
+      body: "", images: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=" }],
+    }),
   });
   assert.equal(comment.status, 200);
+  assert.equal(board.store.get(opened.bot.id, task.id).comments.at(-1)?.images.length, 1);
   assert.equal(board.store.get(opened.bot.id, task.id).runState, "idle");
   const review = board.store.create(opened.bot.id, { title: "Review", status: "review" });
   const resubmitted = await fetch(`${base}/api/board/tasks/${review.id}/comments?bot=${opened.bot.id}`, {
