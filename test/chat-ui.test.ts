@@ -196,9 +196,9 @@ test("bot settings manage profiles that the board can select", { skip: !browserP
   ];
   const tasks = Array.from({ length: 20 }, (_, index) => ({
     id: `task-${index}`, botId: 1, title: `Task ${index}`, description: "Long board task",
-    status: "done", position: index + 1, runState: "idle", error: null,
+    status: index === 0 ? "ideas" : "done", position: index + 1, runState: "idle", error: null,
     createdAt: "2026-12-25T00:00:00.000Z", updatedAt: "2026-12-25T00:00:00.000Z",
-    comments: [], runChatId: null, profileId: null, tags: [],
+    comments: [], runChatId: null, profileId: null, tags: index === 0 ? ["longtag".repeat(40)] : [], autoDone: false, priority: null,
   }));
   let queueProfileId: string | null = null;
   await page.route("**/api/**", async (route) => {
@@ -302,6 +302,16 @@ test("bot settings manage profiles that the board can select", { skip: !browserP
     horizontalOverflow: columns.scrollWidth > columns.clientWidth,
   }));
   assert.deepEqual(mobileBoard, { display: "flex", direction: "column", columnCount: 5, statusLinkCount: 5, horizontalOverflow: false });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.getByRole("button", { name: "Task 0", exact: true }).click();
+  const mobileTaskPanel = await page.locator(".board-task-panel").evaluate((panel) => ({
+    width: Math.round(panel.getBoundingClientRect().width),
+    viewportWidth: window.innerWidth,
+    horizontalOverflow: panel.scrollWidth > panel.clientWidth,
+  }));
+  assert.deepEqual(mobileTaskPanel, { width: 320, viewportWidth: 320, horizontalOverflow: false });
+  await page.locator(".board-task-panel").getByRole("button", { name: "Close" }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
   const select = page.getByLabel("Default queue profile for Bot");
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
