@@ -1213,6 +1213,37 @@ function CopyPathButton({ path, label = "Copy path" }: { path: string; label?: s
   </button>;
 }
 
+interface PageHeaderBreadcrumb {
+  label: string;
+  href?: string;
+  onClick?: () => void;
+}
+
+function PageHeader({ title, breadcrumbs, leading, summary, actions, className = "" }: {
+  title?: React.ReactNode;
+  breadcrumbs?: readonly PageHeaderBreadcrumb[];
+  leading?: React.ReactNode;
+  summary?: React.ReactNode;
+  actions?: React.ReactNode;
+  className?: string;
+}) {
+  return <header className={`page-header${className ? ` ${className}` : ""}`}>
+    {leading}
+    <div className="page-header-content">
+      {breadcrumbs?.length ? <nav className="page-header-breadcrumbs" aria-label="Breadcrumb">
+        <ol>{breadcrumbs.map((crumb, index) => <li key={`${crumb.label}-${index}`}>
+          {index > 0 && <span className="page-header-separator" aria-hidden="true">/</span>}
+          {crumb.href && index < breadcrumbs.length - 1
+            ? <NavLink to={crumb.href} className="page-header-crumb" onClick={crumb.onClick}>{crumb.label}</NavLink>
+            : <span className="page-header-crumb" aria-current="page">{crumb.label}</span>}
+        </li>)}</ol>
+      </nav> : <strong className="page-header-title">{title}</strong>}
+      {summary && <div className="page-header-summary">{summary}</div>}
+    </div>
+    {actions && <div className="page-header-actions">{actions}</div>}
+  </header>;
+}
+
 /**
  * Joins a workspace root and one of the relative paths the server lists. The separator is taken from
  * the root the server sent, so a Windows root does not end up with a POSIX join in the middle.
@@ -3313,8 +3344,24 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           return next;
         })}
         onOpenFile={previewFile}
-        onBackToTree={() => navigate(routeHref({ page: "files", botSlug: route.botSlug, chat: null, plugin: null, fileScope, filePath: null }))}
-        onRetry={() => void loadFiles()}
+        onBackToTree={(directory) => {
+          if (directory) {
+            setExpandedDirectories((current) => {
+              const next = new Set(current);
+              let path = "";
+              for (const part of directory.split("/")) {
+                path = path ? `${path}/${part}` : part;
+                next.add(path);
+              }
+              return next;
+            });
+          }
+          navigate(routeHref({ page: "files", botSlug: route.botSlug, chat: null, plugin: null, fileScope, filePath: null }));
+        }}
+        onRetry={() => {
+          if (route.filePath !== null) void openFileAt(route.filePath);
+          else void loadFiles();
+        }}
         onDropFiles={(files) => void uploadFiles(files)}
         uploading={uploadCount > 0}
         uploadError={uploadError}
@@ -3323,7 +3370,6 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
         workspacePath={fileTree?.directory ?? null}
         fileLoading={fileContentLoading}
         fileError={fileContentError}
-        onBack={() => navigate(botHref(botSlug))}
       />}
       {page === "plugin" && <main className="main plugin-main">
         <header>
@@ -4027,7 +4073,7 @@ function SoulEditor({ botId }: { botId: number }) {
  * expansion is local state. Selecting a file swaps the listing for a preview in place, keeping the
  * tree mounted behind the back button so the user does not lose their place.
  */
-function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, onDropFiles, uploading, uploadError, file, filePath, workspacePath, fileLoading, fileError, onBack }: {
+function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, onDropFiles, uploading, uploadError, file, filePath, workspacePath, fileLoading, fileError }: {
   scope: FileScope;
   botName?: string;
   /** The bot whose page this is, so the back link stays under it. */
@@ -4038,7 +4084,7 @@ function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded,
   expanded: Set<string>;
   onToggleDirectory: (path: string) => void;
   onOpenFile: (path: string) => void;
-  onBackToTree: () => void;
+  onBackToTree: (directory?: string) => void;
   onRetry: () => void;
   /** Uploads the dropped files into the workspace this page shows. */
   onDropFiles: (files: File[]) => void;
@@ -4051,7 +4097,6 @@ function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded,
   workspacePath: string | null;
   fileLoading: boolean;
   fileError: string;
-  onBack: () => void;
 }) {
   const title = scope === "shared" ? "Shared workspace" : `${botName ?? "Agent"} workspace`;
   const nodes = tree ? buildFileTree(tree.entries) : [];
@@ -4059,6 +4104,30 @@ function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded,
   // there is nothing to copy against, so the buttons stay out of the rows.
   const root = tree?.directory ?? (file?.path ? workspacePath : null);
   const absolutePath = (relative: string) => root === null ? relative : joinWorkspacePath(root, relative);
+  const previewing = filePath !== null || fileLoading || fileError !== "";
+  const previewed = file?.path ?? filePath;
+  const browserHref = routeHref({ page: "files", botSlug: botSlug ?? null, chat: null, plugin: null, fileScope: scope, filePath: null });
+  const breadcrumbs: PageHeaderBreadcrumb[] = [{
+    label: title,
+    ...(previewing ? { href: browserHref, onClick: () => onBackToTree("") } : {}),
+  }];
+  if (previewing && previewed !== null) {
+    const parts = previewed.split("/");
+    let directory = "";
+    for (const part of parts.slice(0, -1)) {
+      directory = directory ? `${directory}/${part}` : part;
+      const path = directory;
+      breadcrumbs.push({
+        label: part,
+        href: browserHref,
+        onClick: () => onBackToTree(path),
+      });
+    }
+    breadcrumbs.push({ label: parts[parts.length - 1] ?? previewed });
+  }
+  const copyTarget = previewing
+    ? previewed === null ? null : absolutePath(previewed)
+    : root;
   // Drop handling lives on the page rather than the rows, so a drop anywhere — including on a file
   // or the empty note — uploads into this workspace. The counter keeps the highlight correct when
   // several drag events leave and re-enter the window.
@@ -4110,23 +4179,23 @@ function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded,
   });
 
   return <main className={`main files-main${dragActive ? " files-drop-active" : ""}`} {...dropZoneProps}>
-    <header>
-      <NavLink to={botHref(botSlug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
-      <strong>{filePath !== null || fileLoading || fileError ? filePath ?? "File" : title}</strong>
-    </header>
+    <PageHeader
+      leading={<NavLink to={botHref(botSlug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>}
+      breadcrumbs={breadcrumbs}
+      summary={file ? `${formatSize(file.size)} · modified ${new Date(file.modifiedAt).toLocaleString()}` : undefined}
+      actions={<>
+        <button type="button" className="page-header-action" title="Refresh files" aria-label="Refresh files"
+          onClick={onRetry} disabled={loading || fileLoading}><RotateCcw size={15} /><span>Refresh</span></button>
+        {copyTarget !== null && <CopyPathButton path={copyTarget} label={previewing ? "Copy file path" : "Copy workspace path"} />}
+      </>}
+    />
     <div className="files-page">
-      {/* The header already names the workspace and the file being previewed, so the page leads with
-          the listing itself rather than repeating either above it. */}
-      {file !== null || fileLoading || fileError ? <FilePreview file={file} path={filePath} workspacePath={root} loading={fileLoading} error={fileError} onBack={onBackToTree} /> : <>
+      {previewing ? <FilePreview file={file} loading={fileLoading} error={fileError} /> : <>
         {error && <div className="error" role="alert">{error}</div>}
         {uploadError && <div className="error" role="alert">{uploadError}</div>}
         {uploading && <p className="muted" role="status">Uploading…</p>}
         {loading ? <p className="muted">Loading files…</p> : !tree ? <button className="primary" onClick={onRetry}>Retry</button> :
           tree.entries.length ? <>
-            <div className="file-tree-meta">
-              <span className="file-tree-directory"><code>{tree.directory}</code><CopyPathButton path={tree.directory} label="Copy workspace path" /></span>
-              <button type="button" onClick={onRetry} disabled={loading}>Refresh</button>
-            </div>
             <ul className="file-tree">{renderNodes(nodes, 0)}</ul>
             {tree.truncated && <p className="muted">This listing stopped early; the workspace is larger than the browser will walk.</p>}
           </> : <p className="muted">This workspace is empty. Drop files or folders here to upload them.</p>}
@@ -4137,19 +4206,8 @@ function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded,
 }
 
 /** A file rendered as text. Nothing is editable here; a clipped file says so rather than looking whole. */
-function FilePreview({ file, path, workspacePath, loading, error, onBack }: { file: FileContent | null; path: string | null; workspacePath: string | null; loading: boolean; error: string; onBack: () => void }) {
-  // While a file is loading the header already shows the path it is fetching, so the copy button is
-  // offered then too rather than appearing only once the content lands.
-  const previewed = file?.path ?? path;
-  const absolute = previewed === null || workspacePath === null ? null : joinWorkspacePath(workspacePath, previewed);
+function FilePreview({ file, loading, error }: { file: FileContent | null; loading: boolean; error: string }) {
   return <>
-    <div className="file-preview-heading">
-      <button type="button" className="file-back" onClick={onBack}><ArrowLeft size={14} /><span>Back to files</span></button>
-      {previewed !== null && <span className="file-preview-meta">
-        <span className="file-preview-path"><code>{previewed}</code>{absolute !== null && <CopyPathButton path={absolute} label="Copy file path" />}</span>
-        {file && <small>{formatSize(file.size)} · modified {new Date(file.modifiedAt).toLocaleString()}</small>}
-      </span>}
-    </div>
     {error && <div className="error" role="alert">{error}</div>}
     {loading ? <p className="muted">Loading file…</p> : file && <pre className="file-preview">{file.content}</pre>}
     {file?.truncated && <p className="muted">Only the first {formatSize(file.size)} of this file is shown.</p>}

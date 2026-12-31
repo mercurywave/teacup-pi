@@ -2439,6 +2439,111 @@ header strong {
     gap: 8px
 }
 
+header.page-header {
+    gap: 12px;
+    min-width: 0
+}
+
+.page-header-content {
+    flex: 1;
+    min-width: 0
+}
+
+.page-header-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap
+}
+
+.page-header-breadcrumbs {
+    min-width: 0;
+    overflow: hidden
+}
+
+.page-header-breadcrumbs ol {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none
+}
+
+.page-header-breadcrumbs li {
+    display: flex;
+    align-items: center;
+    min-width: 0
+}
+
+.page-header-separator {
+    flex: none;
+    margin: 0 8px;
+    color: #a6a99f
+}
+
+.page-header-crumb {
+    display: block;
+    max-width: min(32vw, 240px);
+    overflow: hidden;
+    color: #302f2a;
+    text-overflow: ellipsis;
+    text-decoration: none;
+    white-space: nowrap
+}
+
+a.page-header-crumb:hover {
+    color: #3f5b48;
+    text-decoration: underline
+}
+
+span.page-header-crumb {
+    font-size: 15px;
+    font-weight: 700
+}
+
+.page-header-summary {
+    margin-top: 3px;
+    color: #9a9d93;
+    font-size: 11px;
+    line-height: 1.2
+}
+
+.page-header-actions {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 6px
+}
+
+.page-header-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 5px 9px;
+    border: 1px solid #e4e3db;
+    border-radius: 7px;
+    background: white;
+    color: #3f5b48;
+    font-size: 12px;
+    white-space: nowrap
+}
+
+.page-header-actions .file-copy {
+    min-height: 34px;
+    margin: 0;
+    padding: 5px 9px;
+    border-color: #e4e3db;
+    background: white;
+    color: #3f5b48
+}
+
+.page-header-actions .file-copy span {
+    display: inline;
+    font-size: 12px
+}
+
 .chat-header-left {
     display: flex;
     align-items: center;
@@ -3521,36 +3626,6 @@ a.theme-toggle {
     margin: 15px 0
 }
 
-.file-tree-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin: 0 0 12px;
-    font-size: 12px;
-    color: #74776d
-}
-
-.file-tree-meta code {
-    overflow-wrap: anywhere
-}
-
-.file-tree-meta button,
-.file-back {
-    border: 1px solid #e4e3db;
-    background: white;
-    border-radius: 7px;
-    padding: 5px 10px;
-    font-size: 12px;
-    color: #3f5b48;
-    cursor: pointer
-}
-
-.file-tree-meta button:disabled {
-    opacity: .5;
-    cursor: default
-}
-
 .file-tree,
 .file-children {
     list-style: none;
@@ -3666,21 +3741,6 @@ a.theme-toggle {
     color: #8c4a34
 }
 
-/* The workspace root above the listing, with its own copy control beside the path. */
-.file-tree-directory {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0
-}
-
-.file-preview-path {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0
-}
-
 /* The workspace page is a drop target: dragging files over it tints the page and shows an overlay
    naming what a drop will do. The overlay never takes pointer events, so the drop always reaches
    the page underneath. */
@@ -3704,37 +3764,6 @@ a.theme-toggle {
     font-size: 14px;
     pointer-events: none;
     z-index: 20
-}
-
-.file-preview-heading {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-    margin: 0 0 16px
-}
-
-.file-back {
-    display: flex;
-    align-items: center;
-    gap: 6px
-}
-
-.file-preview-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0
-}
-
-.file-preview-meta code {
-    font-size: 12px;
-    overflow-wrap: anywhere
-}
-
-.file-preview-meta small {
-    color: #9a9d93;
-    font-size: 11px
 }
 
 .file-preview {
@@ -4209,13 +4238,20 @@ a.theme-toggle {
 }
 
 :root[data-theme="dark"] .files-page p,
-:root[data-theme="dark"] .file-tree-meta,
-:root[data-theme="dark"] .file-preview-meta small {
+:root[data-theme="dark"] .page-header-summary {
     color: #aaaFA4
 }
 
-:root[data-theme="dark"] .file-tree-meta button,
-:root[data-theme="dark"] .file-back {
+:root[data-theme="dark"] .page-header-crumb {
+    color: #dddeda
+}
+
+:root[data-theme="dark"] .page-header-separator {
+    color: #777e72
+}
+
+:root[data-theme="dark"] .page-header-action,
+:root[data-theme="dark"] .page-header-actions .file-copy {
     background: #20231f;
     border-color: #343933;
     color: #b9cbbd
@@ -4824,6 +4860,35 @@ a.theme-toggle {
     .main header {
         padding: 15px;
         height: 66px
+    }
+
+    header.page-header {
+        gap: 7px
+    }
+
+    .page-header-separator {
+        margin: 0 5px
+    }
+
+    .page-header-crumb {
+        max-width: 28vw
+    }
+
+    .page-header-actions {
+        gap: 3px
+    }
+
+    .page-header-action,
+    .page-header-actions .file-copy {
+        width: 36px;
+        min-width: 36px;
+        min-height: 36px;
+        padding: 5px
+    }
+
+    .page-header-action span,
+    .page-header-actions .file-copy span {
+        display: none
     }
 
     .skills-page {

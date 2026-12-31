@@ -24,6 +24,7 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   const boardCreations: unknown[] = [];
   const boardCreationBots: string[] = [];
   const pinChanges: boolean[] = [];
+  let fileContentRequests = 0;
   page.setDefaultTimeout(5000);
   page.on("pageerror", (error) => console.error("Browser error:", error));
   await page.route("**/api/**", async (route) => {
@@ -32,6 +33,7 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
       boardCreations.push(route.request().postDataJSON());
       boardCreationBots.push(url.searchParams.get("bot") ?? "");
     }
+    if (url.pathname === "/api/files/content") fileContentRequests++;
     if (/^\/api\/sessions\/\d+\/pin$/.test(url.pathname) && route.request().method() === "PUT") {
       const body = route.request().postDataJSON() as { pinned: boolean };
       pinChanges.push(body.pinned);
@@ -42,6 +44,11 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
       : url.pathname === "/api/startup-failure" ? { failure: null }
       : url.pathname.endsWith("/context") ? { tokens: 116500, contextWindow: 1000000, percent: 11.65 }
       : url.pathname === "/api/model-settings" ? { effective: { contextWindow: 1000000, compaction: { reserveTokens: 3000 } } }
+      : url.pathname === "/api/files" ? { directory: "C:\\workspace", entries: [
+        { name: "docs", path: "docs", type: "directory", size: 0, modifiedAt: "2026-01-01T00:00:00.000Z" },
+        { name: "guide.md", path: "docs/guide.md", type: "file", size: 7, modifiedAt: "2026-01-01T00:00:00.000Z" },
+      ], truncated: false }
+      : url.pathname === "/api/files/content" ? { path: "docs/guide.md", content: "# Guide", size: 7, modifiedAt: "2026-01-01T00:00:00.000Z", truncated: false }
       : {};
     await route.fulfill({ json: body });
   });
@@ -226,6 +233,24 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   await page.goto(`${base}/other?chat=999`, { waitUntil: "commit" });
   await page.getByRole("button", { name: "Newest chat" }).waitFor();
   await page.waitForURL(`${base}/other`);
+  await page.goto(`${base}/other/files`, { waitUntil: "commit" });
+  await page.locator(".file-directory").waitFor();
+  await page.locator(".file-directory").click();
+  await page.locator(".file-link").click();
+  await page.getByText("# Guide", { exact: true }).waitFor();
+  const breadcrumbs = page.getByRole("navigation", { name: "Breadcrumb" });
+  assert.deepEqual(await breadcrumbs.locator("li").allTextContents(), ["Other workspace", "/docs", "/guide.md"]);
+  assert.equal(await page.getByRole("button", { name: "Refresh files" }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Copy file path" }).count(), 1);
+  assert.equal(await page.locator(".file-preview-heading").count(), 0);
+  const refreshedContent = page.waitForResponse((response) => response.url().includes("/api/files/content"));
+  await page.getByRole("button", { name: "Refresh files" }).click();
+  await refreshedContent;
+  assert.equal(fileContentRequests, 2);
+  await breadcrumbs.getByRole("link", { name: "docs" }).click();
+  await page.waitForURL(`${base}/other/files`);
+  await page.locator(".file-link").waitFor();
+  assert.equal(await page.locator(".file-directory").getAttribute("aria-expanded"), "true");
 });
 
 test("bot settings manage profiles that the board can select", { skip: !browserPath, timeout: 30000 }, async (t) => {
