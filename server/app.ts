@@ -891,15 +891,15 @@ export function createApp(harness: Harness, staticDir: string, options: {
     }
   });
   app.get("/api/files/image", async (req, res, next) => {
-    const bot = botOf(req, res);
-    if (!bot) return;
+    const root = filesRoot(req, res);
+    if (!root) return;
     const requested = req.query.path;
     if (typeof requested !== "string" || unsafeRelativePath(requested)) {
-      res.status(400).json({ error: "An image path inside the bot workspace is required" });
+      res.status(400).json({ error: "An image path inside the workspace is required" });
       return;
     }
     try {
-      const image = await readWorkspaceImage(options.bots.paths(bot).workspace, requested);
+      const image = await readWorkspaceImage(root, requested);
       res.set({ "Content-Type": image.mimeType, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" });
       res.send(image.data);
     } catch (error) {

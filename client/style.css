@@ -3794,6 +3794,76 @@ a.theme-toggle {
     overflow: auto
 }
 
+.file-image-preview {
+    display: grid;
+    flex: 1;
+    min-height: 0;
+    place-items: center;
+    overflow: auto;
+    padding: 20px
+}
+
+.file-image-preview img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain
+}
+
+.file-markdown {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 24px 36px;
+    color: #4e524b;
+    line-height: 1.7;
+    overflow-wrap: anywhere
+}
+
+.file-markdown > :first-child {
+    margin-top: 0
+}
+
+.file-markdown > :last-child {
+    margin-bottom: 0
+}
+
+.file-markdown pre {
+    max-width: 100%;
+    overflow: auto;
+    padding: 12px;
+    border-radius: 7px;
+    background: #f1f3ee
+}
+
+.file-markdown code {
+    font-size: .9em
+}
+
+.file-markdown blockquote {
+    margin-left: 0;
+    padding-left: 14px;
+    border-left: 3px solid #e4ece1;
+    color: #74776d
+}
+
+.file-markdown table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse
+}
+
+.file-markdown th,
+.file-markdown td {
+    border: 1px solid #e4e3db;
+    padding: 4px 8px
+}
+
+.file-markdown img {
+    max-width: 100%;
+    height: auto
+}
+
 :root[data-theme="dark"] {
     color: #dddeda;
     background: #171916
@@ -4290,6 +4360,25 @@ a.theme-toggle {
 :root[data-theme="dark"] .file-preview {
     background: transparent;
     color: #dddeda
+}
+
+:root[data-theme="dark"] .file-markdown {
+    color: #c7cbc2
+}
+
+:root[data-theme="dark"] .file-markdown pre,
+:root[data-theme="dark"] .file-markdown code {
+    background: #262a24
+}
+
+:root[data-theme="dark"] .file-markdown blockquote {
+    border-color: #41483d;
+    color: #adb5a7
+}
+
+:root[data-theme="dark"] .file-markdown th,
+:root[data-theme="dark"] .file-markdown td {
+    border-color: #41483d
 }
 
 :root[data-theme="dark"] .file-copy {

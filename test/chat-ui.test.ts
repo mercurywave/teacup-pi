@@ -34,6 +34,14 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
       boardCreationBots.push(url.searchParams.get("bot") ?? "");
     }
     if (url.pathname === "/api/files/content") fileContentRequests++;
+    if (url.pathname === "/api/files/image") {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=", "base64"),
+      });
+      return;
+    }
     if (/^\/api\/sessions\/\d+\/pin$/.test(url.pathname) && route.request().method() === "PUT") {
       const body = route.request().postDataJSON() as { pinned: boolean };
       pinChanges.push(body.pinned);
@@ -47,8 +55,9 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
       : url.pathname === "/api/files" ? { directory: "C:\\workspace", entries: [
         { name: "docs", path: "docs", type: "directory", size: 0, modifiedAt: "2026-01-01T00:00:00.000Z" },
         { name: "guide.md", path: "docs/guide.md", type: "file", size: 7, modifiedAt: "2026-01-01T00:00:00.000Z" },
+        { name: "preview.png", path: "preview.png", type: "file", size: 68, modifiedAt: "2026-01-01T00:00:00.000Z" },
       ], truncated: false }
-      : url.pathname === "/api/files/content" ? { path: "docs/guide.md", content: "# Guide", size: 7, modifiedAt: "2026-01-01T00:00:00.000Z", truncated: false }
+      : url.pathname === "/api/files/content" ? { path: "docs/guide.md", content: "# Guide\n\n![Preview](../preview.png)", size: 37, modifiedAt: "2026-01-01T00:00:00.000Z", truncated: false }
       : {};
     await route.fulfill({ json: body });
   });
@@ -236,8 +245,10 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   await page.goto(`${base}/other/files`, { waitUntil: "commit" });
   await page.locator(".file-directory").waitFor();
   await page.locator(".file-directory").click();
-  await page.locator(".file-link").click();
-  await page.getByText("# Guide", { exact: true }).waitFor();
+  await page.locator(".file-link").filter({ hasText: "guide.md" }).click();
+  await page.getByRole("heading", { name: "Guide", exact: true }).waitFor();
+  await page.locator(".file-markdown img").waitFor();
+  assert.equal(await page.locator(".file-markdown img").evaluate((image) => (image as HTMLImageElement).naturalWidth), 1);
   const breadcrumbs = page.getByRole("navigation", { name: "Breadcrumb" });
   assert.deepEqual(await breadcrumbs.locator("li").allTextContents(), ["Other workspace", "/docs", "/guide.md"]);
   assert.equal(await page.getByRole("button", { name: "Refresh files" }).count(), 1);
@@ -249,7 +260,12 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   assert.equal(fileContentRequests, 2);
   await breadcrumbs.getByRole("link", { name: "docs" }).click();
   await page.waitForURL(`${base}/other/files`);
-  await page.locator(".file-link").waitFor();
+  await page.locator(".file-link").filter({ hasText: "preview.png" }).waitFor();
+  await page.locator(".file-link").filter({ hasText: "preview.png" }).click();
+  await page.locator(".file-image-preview img").waitFor();
+  assert.equal(await page.locator(".file-image-preview img").evaluate((image) => (image as HTMLImageElement).naturalWidth), 1);
+  await breadcrumbs.getByRole("link", { name: "Other workspace" }).click();
+  await page.waitForURL(`${base}/other/files`);
   assert.equal(await page.locator(".file-directory").getAttribute("aria-expanded"), "true");
 });
 

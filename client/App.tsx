@@ -1132,6 +1132,38 @@ function Board({ bot }: { bot: BotSummary }) {
  */
 type FileScope = "agent" | "shared";
 
+function isFileImage(path: string): boolean {
+  return /\.(?:jpe?g|png|gif|webp)$/i.test(path);
+}
+
+function fileImageUrl(path: string, scope: FileScope, botId?: number): string {
+  const params = new URLSearchParams({ path });
+  if (scope === "shared") params.set("scope", "shared");
+  else if (botId !== undefined) params.set("bot", String(botId));
+  return `/api/files/image?${params}`;
+}
+
+function markdownImageUrl(src: string, filePath: string, scope: FileScope, botId?: number): string | undefined {
+  if (/^(?:[a-z][a-z\d+.-]*:|\/|#|\?)/i.test(src)) return src;
+  let relative: string;
+  try {
+    relative = decodeURIComponent(src).split(/[?#]/, 1)[0].replace(/\\/g, "/");
+  } catch {
+    return undefined;
+  }
+  const segments = filePath.split("/").slice(0, -1);
+  for (const segment of relative.split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (!segments.length) return undefined;
+      segments.pop();
+    } else {
+      segments.push(segment);
+    }
+  }
+  return segments.length ? fileImageUrl(segments.join("/"), scope, botId) : undefined;
+}
+
 /**
  * A workspace listing rebuilt into a tree. The server returns a flat list with each entry's
  * relative path; nesting it here keeps the walk out of the render.
@@ -1909,7 +1941,8 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     fileRequestRef.current = requestId;
     setFileContent(null);
     setFileContentError("");
-    setFileContentLoading(true);
+    setFileContentLoading(!isFileImage(path));
+    if (isFileImage(path)) return;
     try {
       const query = fileScope === "shared" ? "scope=shared" : botIdRef.current === null ? "" : `bot=${botIdRef.current}`;
       const result = await request<FileContent>(`/api/files/content?path=${encodeURIComponent(path)}&${query}`);
@@ -3332,6 +3365,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
       {page === "files" && <FilesBrowser
         scope={fileScope}
         botName={activeBot?.name}
+        botId={activeBot?.id}
         botSlug={botSlug ?? undefined}
         tree={fileTree}
         loading={fileTreeLoading}
@@ -4073,9 +4107,10 @@ function SoulEditor({ botId }: { botId: number }) {
  * expansion is local state. Selecting a file swaps the listing for a preview in place, keeping the
  * tree mounted behind the back button so the user does not lose their place.
  */
-function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, onDropFiles, uploading, uploadError, file, filePath, workspacePath, fileLoading, fileError }: {
+function FilesBrowser({ scope, botName, botId, botSlug, tree, loading, error, expanded, onToggleDirectory, onOpenFile, onBackToTree, onRetry, onDropFiles, uploading, uploadError, file, filePath, workspacePath, fileLoading, fileError }: {
   scope: FileScope;
   botName?: string;
+  botId?: number;
   /** The bot whose page this is, so the back link stays under it. */
   botSlug?: string;
   tree: FileTree | null;
@@ -4190,7 +4225,7 @@ function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded,
       </>}
     />
     <div className={`files-page${previewing ? " files-page-preview" : ""}`}>
-      {previewing ? <FilePreview file={file} loading={fileLoading} error={fileError} /> : <>
+      {previewing ? <FilePreview file={file} filePath={previewed ?? ""} scope={scope} botId={botId} loading={fileLoading} error={fileError} /> : <>
         {error && <div className="error" role="alert">{error}</div>}
         {uploadError && <div className="error" role="alert">{uploadError}</div>}
         {uploading && <p className="muted" role="status">Uploading…</p>}
@@ -4205,11 +4240,30 @@ function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded,
   </main>;
 }
 
-/** A file rendered as text. Nothing is editable here; a clipped file says so rather than looking whole. */
-function FilePreview({ file, loading, error }: { file: FileContent | null; loading: boolean; error: string }) {
+/** A file rendered as an image, Markdown, or plain text. Nothing is editable here. */
+function FilePreview({ file, filePath, scope, botId, loading, error }: {
+  file: FileContent | null;
+  filePath: string;
+  scope: FileScope;
+  botId?: number;
+  loading: boolean;
+  error: string;
+}) {
+  const image = isFileImage(filePath);
+  const markdown = /\.md$/i.test(filePath);
+  const markdownContent = file && markdown && <div className="file-markdown">
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+      img: ({ node: _node, src, alt }) => <WorkspaceImage
+        src={src ? markdownImageUrl(src, filePath, scope, botId) : undefined}
+        alt={alt ?? ""}
+      />,
+    }}>{file.content}</ReactMarkdown>
+  </div>;
   return <>
     {error && <div className="error" role="alert">{error}</div>}
-    {loading ? <p className="muted">Loading file…</p> : file && <pre className="file-preview">{file.content}</pre>}
+    {loading ? <p className="muted">Loading file…</p> : image ?
+      <div className="file-image-preview"><WorkspaceImage src={fileImageUrl(filePath, scope, botId)} alt={filePath.split("/").pop() ?? "Image"} /></div> :
+      file && markdown ? markdownContent : file && <pre className="file-preview">{file.content}</pre>}
     {file?.truncated && <p className="muted">Only the first {formatSize(file.size)} of this file is shown.</p>}
   </>;
 }

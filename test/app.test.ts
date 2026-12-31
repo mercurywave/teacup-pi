@@ -708,14 +708,16 @@ test("serves bounded images from the selected bot workspace", async (t) => {
   const otherWorkspace = bots.paths(other).workspace;
   await mkdir(path.join(workspace, "screenshots"), { recursive: true });
   await mkdir(otherWorkspace, { recursive: true });
+  await mkdir(path.join(dataDir, "workspace"), { recursive: true });
   const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=", "base64");
   await writeFile(path.join(workspace, "screenshots", "test image.png"), image);
   await writeFile(path.join(otherWorkspace, "other.png"), image);
+  await writeFile(path.join(dataDir, "workspace", "shared.png"), image);
   await writeFile(path.join(workspace, "not-image.png"), "<svg></svg>");
   await writeFile(path.join(workspace, "large.png"), Buffer.alloc(5 * 1024 * 1024 + 1));
   assert.equal((await fetch(`${base}/api/files/image?path=test.png`)).status, 401);
   const headers = { Cookie: await pair(base, dataDir), Origin: base };
-  const getImage = (target: string, bot?: number) => fetch(`${base}/api/files/image?${new URLSearchParams({ path: target, ...(bot ? { bot: String(bot) } : {}) })}`, { headers });
+  const getImage = (target: string, bot?: number, scope?: string) => fetch(`${base}/api/files/image?${new URLSearchParams({ path: target, ...(bot ? { bot: String(bot) } : {}), ...(scope ? { scope } : {}) })}`, { headers });
   const response = await getImage("./screenshots/test image.png");
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("content-type"), "image/png");
@@ -723,6 +725,9 @@ test("serves bounded images from the selected bot workspace", async (t) => {
   assert.match(response.headers.get("cache-control") ?? "", /no-store/);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), image);
   assert.equal((await getImage("other.png", other.id)).status, 200);
+  const sharedImage = await getImage("shared.png", undefined, "shared");
+  assert.equal(sharedImage.status, 200);
+  assert.deepEqual(Buffer.from(await sharedImage.arrayBuffer()), image);
   assert.equal((await getImage("other.png")).status, 404);
   assert.equal((await getImage("screenshots/test image.png", other.id)).status, 404);
   for (const target of ["../other.png", "/etc/passwd", "C:\\outside.png", "not-image.png", "large.png", "screenshots"]) {
