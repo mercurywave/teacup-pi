@@ -612,7 +612,7 @@ function BoardStatusPage({ bot, status }: { bot: BotSummary; status: BoardStatus
               }}>Done and Next</button>}</div>
             {openTranscripts.has(task.id) && transcripts[task.id] !== undefined && <pre className="board-transcript">{transcripts[task.id]}</pre>}
             <h3>Comments</h3>
-            {!task.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{task.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><p>{item.body}</p></li>)}</ul>}
+            {!task.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{task.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><BoardCommentBody body={item.body} botId={bot.id} /></li>)}</ul>}
             <form className="board-form board-status-comment" onSubmit={(event) => {
               event.preventDefault();
               const body = commentDrafts[task.id] ?? "";
@@ -656,6 +656,7 @@ function Board({ bot }: { bot: BotSummary }) {
   const [newPriority, setNewPriority] = useState<"high" | "low" | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [editing, setEditing] = useState<{ id: string; title: string; description: string; profileId: string; tags: string[]; autoDone: boolean; priority: "high" | "low" | null } | null>(null);
+  const [taskSetupExpanded, setTaskSetupExpanded] = useState(false);
   const [comment, setComment] = useState("");
   const [transcript, setTranscript] = useState<string | null>(null);
   const transcriptRequest = useRef(0);
@@ -770,6 +771,7 @@ function Board({ bot }: { bot: BotSummary }) {
     transcriptRequest.current++;
     setNewTaskOpen(false);
     setEditing({ id: task.id, title: task.title, description: task.description, profileId: task.profileId ?? "", tags: [...task.tags], autoDone: task.autoDone, priority: task.priority });
+    setTaskSetupExpanded(task.status === "ideas");
     setComment("");
     setTranscript(null);
   };
@@ -782,10 +784,10 @@ function Board({ bot }: { bot: BotSummary }) {
         return;
       }
       if (event.key !== "Tab") return;
-      const focusable = taskPanelRef.current?.querySelectorAll<HTMLElement>(
-        'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
-      );
-      if (!focusable?.length) { event.preventDefault(); return; }
+      const focusable = [...(taskPanelRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary, [tabindex]:not([tabindex="-1"])',
+      ) ?? [])].filter((element) => element.getClientRects().length > 0);
+      if (!focusable.length) { event.preventDefault(); return; }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       if (event.shiftKey && document.activeElement === first) {
@@ -1080,14 +1082,20 @@ function Board({ bot }: { bot: BotSummary }) {
                 event.preventDefault();
                 void mutate(`${taskUrl(editing.id)}${query}`, "PUT", { title: editing.title, description: editing.description, profileId: editing.profileId || null, tags: normalizeTags(editing.tags), autoDone: editing.autoDone, priority: editing.priority });
               }}>
-                <label>Title<input autoFocus required disabled={busy} value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} /></label>
-                <label>Description<textarea rows={5} disabled={busy} value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} /></label>
-                <label>Tags<TagEditor tags={editing.tags} onChange={(tags) => setEditing({ ...editing, tags })} disabled={busy} /></label>
-                <label>Priority<select value={editing.priority ?? ""} disabled={busy} onChange={(event) => setEditing({ ...editing, priority: event.target.value ? event.target.value as "high" | "low" : null })}><option value=""></option><option value="high">High</option><option value="low">Low</option></select></label>
-                <label>Profile<select value={editing.profileId} disabled={busy} onChange={(event) => setEditing({ ...editing, profileId: event.target.value })}><option value="">Use queue profile</option>{(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
-                <label className="board-checkbox-row"><input type="checkbox" checked={editing.autoDone} disabled={busy} onChange={(event) => setEditing({ ...editing, autoDone: event.target.checked })} /><span>Automatically move to Done</span></label>
-                {selected?.status === "ideas" && <div className="board-task-chat-action"><button type="button" className="board-chat-action" title="Create a main chat from this idea and delete the task" aria-label="Create a main chat from this idea and delete the task" disabled={busy || selected.runState === "running" || !editing.title.trim()} onClick={() => void chatWithTask(selected, editing)}><Send size={13} /><span>Chat</span></button></div>}
-                <div className="board-actions"><button type="submit" disabled={busy || !selected || !editing.title.trim()}>Save task</button>
+                <details className="board-task-setup" open={taskSetupExpanded} onToggle={(event) => setTaskSetupExpanded(event.currentTarget.open)}>
+                  <summary>Task setup</summary>
+                  <div className="board-task-setup-fields">
+                    <label>Title<input autoFocus={selected?.status === "ideas"} required disabled={busy} value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} /></label>
+                    <label>Description<textarea rows={5} disabled={busy} value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} /></label>
+                    <label>Tags<TagEditor tags={editing.tags} onChange={(tags) => setEditing({ ...editing, tags })} disabled={busy} /></label>
+                    <label>Priority<select value={editing.priority ?? ""} disabled={busy} onChange={(event) => setEditing({ ...editing, priority: event.target.value ? event.target.value as "high" | "low" : null })}><option value=""></option><option value="high">High</option><option value="low">Low</option></select></label>
+                    <label>Profile<select value={editing.profileId} disabled={busy} onChange={(event) => setEditing({ ...editing, profileId: event.target.value })}><option value="">Use queue profile</option>{(data.profiles ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
+                    <label className="board-checkbox-row"><input type="checkbox" checked={editing.autoDone} disabled={busy} onChange={(event) => setEditing({ ...editing, autoDone: event.target.checked })} /><span>Automatically move to Done</span></label>
+                    {selected?.status === "ideas" && <div className="board-task-chat-action"><button type="button" className="board-chat-action" title="Create a main chat from this idea and delete the task" aria-label="Create a main chat from this idea and delete the task" disabled={busy || selected.runState === "running" || !editing.title.trim()} onClick={() => void chatWithTask(selected, editing)}><Send size={13} /><span>Chat</span></button></div>}
+                    <div className="board-actions"><button type="submit" disabled={busy || !selected || !editing.title.trim()}>Save task</button></div>
+                  </div>
+                </details>
+                <div className="board-actions">
                   <button type="button" disabled={busy || !selected} onClick={() => { if (window.confirm(`Delete "${selected?.title}"?`)) void mutate(`${taskUrl(editing.id)}${query}`, "DELETE").then((ok) => { if (ok) dismissTaskPanel(); }); }}>Delete task</button>
                   <button type="button" disabled={busy || !selected} onClick={() => void showTranscript(editing.id)}>View transcript</button>
                   {selected?.status === "review" && <button type="button" disabled={busy} onClick={() => {
@@ -1100,6 +1108,7 @@ function Board({ bot }: { bot: BotSummary }) {
                       if (!next) { dismissTaskPanel(); return; }
                       transcriptRequest.current++;
                       setEditing({ id: next.id, title: next.title, description: next.description, profileId: next.profileId ?? "", tags: [...next.tags], autoDone: next.autoDone, priority: next.priority });
+                      setTaskSetupExpanded(next.status === "ideas");
                       setComment("");
                       setTranscript(null);
                     });
@@ -1107,14 +1116,14 @@ function Board({ bot }: { bot: BotSummary }) {
               </form>
               {transcript !== null && <pre className="board-transcript">{transcript || "No transcript yet."}</pre>}
               <h3>Comments</h3>
-              {!selected?.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{selected.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><p>{item.body}</p></li>)}</ul>}
+              {!selected?.comments.length ? <p className="muted">No comments yet.</p> : <ul className="board-comments">{selected.comments.map((item) => <li key={item.id}><strong>{item.author}</strong> <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time><BoardCommentBody body={item.body} botId={bot.id} /></li>)}</ul>}
               <form className="board-form" onSubmit={(event) => {
                 event.preventDefault();
                 const submitter = (event.nativeEvent as SubmitEvent).submitter;
                 const resubmit = submitter instanceof HTMLButtonElement && submitter.value === "resubmit";
                 void mutate(`${taskUrl(editing.id)}/comments${query}`, "POST", { body: comment, resubmit }).then((ok) => { if (ok) setComment(""); });
               }}>
-                <label>Add comment<textarea rows={3} disabled={busy} value={comment} onChange={(event) => setComment(event.target.value)} /></label>
+                <label>Add comment<textarea autoFocus={Boolean(selected && selected.status !== "ideas")} rows={3} disabled={busy} value={comment} onChange={(event) => setComment(event.target.value)} /></label>
                 <div className="board-actions"><button type="submit" disabled={busy || !selected || !comment.trim()}>Post comment</button>
                   {selected?.status === "review" && <button type="submit" value="resubmit" disabled={busy || !comment.trim()}>Post comment and resubmit</button>}</div>
               </form>
@@ -4445,9 +4454,12 @@ export function Thread({ entries, busy, partial, bot }: { entries: EntryRecord[]
     }
   }
   closeTurn();
+  const latestTurnKey = [...blocks].reverse().find((block) =>
+    block.type === "turn" && (block.texts.length > 0 || block.calls.length > 0 || block.results.length > 0))?.key;
 
   return <>
-    {blocks.map((block) => block.type === "entry" ? <React.Fragment key={block.key}>{block.node}</React.Fragment> : <TurnView key={block.key} block={block} bot={bot} />)}
+    {blocks.map((block) => block.type === "entry" ? <React.Fragment key={block.key}>{block.node}</React.Fragment> :
+      <TurnView key={block.key} block={block} bot={bot} collapsedByDefault={block.key !== latestTurnKey} />)}
     {busy && <div className="agent-turn active">
       {partial && <Message role="assistant" content={partial} bot={bot} />}
     </div>}
@@ -4533,8 +4545,10 @@ function formatCompact(value: number): string {
   return String(Math.round(value));
 }
 
-function TurnView({ block, bot }: { block: TurnBlock; bot?: BotSummary }) {
+function TurnView({ block, bot, collapsedByDefault }: { block: TurnBlock; bot?: BotSummary; collapsedByDefault: boolean }) {
   const [expanded, setExpanded] = useState(false);
+  const [turnExpansion, setTurnExpansion] = useState<{ key: string; expanded: boolean } | null>(null);
+  const turnExpanded = turnExpansion?.key === block.key ? turnExpansion.expanded : !collapsedByDefault;
   const hiddenTexts = expanded ? block.texts.slice(0, -1) : [];
   const latest = block.texts[block.texts.length - 1];
   // One step per tool result, plus any call that never got one, so a call and its result are never shown twice.
@@ -4585,8 +4599,14 @@ function TurnView({ block, bot }: { block: TurnBlock; bot?: BotSummary }) {
   // A turn with nothing to show at all renders no message, not an empty bubble.
   if (!hidden && latest === undefined) return null;
   return <div className="agent-turn">
-    {hiddenTexts.map((content, index) => <Message key={index} role="assistant" content={content} bot={bot} />)}
-    <Message role="assistant" content={latest ?? ""} bot={bot} action={turnAction}>{history}</Message>
+    {collapsedByDefault && <button type="button" className="turn-collapse-toggle" aria-expanded={turnExpanded}
+      onClick={() => setTurnExpansion({ key: block.key, expanded: !turnExpanded })}>
+      {turnExpanded ? "Hide earlier reply" : "Show earlier reply"}
+    </button>}
+    {turnExpanded && <>
+      {hiddenTexts.map((content, index) => <Message key={index} role="assistant" content={content} bot={bot} />)}
+      <Message role="assistant" content={latest ?? ""} bot={bot} action={turnAction}>{history}</Message>
+    </>}
   </div>;
 }
 
@@ -4594,6 +4614,15 @@ function WorkspaceImage({ src, alt }: { src: string | undefined; alt: string }) 
   const [failed, setFailed] = useState(false);
   if (!src || failed) return <span role="img" aria-label={alt || "Image"}>Image unavailable{alt ? `: ${alt}` : ""}</span>;
   return <img src={src} alt={alt} onError={() => setFailed(true)} />;
+}
+
+export function BoardCommentBody({ body, botId }: { body: string; botId: number }) {
+  return <div className="board-comment-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+    img: ({ node: _node, src, alt }) => <WorkspaceImage
+      src={src ? markdownImageUrl(src, "comment.md", "agent", botId) : undefined}
+      alt={alt ?? ""}
+    />,
+  }}>{body}</ReactMarkdown></div>;
 }
 
 export function Message({ role, content, images = [], bot, action, children }: { role: "user" | "assistant"; content: string; images?: ImageAttachment[]; bot?: BotSummary; action?: React.ReactNode; children?: React.ReactNode }) {

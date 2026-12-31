@@ -25,6 +25,8 @@ Quote arguments containing spaces. For `update`, pass a JSON object containing o
 
 Use comments for durable task progress, decisions, and context that future work can refer to. When a task is running under board automation, do not call `comment`, `update`, or `move` for that task: the runner posts the agent's final outcome summary as a comment and handles its status. Editing task details, including priority, during a run can prevent the automatic status transition and require review.
 
+When a task explicitly asks you to provide or show an image, save a JPEG, PNG, GIF, or WebP in your working directory and include it in the comment using Markdown, for example `![Screenshot](./screenshots/example.png)`. Board comments display images from the working directory. Do not include images unless the task explicitly requests one.
+
 Only tasks in `runnable` start automatically, and the global queue may be paused. Moving a task to another status does not by itself guarantee execution.
 
 Tasks have an optional priority: `high`, `low`, or unset. Set priority with `teacup-board update <id> '{"priority":"high"}'` or `{"priority":"low"}`. Remove it with `{"priority":null}` or omit it for new tasks. Only set if requested.

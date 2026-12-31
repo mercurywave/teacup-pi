@@ -1748,7 +1748,7 @@ a.header-icon:hover {
 }
 
 .board-task-panel {
-    width: min(100%, 480px);
+    width: min(100%, 600px);
     height: 100dvh;
     overflow-y: auto;
     margin: 0;
@@ -1787,6 +1787,11 @@ a.header-icon:hover {
 .board-transcript {
     white-space: pre-wrap;
     overflow-wrap: anywhere
+}
+
+.board-comment-body img {
+    max-width: 100%;
+    height: auto
 }
 
 .board-transcript {
@@ -2020,6 +2025,18 @@ a.header-icon:hover {
         max-width: 100vw;
         min-width: 0;
         border-radius: 0
+    }
+
+    .board-task-setup > summary {
+        cursor: pointer;
+        font-size: 14px;
+        font-weight: 700
+    }
+
+    .board-task-setup-fields {
+        display: grid;
+        gap: 10px;
+        margin-top: 12px
     }
 
     .board-tag-editable > span {
@@ -3275,6 +3292,17 @@ a.theme-toggle {
     background: none;
     border: 0;
     padding: 0;
+    color: #80877a;
+    font-size: 12px;
+    text-decoration: underline;
+    cursor: pointer
+}
+
+.turn-collapse-toggle {
+    margin: 0 0 12px 48px;
+    padding: 0;
+    border: 0;
+    background: transparent;
     color: #80877a;
     font-size: 12px;
     text-decoration: underline;

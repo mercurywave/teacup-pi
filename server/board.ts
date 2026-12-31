@@ -169,6 +169,7 @@ ${comments || "(none)"}
 ${task.autoDone ? "Automatic completion is enabled for this task. When work succeeds, the runner will move it directly to Done." : ""}
 
 During this run, do not call teacup-board comment, update, or move for this task. The board runner automatically saves your outcome summary as a comment and handles the status transition. Editing task details (including tags) during a run changes the task revision and prevents the automatic transition. Make changes in the project workspace instead.
+If this task explicitly asks you to provide or show an image, save a JPEG, PNG, GIF, or WebP in your working directory and include it in your outcome summary as Markdown, for example ![Screenshot](./screenshots/example.png). The summary is posted as a board comment, where the image will be displayed. Do not include images unless the task explicitly requests one.
 
 When you finish or need user input, end your final answer with exactly one line:
 TEACUP_TASK_OUTCOME: {"status":"review","summary":"what changed and how it was checked"}

@@ -23,6 +23,10 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   const page = await browser.newPage();
   const boardCreations: unknown[] = [];
   const boardCreationBots: string[] = [];
+  const boardTasks = [
+    { id: "idea-task", botId: 2, title: "Idea task", description: "", tags: [], status: "ideas", position: 1, runState: "idle", error: null, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", comments: [], runChatId: null, profileId: null, autoDone: false, priority: null },
+    { id: "review-task", botId: 2, title: "Review task", description: "", tags: [], status: "review", position: 1, runState: "idle", error: null, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", comments: [], runChatId: null, profileId: null, autoDone: false, priority: null },
+  ];
   const pinChanges: boolean[] = [];
   let fileContentRequests = 0;
   page.setDefaultTimeout(5000);
@@ -52,6 +56,7 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
       : url.pathname === "/api/startup-failure" ? { failure: null }
       : url.pathname.endsWith("/context") ? { tokens: 116500, contextWindow: 1000000, percent: 11.65 }
       : url.pathname === "/api/model-settings" ? { effective: { contextWindow: 1000000, compaction: { reserveTokens: 3000 } } }
+      : url.pathname === "/api/board" ? { tasks: boardTasks, instructions: "", queue: { paused: false, concurrency: 1, maxContinuations: 2, timeoutHours: 1 }, profiles: [], queueProfileId: null }
       : url.pathname === "/api/files" ? { directory: "C:\\workspace", entries: [
         { name: "docs", path: "docs", type: "directory", size: 0, modifiedAt: "2026-01-01T00:00:00.000Z" },
         { name: "guide.md", path: "docs/guide.md", type: "file", size: 7, modifiedAt: "2026-01-01T00:00:00.000Z" },
@@ -148,6 +153,20 @@ test("refresh subscribes to the URL bot and restores the requested chat", { skip
   await page.getByRole("dialog", { name: "New idea" }).waitFor({ state: "hidden" });
   assert.deepEqual(boardCreationBots, ["2", "2"]);
   assert.equal(boardCreations.length, 2);
+  await page.goto(`${base}/other/board`, { waitUntil: "commit" });
+  await page.getByRole("button", { name: "Review task", exact: true }).click();
+  const taskDialog = page.getByRole("dialog", { name: "Task details" });
+  const taskSetup = taskDialog.locator(".board-task-setup");
+  assert.equal(await taskSetup.getAttribute("open"), null);
+  assert.equal(await taskDialog.getByLabel("Add comment").evaluate((input) => document.activeElement === input), true);
+  assert.equal(await taskDialog.evaluate((panel) => panel.getBoundingClientRect().width), 600);
+  await taskSetup.locator("summary").click();
+  assert.equal(await taskSetup.getAttribute("open"), "");
+  await taskDialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Idea task", exact: true }).click();
+  assert.equal(await page.getByRole("dialog", { name: "Task details" }).locator(".board-task-setup").getAttribute("open"), "");
+  await page.goto(`${base}/other?chat=20`, { waitUntil: "commit" });
+  await page.getByRole("button", { name: "Earlier chat" }).waitFor();
   const desktopHeaderOrder = await page.locator(".chat-header").evaluate((header) => [
     ".chat-header-left > .chat-header-bot-wrap",
     ".chat-header-left .chat-profile",

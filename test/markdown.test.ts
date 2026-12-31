@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ConversationId, EntryId, EntryRecord } from "@earendil-works/pi-durable";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { LiveOutputButton, LiveOutputContent, Message, RunFailure, Thread } from "../client/App.js";
+import { BoardCommentBody, LiveOutputButton, LiveOutputContent, Message, RunFailure, Thread } from "../client/App.js";
 
 test("renders assistant Markdown, including GFM and fenced code", () => {
   const content = "# Title\n\n**bold** and [link](https://example.com)\n\n- [x] done\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```js\nconst x = 1;\n```";
@@ -45,6 +45,55 @@ test("renders relative assistant images from the correct bot workspace in saved 
   const noBot = renderToStaticMarkup(createElement(Message, { role: "assistant", content: "![Screen](./image.png)" }));
   assert.match(noBot, /Image unavailable: Screen/);
   assert.doesNotMatch(noBot, /\/api\/files\/image/);
+});
+
+test("collapses older agent replies while keeping the latest reply expanded", () => {
+  const assistantMessage = (content: string): AssistantMessage => ({
+    role: "assistant",
+    content: [{ type: "text", text: content }],
+    api: "openai-completions",
+    provider: "test",
+    model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop",
+    timestamp: 1,
+  });
+  const userEntry = (id: number, content: string): EntryRecord => ({
+    id: id as EntryId,
+    conversationId: 1 as ConversationId,
+    kind: "pi.user",
+    model: [{ role: "user", content, timestamp: 1 }],
+  });
+  const assistantEntry = (id: number, content: string): EntryRecord => ({
+    id: id as EntryId,
+    conversationId: 1 as ConversationId,
+    kind: "pi.assistant",
+    model: [assistantMessage(content)],
+  });
+  const html = renderToStaticMarkup(createElement(Thread, {
+    entries: [
+      userEntry(1, "First request"),
+      assistantEntry(2, "Earlier reply"),
+      userEntry(3, "Second request"),
+      assistantEntry(4, "Latest reply"),
+    ],
+    busy: false,
+    partial: "",
+  }));
+  assert.doesNotMatch(html, /Earlier reply/);
+  assert.match(html, /Latest reply/);
+  assert.equal((html.match(/Show earlier reply/g) ?? []).length, 1);
+});
+
+test("renders Markdown images in board comments from the task bot workspace", () => {
+  const html = renderToStaticMarkup(createElement(BoardCommentBody, {
+    botId: 12,
+    body: "See ![Screenshot](./screenshots/result.png) and ![Remote](https://example.com/image.png).",
+  }));
+  assert.match(html, /src="\/api\/files\/image\?path=screenshots%2Fresult\.png&amp;bot=12"/);
+  assert.match(html, /src="https:\/\/example\.com\/image\.png"/);
+  const outside = renderToStaticMarkup(createElement(BoardCommentBody, { botId: 12, body: "![Outside](../outside.png)" }));
+  assert.match(outside, /Image unavailable: Outside/);
 });
 
 test("shows a compaction marker without exposing the summary or hiding real user messages", () => {

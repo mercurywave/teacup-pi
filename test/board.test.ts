@@ -248,6 +248,8 @@ test("global queue pauses across bots and continues an incomplete task in the sa
     await new Promise((resolve) => setTimeout(resolve, 40));
     const content = request === 1 ? "Still working." : request === 6
       ? 'TEACUP_TASK_OUTCOME: {"status":"needs_input","summary":"Which approach?"}'
+      : request === 2
+        ? 'TEACUP_TASK_OUTCOME: {"status":"review","summary":"Finished and checked. ![Screenshot](./screenshots/result.png)"}'
       : 'TEACUP_TASK_OUTCOME: {"status":"review","summary":"Finished and checked."}';
     const base = { id: "board", object: "chat.completion.chunk", created: 1, model: "mock" };
     const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
@@ -299,11 +301,12 @@ test("global queue pauses across bots and continues an incomplete task in the sa
   assert.equal(JSON.parse(bodies[0]).reasoning_effort, "low");
   assert.match(bodies[0], /do not call teacup-board comment, update, or move/);
   assert.match(bodies[0], /Your summary will be posted as a task comment/);
+  assert.match(bodies[0], /Do not include images unless the task explicitly requests one/);
   assert.doesNotMatch(bodies[0], /teacup-board update .*tags array/);
   assert.equal(JSON.parse(bodies[2]).model, "mock");
   assert.match(bodies[1], /Still working/);
   const completed = board.store.get(firstBot.id, first.id);
-  assert.equal(completed.comments[0].body, "Finished and checked.");
+  assert.equal(completed.comments[0].body, "Finished and checked. ![Screenshot](./screenshots/result.png)");
   assert.ok(completed.runChatId);
   const metadata = new ChatMetadataStore(dataDir);
   try { assert.equal(metadata.get(completed.runChatId)?.isTask, true); } finally { metadata.close(); }
