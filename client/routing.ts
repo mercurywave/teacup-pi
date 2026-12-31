@@ -8,7 +8,7 @@ import React, { useEffect, useState, type MouseEvent, type ReactNode } from "rea
  */
 
 /** The pages the app can show. */
-export type Page = "chat" | "apps" | "files" | "plugin" | "routines" | "skills" | "board" | "board-status" | "global-settings" | "bot-settings";
+export type Page = "chat" | "apps" | "files" | "stats" | "plugin" | "routines" | "skills" | "board" | "board-status" | "global-settings" | "bot-settings";
 
 export interface Route {
   page: Page;
@@ -29,7 +29,7 @@ export interface Route {
  * The first segments that name an application page rather than a bot. A path starting with one of
  * these is an app-level page; anything else names a bot and continues under it.
  */
-const APP_SEGMENTS = new Set(["apps", "files", "plugins", "routines", "settings"]);
+const APP_SEGMENTS = new Set(["apps", "files", "plugins", "routines", "settings", "stats"]);
 
 /**
  * Parses a pathname into a route. Bot-scoped pages lead with the bot's slug — `/<slug>`,
@@ -56,6 +56,8 @@ export function parseRoute(pathname: string, search = ""): Route {
         return { page: "routines", botSlug: null, chat: null, plugin: null, fileScope: "agent", filePath: null };
       case "settings":
         return { page: "global-settings", botSlug: null, chat: null, plugin: null, fileScope: "agent", filePath: null };
+      case "stats":
+        return { page: "stats", botSlug: null, chat: null, plugin: null, fileScope: "agent", filePath: null };
     }
   }
   // A bot's slug is lowercase letters, digits, and single hyphens, so it can never collide with
@@ -74,6 +76,8 @@ export function parseRoute(pathname: string, search = ""): Route {
       return { page: "routines", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "skills":
       return { page: "skills", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
+    case "stats":
+      return { page: "stats", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null };
     case "board":
       if (rest[1] && ["ideas", "staging", "runnable", "review", "done"].includes(rest[1])) {
         return { page: "board-status", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null, boardStatus: rest[1] as "ideas" | "staging" | "runnable" | "review" | "done" };
@@ -125,6 +129,8 @@ export function routeHref(route: Route): string {
       return botHref(route.botSlug, "routines");
     case "skills":
       return botHref(route.botSlug, "skills");
+    case "stats":
+      return botHref(route.botSlug, "stats");
     case "board":
       return botHref(route.botSlug, "board");
     case "board-status":
@@ -142,7 +148,7 @@ export function routeHref(route: Route): string {
  * The address of a bot's page. Without a `section` it is the bot's chat — optionally naming one
  * chat with `?chat=`, so each conversation switch is its own history entry under the same bot.
  */
-export function botHref(slug: string | null | undefined, section?: "apps" | "settings" | "routines" | "skills" | "plugins" | "board"): string {
+export function botHref(slug: string | null | undefined, section?: "apps" | "settings" | "routines" | "skills" | "plugins" | "board" | "stats"): string {
   const base = slug ? `/${encodeURIComponent(slug)}` : "/";
   if (section === "apps") return `${base === "/" ? "" : base}/apps`;
   if (section === "settings") return `${base === "/" ? "" : base}/settings`;
@@ -150,6 +156,7 @@ export function botHref(slug: string | null | undefined, section?: "apps" | "set
   if (section === "skills") return `${base === "/" ? "" : base}/skills`;
   if (section === "board") return `${base === "/" ? "" : base}/board`;
   if (section === "plugins") return `${base === "/" ? "" : base}/plugins`;
+  if (section === "stats") return `${base === "/" ? "" : base}/stats`;
   return base;
 }
 

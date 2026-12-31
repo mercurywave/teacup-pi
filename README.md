@@ -123,6 +123,10 @@ Bots can show images they create in chat by saving a JPEG, PNG, GIF, or WebP of 
 
 Browsing is review only: the page cannot create, edit, rename, or delete anything, and a request can only ever name a path inside the workspace it was pointed at. Dot files are listed, while `node_modules`, `.git`, `.svn`, and `.hg` are skipped so a dependency tree cannot hide the rest of a workspace. A listing stops at 2000 entries and 12 levels deep, and a preview stops at 512 KiB; both say so rather than looking complete. Binary files, directories, and anything outside the workspace are refused with a reason.
 
+### LLM usage stats
+
+Open **Stats** in the sidebar for combined usage across bots, or choose **Stats** from a bot's chat menu for that bot alone. The dashboard summarizes model responses, conversations, input/output/cache/reasoning tokens, response duration, tool calls, and model/provider breakdowns over the last 7, 30, or 90 days. Usage is aggregated from timestamps and usage recorded in saved assistant responses. Cost combines provider-reported amounts and model-catalog estimates where available; unknown pricing is omitted, and estimates are not a billing record. Reasoning tokens are included in output tokens.
+
 ### Scheduled routines
 
 The agent can manage scheduled routines through the `list_routines` and `manage_routine` tools. Routines persist in `/data/config/routines.sqlite`, remain active across container restarts, and create a Runnable board task when they run. Each routine task has the `routine` tag and a tag named after the routine, and is marked for automatic completion.

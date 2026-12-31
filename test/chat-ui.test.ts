@@ -498,3 +498,72 @@ test("chat profile selection follows the selected chat and survives reload", { s
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => (document.querySelector('[aria-label="Chat model profile"]') as HTMLSelectElement | null)?.value === "p1");
 });
+
+test("stats dashboard switches from all bots to a bot-specific view", { skip: !browserPath, timeout: 30000 }, async (t) => {
+  const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
+  await server.listen();
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  t.after(async () => { await browser?.close(); await server.close(); });
+  const address = server.httpServer?.address();
+  assert.ok(address && typeof address !== "string");
+  browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const statsRequests: Array<string | null> = [];
+  const bots = [
+    { id: 1, slug: "bot", name: "Bot", chatCount: 1, routineCount: 0, pinnedChats: [] },
+    { id: 2, slug: "other", name: "Other", chatCount: 1, routineCount: 0, pinnedChats: [] },
+  ];
+  const metrics = {
+    responses: 2, responsesWithUsage: 2, inputTokens: 100, outputTokens: 40, cacheReadTokens: 10,
+    cacheWriteTokens: 0, reasoningTokens: 0, totalTokens: 140, cost: 0.01, providerReportedCost: 0,
+    catalogEstimatedCost: 0.01, costResponses: 2, providerCostResponses: 0, estimatedCostResponses: 2,
+    durationMs: 2000, timedResponses: 2, toolCalls: 1, toolErrors: 0,
+  };
+  const snapshot = (botId?: number) => {
+    const items = bots.map((bot) => ({ ...metrics, conversations: 1, botId: bot.id, botName: bot.name, botSlug: bot.slug }))
+      .filter((bot) => botId === undefined || bot.botId === botId);
+    const total = { ...metrics, conversations: items.length };
+    const period = {
+      totals: total,
+      bots: items,
+      models: [{ ...metrics, conversations: 1, provider: "openai", model: "example-model", api: "openai-completions" }],
+      daily: [{ ...metrics, date: "2026-12-30" }],
+    };
+    return { generatedAt: new Date().toISOString(), periods: { "7d": period, "30d": period, "90d": period } };
+  };
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/stats") {
+      statsRequests.push(url.searchParams.get("bot"));
+      await route.fulfill({ json: snapshot(Number(url.searchParams.get("bot")) || undefined) });
+      return;
+    }
+    const body = url.pathname === "/api/plugins" ? { plugins: [] }
+      : url.pathname === "/api/startup-failure" ? { failure: null } : {};
+    await route.fulfill({ json: body });
+  });
+  await page.addInitScript({ content: `
+    class FakeSocket {
+      static OPEN = 1; readyState = 0;
+      constructor() {
+        setTimeout(() => {
+          this.readyState = 1; this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ type: "bots", bots: { bots: ${JSON.stringify(bots)}, activeBotId: 1 } }) });
+        }, 0);
+      }
+      send() {}
+      close() { this.readyState = 3; this.onclose?.(); }
+    }
+    Object.defineProperty(window, "WebSocket", { value: FakeSocket });
+  ` });
+  const base = `http://127.0.0.1:${address.port}`;
+  await page.goto(`${base}/stats`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("heading", { name: "Your bots, in numbers" }).waitFor();
+  await page.getByRole("heading", { name: "Usage over time" }).waitFor();
+  assert.equal(await page.locator(".stats-card").count(), 4);
+  await page.locator(".stats-bot-link").filter({ hasText: "Other" }).click();
+  await page.getByRole("heading", { name: "Other at a glance" }).waitFor();
+  assert.ok(statsRequests.includes(null));
+  assert.ok(statsRequests.includes("2"));
+});

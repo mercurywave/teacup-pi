@@ -27,6 +27,7 @@ import { TimezoneSettingsStore } from "./timezone-settings.js";
 import { botInstructions } from "./conversation-instructions.js";
 import type { BoardManager } from "./board.js";
 import { BUILT_IN_SKILLS_DIR, listBotSkills } from "./skills.js";
+import { collectStats } from "./stats.js";
 
 /** The longest reply a notification carries, so a long answer stays a summary. */
 const NOTIFICATION_BODY_LIMIT = 400;
@@ -494,6 +495,26 @@ export function createApp(harness: Harness, staticDir: string, options: {
   app.get("/api/bots", async (_req, res, next) => {
     try {
       res.json(await botList());
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.get("/api/stats", async (req, res, next) => {
+    let botId: number | undefined;
+    if (req.query.bot !== undefined) {
+      if (typeof req.query.bot !== "string") {
+        res.status(400).json({ error: "A valid bot is required" });
+        return;
+      }
+      const bot = options.bots.resolve(req.query.bot);
+      if (!bot) {
+        res.status(404).json({ error: "Bot not found" });
+        return;
+      }
+      botId = bot.id;
+    }
+    try {
+      res.json(await collectStats(harness, chatMetadata, options.bots.list(), botId));
     } catch (error) {
       next(error);
     }

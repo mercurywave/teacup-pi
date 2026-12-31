@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import WebSocket from "ws";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import { AssistantEntry, type ConversationId } from "@earendil-works/pi-durable";
 import { createApp } from "../server/app.js";
 import { Auth } from "../server/auth.js";
 import { BotStore, DEFAULT_BOT_NAME, DEFAULT_BOT_SLUG, botDirectoryExists, type Bot } from "../server/bots.js";
@@ -18,7 +18,7 @@ import { ChatMetadataStore } from "../server/chat-metadata.js";
 import { GitCredentialStore, gitTarget } from "../server/git-credentials.js";
 import { ModelSettingsService, modelSettingsFor } from "../server/model-settings.js";
 import { BoardManager } from "../server/board.js";
-import type { ServerEvent } from "../shared/protocol.js";
+import type { ServerEvent, StatsSnapshot } from "../shared/protocol.js";
 
 async function listen(server: Server): Promise<number> {
   server.listen(0, "127.0.0.1");
@@ -1206,6 +1206,45 @@ test("creates the default bot, keeps per-bot state apart, and reports the bot se
   assert.equal(defaultChat.botId, bot.id);
   const helperChat = await (await fetch(`${base}/api/sessions`, { method: "POST", headers, body: JSON.stringify({ bot: helper.id }) })).json() as { id: number; botId: number };
   assert.equal(helperChat.botId, helper.id);
+  const timestamp = Date.now();
+  const assistantResponse = (modelName: string, outputTokens: number, at = timestamp) => ({
+    role: "assistant" as const,
+    content: modelName === "model-a"
+      ? [{ type: "text" as const, text: "Done" }, { type: "toolCall" as const, id: "tool-1", name: "read", arguments: {} }]
+      : [{ type: "text" as const, text: "Done" }],
+    api: "openai-completions",
+    provider: "openai",
+    model: modelName,
+    timestamp: at,
+    durationMs: 1250,
+    stopReason: "stop" as const,
+    usage: {
+      input: 80,
+      output: outputTokens,
+      cacheRead: 10,
+      cacheWrite: 0,
+      totalTokens: 80 + outputTokens,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.001 },
+    },
+  });
+  await harness.commit(async (tx) => {
+    await tx.appendEntry(AssistantEntry, defaultChat.id as ConversationId, { model: [assistantResponse("model-a", 20)] });
+    await tx.appendEntry(AssistantEntry, defaultChat.id as ConversationId, { model: [assistantResponse("model-c", 30, timestamp - 10 * 86_400_000)] });
+    await tx.appendEntry(AssistantEntry, helperChat.id as ConversationId, { model: [assistantResponse("model-b", 15)] });
+  }, BACKGROUND_CONTEXT);
+  assert.equal((await fetch(`${base}/api/stats`)).status, 401);
+  const allStats = await (await fetch(`${base}/api/stats`, { headers })).json() as StatsSnapshot;
+  assert.equal(allStats.periods["30d"].totals.responses, 3);
+  assert.equal(allStats.periods["30d"].totals.totalTokens, 305);
+  assert.equal(allStats.periods["30d"].totals.conversations, 2);
+  assert.equal(allStats.periods["30d"].totals.toolCalls, 1);
+  assert.equal(allStats.periods["30d"].totals.catalogEstimatedCost, 0.003);
+  assert.equal(allStats.periods["7d"].totals.responses, 2);
+  assert.equal(allStats.periods["30d"].models.length, 3);
+  const helperStats = await (await fetch(`${base}/api/stats?bot=${helper.id}`, { headers })).json() as StatsSnapshot;
+  assert.equal(helperStats.periods["30d"].totals.responses, 1);
+  assert.equal(helperStats.periods["30d"].totals.totalTokens, 95);
+  assert.deepEqual(helperStats.periods["30d"].bots.map((item) => item.botId), [helper.id]);
 
   const defaultList = await (await fetch(`${base}/api/sessions`, { headers })).json() as { ids: Array<{ id: number; botId: number }> };
   assert.deepEqual(defaultList.ids.map((chat) => chat.id), [defaultChat.id]);

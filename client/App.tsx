@@ -10,12 +10,15 @@ import {
   ArrowRight,
   ArrowDown,
   ArrowUp,
+  BarChart3,
   Bot as BotIcon,
   BookOpen,
   CalendarClock,
   Columns3,
   Check,
   ChevronDown,
+  Coins,
+  Cpu,
   History,
   Dices,
   FileText,
@@ -41,10 +44,12 @@ import {
   MoreHorizontal,
   Sun,
   Trash2,
+  Timer,
   UserRound,
+  Wrench,
   X,
 } from "lucide-react";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSkill, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent } from "../shared/protocol.js";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type BotList, type BotSkill, type BotSummary, type ChatSummary, type EffectiveModelSettings, type FileContent, type FileEntry, type FileTree, type HistoryPage, type ImageAttachment, type ModelSettings, type NotifyOnFinish, type PluginStatus, type Routine, type ServerEvent, type StatsRange, type StatsSnapshot, type StatsTotals } from "../shared/protocol.js";
 import { NavLink, botHref, chatHref, navigate, parseRoute, routeHref, useRoute } from "./routing.js";
 import { replyNotification, runNotificationInOneTab } from "./notifications.js";
 import { columnTasks, dropPosition, filterSearchedTasks, filterTaggedTasks, paginatedColumnTasks, topColumnTasks, type BoardStatus } from "./board.js";
@@ -1247,6 +1252,141 @@ function getInitialTheme(): ThemeMode {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+const STATS_RANGES: Array<{ value: StatsRange; label: string }> = [
+  { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
+  { value: "90d", label: "90 days" },
+];
+
+function formatStatsCost(value: number, responses: number): string {
+  return responses ? `$${value.toFixed(value < 0.01 ? 4 : 2)}` : "—";
+}
+
+function StatsDashboard({ bot }: { bot?: Pick<BotSummary, "id" | "name" | "slug"> }) {
+  const [range, setRange] = useState<StatsRange>("30d");
+  const [snapshot, setSnapshot] = useState<StatsSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    const query = bot ? `?bot=${encodeURIComponent(bot.id)}` : "";
+    void request<StatsSnapshot>(`/api/stats${query}`)
+      .then((result) => { if (active) setSnapshot(result); })
+      .catch((failure: unknown) => { if (active) setError(failure instanceof Error ? failure.message : "Could not load stats"); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [bot?.id, reload]);
+
+  const period = snapshot?.periods[range];
+  const totals = period?.totals;
+  const maxTokens = Math.max(1, ...(period?.daily.map((day) => day.totalTokens) ?? []));
+  const tickEvery = Math.max(1, Math.ceil((period?.daily.length ?? 1) / 7));
+  const days = Number(range.slice(0, -1));
+
+  return <main className="main stats-main">
+    <header>
+      <NavLink to={botHref(bot?.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>
+      <strong>{bot ? `${bot.name} stats` : "Stats across bots"}</strong>
+    </header>
+    <div className="stats-page">
+      <div className="stats-heading">
+        <div>
+          <span className="stats-eyebrow"><BarChart3 size={14} /> LLM ACTIVITY</span>
+          <h1>{bot ? `${bot.name} at a glance` : "Your bots, in numbers"}</h1>
+          <p>{bot ? "A look at this bot's recent model work." : "A combined view of the model work across your bots."}</p>
+        </div>
+        <label className="stats-range">
+          <span>Time range</span>
+          <select aria-label="Stats time range" value={range} onChange={(event) => setRange(event.target.value as StatsRange)}>
+            {STATS_RANGES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+        </label>
+      </div>
+      {error && <div className="error" role="alert">Stats could not be loaded: {error}<button type="button" onClick={() => {
+        setSnapshot(null);
+        setReload((value) => value + 1);
+      }}>Retry</button></div>}
+      {loading && !snapshot ? <p className="muted stats-loading">Gathering usage from saved conversations…</p> :
+        totals && period ? <>
+          <div className="stats-cards">
+            <article className="stats-card stats-card-primary">
+              <span><Activity size={15} /> Model responses</span>
+              <strong>{totals.responses.toLocaleString()}</strong>
+              <small>{totals.conversations.toLocaleString()} active conversations</small>
+            </article>
+            <article className="stats-card">
+              <span><Cpu size={15} /> Tokens processed</span>
+              <strong>{formatCompact(totals.totalTokens)}</strong>
+              <small>{formatCompact(totals.inputTokens)} in <i>·</i> {formatCompact(totals.outputTokens)} out</small>
+            </article>
+            <article className="stats-card">
+              <span><Coins size={15} /> Reported / estimated cost</span>
+              <strong>{formatStatsCost(totals.cost, totals.costResponses)}</strong>
+              <small>{formatStatsCost(totals.providerReportedCost, totals.providerCostResponses)} billed <i>·</i> {formatStatsCost(totals.catalogEstimatedCost, totals.estimatedCostResponses)} estimated</small>
+            </article>
+            <article className="stats-card">
+              <span><Timer size={15} /> Avg model response</span>
+              <strong>{totals.timedResponses ? `${(totals.durationMs / totals.timedResponses / 1000).toFixed(1)}s` : "—"}</strong>
+              <small>{totals.timedResponses.toLocaleString()} timed responses</small>
+            </article>
+          </div>
+
+          <section className="stats-panel stats-activity-panel">
+            <div className="stats-panel-heading">
+              <div><h2>Usage over time</h2><p>Tokens processed per day · last {days} days</p></div>
+              {snapshot.generatedAt && <small>Updated {new Date(snapshot.generatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</small>}
+            </div>
+            <div className="stats-chart" role="img" aria-label={`Daily token usage over the last ${days} days`}>
+              {period.daily.map((day, index) => <div className="stats-chart-column" key={day.date}
+                title={`${new Date(`${day.date}T00:00:00`).toLocaleDateString()}: ${day.totalTokens.toLocaleString()} tokens, ${day.responses} responses`}>
+                <span className={day.totalTokens ? "has-usage" : ""} style={{ height: `${day.totalTokens ? Math.max(3, day.totalTokens / maxTokens * 100) : 0}%` }} />
+                <small>{index % tickEvery === 0 || index === period.daily.length - 1
+                  ? new Date(`${day.date}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+                  : ""}</small>
+              </div>)}
+            </div>
+          </section>
+
+          {!bot && <section className="stats-panel">
+            <div className="stats-panel-heading"><div><h2>Bot activity</h2><p>Compare model usage across your bots</p></div></div>
+            {period.bots.some((item) => item.responses > 0) ? <div className="stats-table-wrap"><table className="stats-table">
+              <thead><tr><th>Bot</th><th>Responses</th><th>Tokens</th><th>Cost</th></tr></thead>
+              <tbody>{period.bots.map((item) => <tr key={item.botId}>
+                <td><NavLink to={botHref(item.botSlug, "stats")} className="stats-bot-link"><BotIcon size={15} />{item.botName}</NavLink></td>
+                <td>{item.responses.toLocaleString()}</td><td>{formatCompact(item.totalTokens)}</td>
+                <td>{formatStatsCost(item.cost, item.costResponses)}</td>
+              </tr>)}</tbody>
+            </table></div> : <p className="stats-empty">No model activity from your bots in this range.</p>}
+          </section>}
+
+          <div className="stats-lower-grid">
+            <section className="stats-panel">
+              <div className="stats-panel-heading"><div><h2>Models</h2><p>Responses grouped by provider and model</p></div></div>
+              {period.models.length ? <div className="stats-table-wrap"><table className="stats-table">
+                <thead><tr><th>Model</th><th>Responses</th><th>Tokens</th><th>Cost</th></tr></thead>
+                <tbody>{period.models.map((item) => <tr key={`${item.provider}/${item.api}/${item.model}`}>
+                  <td><strong>{item.model}</strong><small>{item.provider} · {item.api}</small></td>
+                  <td>{item.responses.toLocaleString()}</td><td>{formatCompact(item.totalTokens)}</td>
+                  <td>{formatStatsCost(item.cost, item.costResponses)}</td>
+                </tr>)}</tbody>
+              </table></div> : <p className="stats-empty">No model responses in this range.</p>}
+            </section>
+            <section className="stats-panel stats-tools-panel">
+              <div className="stats-panel-heading"><div><h2>Tool activity</h2><p>Work routed through agent tools</p></div><Wrench size={16} /></div>
+              <div className="stats-tool-count"><strong>{totals.toolCalls.toLocaleString()}</strong><span>tool calls</span></div>
+              <div className="stats-tool-count stats-tool-errors"><strong>{totals.toolErrors.toLocaleString()}</strong><span>reported tool errors</span></div>
+              <p className="stats-footnote">Token totals and costs come from saved model responses. Costs use provider-reported values or catalog estimates where available; unknown pricing is omitted.</p>
+            </section>
+          </div>
+          <p className="stats-updated-note">Showing the last {days} days. Token totals include cached tokens; reasoning tokens are part of output tokens.</p>
+        </> : !error && <p className="muted stats-loading">Stats are not available.</p>}
+    </div>
+  </main>;
+}
+
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   // The bot starts unselected; the URL names it and the first `bots` broadcast resolves it.
@@ -1766,7 +1906,7 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
     botIdRef.current = next;
     setBotId(next);
     const currentRoute = parseRoute(location.pathname, location.search);
-    if ((named === null && currentRoute.page !== "files") || (named !== null && !list.bots.some((bot) => bot.slug === named))) {
+    if ((named === null && !["files", "stats"].includes(currentRoute.page)) || (named !== null && !list.bots.some((bot) => bot.slug === named))) {
       navigate(botHref(list.bots.find((bot) => bot.id === next)?.slug), true);
     }
     const socket = socketRef.current;
@@ -2586,6 +2726,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           >
             <FolderOpen size={15} />
           </NavLink>
+          <NavLink to="/stats" className="theme-toggle" title="LLM stats across bots" ariaLabel="LLM stats across bots"
+            pressed={page === "stats" && route.botSlug === null}>
+            <Activity size={15} />
+          </NavLink>
           <NavLink to="/settings" className="theme-toggle" title="Global settings" ariaLabel="Global settings"
             pressed={page === "global-settings"}>
             <Settings size={15} />
@@ -2729,6 +2873,12 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
                 role="menuitem"
                 onClick={() => setHeaderMenuOpen(false)}
               ><BookOpen size={14} /><span>Skills</span></NavLink>}
+              {botSlug && <NavLink
+                to={botHref(botSlug, "stats")}
+                className="chats-menu-item header-menu-desktop-only"
+                role="menuitem"
+                onClick={() => setHeaderMenuOpen(false)}
+              ><Activity size={14} /><span>Stats</span></NavLink>}
               {activeBot && activeBot.slug !== "bot" && <button
                 type="button"
                 role="menuitem"
@@ -2948,6 +3098,10 @@ function Chat({ theme, setTheme, botId, setBotId, onUnauthorized }: {
           <DevicePairingSection />
         </div>
       </main>}
+      {page === "stats" && (!route.botSlug || activeBot?.slug === route.botSlug) && <StatsDashboard
+        key={route.botSlug ? `bot-${activeBot?.id ?? route.botSlug}` : "all-bots"}
+        bot={route.botSlug && activeBot ? activeBot : undefined}
+      />}
       {page === "apps" && <main className="main apps-main">
         <header>
           <NavLink to={botHref(managerBot?.slug ?? activeBot?.slug)} className="header-icon" title="Back to chat" ariaLabel="Back to chat"><ArrowLeft size={16} /></NavLink>

@@ -9,6 +9,15 @@ test("bot skills routes preserve the bot", () => {
   assert.deepEqual(parseRoute("/research-helper/skills"), route);
 });
 
+test("stats routes round-trip globally and for a bot", () => {
+  for (const botSlug of [null, "research-helper"] as const) {
+    const route = { page: "stats", botSlug, chat: null, plugin: null, fileScope: "agent", filePath: null } as const;
+    const href = routeHref(route);
+    assert.equal(href, botSlug ? "/research-helper/stats" : "/stats");
+    assert.deepEqual(parseRoute(href), route);
+  }
+});
+
 test("board routes preserve the bot and ignore chat selection", () => {
   const route = { page: "board", botSlug: "research-helper", chat: null, plugin: null, fileScope: "agent", filePath: null } as const;
   assert.equal(botHref(route.botSlug, "board"), "/research-helper/board");

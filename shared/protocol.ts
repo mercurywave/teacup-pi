@@ -88,6 +88,61 @@ export interface HistoryPage {
   hasMore: boolean;
 }
 
+export type StatsRange = "7d" | "30d" | "90d";
+
+export interface LlmStatsMetrics {
+  responses: number;
+  responsesWithUsage: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  cost: number;
+  providerReportedCost: number;
+  catalogEstimatedCost: number;
+  costResponses: number;
+  providerCostResponses: number;
+  estimatedCostResponses: number;
+  durationMs: number;
+  timedResponses: number;
+  toolCalls: number;
+  toolErrors: number;
+}
+
+export interface StatsTotals extends LlmStatsMetrics {
+  conversations: number;
+}
+
+export interface BotStats extends StatsTotals {
+  botId: number;
+  botName: string;
+  botSlug: string;
+}
+
+export interface ModelStats extends StatsTotals {
+  provider: string;
+  model: string;
+  api: string;
+}
+
+export interface DailyStats extends LlmStatsMetrics {
+  date: string;
+}
+
+export interface StatsPeriod {
+  totals: StatsTotals;
+  bots: BotStats[];
+  models: ModelStats[];
+  daily: DailyStats[];
+}
+
+export interface StatsSnapshot {
+  generatedAt: string;
+  periods: Record<StatsRange, StatsPeriod>;
+}
+
 export interface PluginStatus {
   id: string;
   name: string;
