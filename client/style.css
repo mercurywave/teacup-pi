@@ -3614,6 +3614,17 @@ a.theme-toggle {
     overflow: auto
 }
 
+.files-page-preview {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    max-width: none;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden
+}
+
 /* The empty and truncated notes are the only prose on the page, and they sit where a heading used
    to be, so they take a little room to breathe. */
 .files-page p {
@@ -3767,17 +3778,19 @@ a.theme-toggle {
 }
 
 .file-preview {
+    flex: 1;
+    min-height: 0;
     margin: 0;
-    padding: 16px;
-    border: 1px solid #e4e3db;
-    border-radius: 9px;
-    background: #f3f4ef;
+    padding: 24px 36px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12px;
     line-height: 1.6;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    max-height: 70vh;
+    max-height: none;
     overflow: auto
 }
 
@@ -4275,8 +4288,7 @@ a.theme-toggle {
 }
 
 :root[data-theme="dark"] .file-preview {
-    background: #222620;
-    border-color: #343933;
+    background: transparent;
     color: #dddeda
 }
 

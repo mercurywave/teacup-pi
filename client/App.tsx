@@ -4189,7 +4189,7 @@ function FilesBrowser({ scope, botName, botSlug, tree, loading, error, expanded,
         {copyTarget !== null && <CopyPathButton path={copyTarget} label={previewing ? "Copy file path" : "Copy workspace path"} />}
       </>}
     />
-    <div className="files-page">
+    <div className={`files-page${previewing ? " files-page-preview" : ""}`}>
       {previewing ? <FilePreview file={file} loading={fileLoading} error={fileError} /> : <>
         {error && <div className="error" role="alert">{error}</div>}
         {uploadError && <div className="error" role="alert">{uploadError}</div>}
